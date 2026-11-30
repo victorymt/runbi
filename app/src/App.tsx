@@ -5,6 +5,7 @@ import { Editor } from './components/Editor'
 import { ActionSheet } from './components/ActionSheet'
 import { ContextSheet } from './components/ContextSheet'
 import { SettingsSheet } from './components/SettingsSheet'
+import { ActionEditorSheet } from './components/ActionEditorSheet'
 import { ImportSheet } from './components/ImportSheet'
 import { ToastStack } from './components/ToastStack'
 
@@ -27,6 +28,7 @@ export default function App() {
       <ActionSheet />
       <ContextSheet />
       <SettingsSheet />
+      <ActionEditorSheet />
       <ImportSheet />
       <ToastStack />
     </>

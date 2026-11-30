@@ -15,6 +15,7 @@ import {
   splitIntoParagraphs,
 } from '../src/lib/paragraphs.ts'
 import { buildPrompt, estimateBudget } from '../src/lib/context.ts'
+import { DEFAULT_ACTIONS, actionMeta, createAction, normalizeActions } from '../src/lib/actions.ts'
 import {
   chatCompletionsUrl,
   normalizeBaseUrl,
@@ -971,6 +972,102 @@ test('ai: testConnection 带超时信号，超时给出可操作提示', async (
   } finally {
     restoreFetch()
   }
+})
+
+// ============================================================
+// actions.ts —— 用户可配置的动作与提示词
+// ============================================================
+
+test('actions: 默认五个动作都带按钮文字和提示词', () => {
+  eq(
+    DEFAULT_ACTIONS.map((a) => a.id),
+    ['polish', 'rewrite', 'continue', 'expand', 'shorten'],
+  )
+  for (const a of DEFAULT_ACTIONS) {
+    ok(a.label.trim().length > 0, `动作 ${a.id} 应有按钮文字`)
+    ok(a.instruction.trim().length > 0, `动作 ${a.id} 应有提示词`)
+  }
+})
+
+test('actions: 续写的行为标记来自元数据而不是硬编码', () => {
+  const c = DEFAULT_ACTIONS.find((a) => a.id === 'continue')
+  eq(c.allowEmptyTarget, true)
+  eq(c.useFollowing, true)
+  ok(Boolean(c.systemExtra && c.systemExtra.trim()), '续写应有附加系统规则')
+})
+
+test('actions: normalizeActions 对老数据 / 脏数据兜底', () => {
+  // 老版本存下的动作没有 instruction 字段 → 回退到内置默认提示词
+  const migrated = normalizeActions([{ id: 'polish', label: '润色' }])
+  eq(migrated.length, 1)
+  eq(migrated[0].instruction, DEFAULT_ACTIONS[0].instruction)
+  // 不是数组 → 全部回到默认
+  eq(normalizeActions(undefined).length, 5)
+  eq(normalizeActions('bad').length, 5)
+  // 脏条目丢掉，重复 id 只留第一个
+  const messy = normalizeActions([
+    null,
+    42,
+    { id: 'a1', label: 'A', instruction: 'x' },
+    { id: 'a1', label: 'B', instruction: 'y' },
+  ])
+  eq(messy.length, 1)
+  eq(messy[0].label, 'A')
+})
+
+test('actions: createAction 生成唯一 id', () => {
+  const a = createAction()
+  const b = createAction()
+  ok(a.id.startsWith('act-'), `id 应以 act- 开头，实际 ${a.id}`)
+  ok(a.id !== b.id, '两次生成不应相同')
+})
+
+test('actions: actionMeta 找不到时回退到安全定义', () => {
+  const meta = actionMeta('deleted-action', DEFAULT_ACTIONS)
+  eq(meta.id, 'deleted-action')
+  eq(meta.defaultMode, 'replace')
+  // 自定义动作即使不在列表里也要能取到
+  eq(actionMeta('custom', []).label, '自定义')
+})
+
+// ============================================================
+// context.ts —— 动作提示词可被用户改写
+// ============================================================
+
+test('context: 用户改过的提示词会替代内置提示词', () => {
+  const actions = DEFAULT_ACTIONS.map((a) =>
+    a.id === 'polish' ? { ...a, instruction: '把【目标段落】改写成给客户看的正式语气。' } : a,
+  )
+  const built = buildPrompt(makePromptInput({ settings: settings({ actions }) }))
+  includes(built.messages[1].content, '给客户看的正式语气')
+  excludes(built.messages[1].content, '让句子更通顺')
+})
+
+test('context: 用户新增的动作能正常组装 prompt', () => {
+  const actions = [
+    ...DEFAULT_ACTIONS,
+    { id: 'act-gw', label: '公文化', hint: '改成公文体', instruction: '把【目标段落】改写成公文体。', defaultMode: 'replace' },
+  ]
+  const built = buildPrompt(makePromptInput({ actionId: 'act-gw', settings: settings({ actions }) }))
+  includes(built.messages[1].content, '改写成公文体')
+})
+
+test('context: 动作的附加系统规则会追加进 system 消息', () => {
+  const actions = DEFAULT_ACTIONS.map((a) => (a.id === 'polish' ? { ...a, systemExtra: '只用短句。' } : a))
+  const built = buildPrompt(makePromptInput({ settings: settings({ actions }) }))
+  includes(built.messages[0].content, '只用短句。')
+})
+
+test('context: 提示词被清空时回退到按钮说明，不会发出空任务', () => {
+  const actions = DEFAULT_ACTIONS.map((a) => (a.id === 'polish' ? { ...a, instruction: '' } : a))
+  const built = buildPrompt(makePromptInput({ settings: settings({ actions }) }))
+  includes(built.messages[1].content, '保持原意，改得更通顺准确')
+})
+
+test('context: 删掉所有动作后仍能组装（用安全兜底）', () => {
+  const built = buildPrompt(makePromptInput({ settings: settings({ actions: [] }) }))
+  ok(built.promptTokens > 0)
+  includes(built.messages[1].content, '【任务】')
 })
 
 // ---------------- 执行 ----------------

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { useApp } from '../store'
-import { ACTIONS } from '../lib/actions'
-import type { AiActionId } from '../types'
+import { CUSTOM_ACTION } from '../lib/actions'
+import { commitActiveParagraph } from './ParagraphBlock'
 import { Sheet } from './Sheet'
 
 const PREVIEW_MAX = 44
@@ -13,15 +13,17 @@ function preview(text: string): string {
 }
 
 /**
- * 动作面板：六个预设动作 + 自定义指令。
- * 点「自定义」不直接发请求，而是把焦点送到下面的输入框（没写指令发出去没有意义）。
+ * 动作面板：用户配置的动作列表（默认润色/改写/续写/扩写/缩写）+ 临时自定义指令。
+ * 动作的按钮文字和提示词都能在「设置 → 动作与提示词」里改，也可以增删。
  */
 export function ActionSheet() {
   const sheet = useApp((s) => s.sheet)
   const doc = useApp((s) => s.doc)
   const activeParagraphId = useApp((s) => s.activeParagraphId)
+  const actions = useApp((s) => s.settings.actions)
   const startRun = useApp((s) => s.startRun)
   const closeSheet = useApp((s) => s.closeSheet)
+  const openSheet = useApp((s) => s.openSheet)
 
   const [instruction, setInstruction] = useState('')
   const customRef = useRef<HTMLTextAreaElement>(null)
@@ -29,19 +31,18 @@ export function ActionSheet() {
   const index = doc && activeParagraphId ? doc.paragraphs.findIndex((p) => p.id === activeParagraphId) : -1
   const target = index >= 0 && doc ? doc.paragraphs[index] : null
 
-  function pick(id: AiActionId) {
-    if (id === 'custom') {
-      customRef.current?.focus()
-      return
-    }
-    void startRun(id)
+  /** 点动作：先把未同步的正文落库，再发请求（否则 AI 拿到的可能是上一次的文本） */
+  function pick(actionId: string) {
+    commitActiveParagraph()
+    void startRun(actionId)
   }
 
   function submitCustom() {
     const text = instruction.trim()
     if (!text) return
+    commitActiveParagraph()
     setInstruction('')
-    void startRun('custom', { instruction: text })
+    void startRun(CUSTOM_ACTION.id, { instruction: text })
   }
 
   return (
@@ -77,19 +78,30 @@ export function ActionSheet() {
           <div className="card card--muted small">先在正文里点一个段落，再来选动作。</div>
         )}
 
-        <div className="action-grid">
-          {ACTIONS.map((action) => (
-            <button
-              key={action.id}
-              type="button"
-              className="action-item"
-              onClick={() => pick(action.id)}
-              aria-label={`${action.label}：${action.hint}`}
-            >
-              <div className="action-label">{action.label}</div>
-              <div className="action-hint">{action.hint}</div>
-            </button>
-          ))}
+        {actions.length > 0 ? (
+          <div className="action-grid">
+            {actions.map((action) => (
+              <button
+                key={action.id}
+                type="button"
+                className="action-item"
+                onClick={() => pick(action.id)}
+                aria-label={`${action.label}：${action.hint || '自定义动作'}`}
+              >
+                <div className="action-label">{action.label}</div>
+                <div className="action-hint">{action.hint || '自定义动作'}</div>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="card card--muted small">还没有动作，去「设置 → 动作与提示词」加一个。</div>
+        )}
+
+        <div className="row row--between">
+          <span className="field-hint">每个按钮的提示词都能自己改</span>
+          <button type="button" className="btn btn--sm" onClick={() => openSheet('actions')}>
+            编辑动作
+          </button>
         </div>
 
         <div className="field">
@@ -106,7 +118,7 @@ export function ActionSheet() {
             onChange={(e) => setInstruction(e.target.value)}
           />
           <div className="field-hint">
-            写一句话告诉 AI 怎么改，比预设更精确。上面的「自定义」点一下会跳到这里。
+            临时写一句话告诉 AI 怎么改，不用事先存成动作。写完后点下面的「用这句指令生成」。
           </div>
         </div>
       </div>

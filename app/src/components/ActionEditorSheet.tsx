@@ -1,0 +1,271 @@
+import { useEffect, useState } from 'react'
+import { useApp } from '../store'
+import type { ActionMeta } from '../types'
+import { Sheet } from './Sheet'
+
+const LABEL_MAX = 12
+const HINT_MAX = 40
+
+function preview(text: string, max = 70): string {
+  const t = text.replace(/\s+/g, ' ').trim()
+  if (!t) return ''
+  return t.length > max ? `${t.slice(0, max)}…` : t
+}
+
+/**
+ * 动作与提示词管理。
+ *
+ * 两种视图：列表（增删入口）和编辑表单。都放在同一个 sheet 里，避免手机上再叠一层。
+ * 所有改动走 store.saveAction → updateSettings → IndexedDB，即时生效。
+ */
+export function ActionEditorSheet() {
+  const sheet = useApp((s) => s.sheet)
+  const actions = useApp((s) => s.settings.actions)
+  const saveAction = useApp((s) => s.saveAction)
+  const deleteAction = useApp((s) => s.deleteAction)
+  const resetActions = useApp((s) => s.resetActions)
+  const newAction = useApp((s) => s.newAction)
+  const openSheet = useApp((s) => s.openSheet)
+  const closeSheet = useApp((s) => s.closeSheet)
+  const toast = useApp((s) => s.toast)
+
+  const [draft, setDraft] = useState<ActionMeta | null>(null)
+  const isEditing = draft !== null
+  const isNew = draft ? !actions.some((a) => a.id === draft.id) : false
+
+  // 面板收起时丢掉草稿，下次打开是干净的列表
+  useEffect(() => {
+    if (sheet !== 'actions') setDraft(null)
+  }, [sheet])
+
+  function save() {
+    if (!draft) return
+    const label = draft.label.trim()
+    const instruction = draft.instruction.trim()
+    if (!label) {
+      toast('给按钮起个名字', 'error')
+      return
+    }
+    if (!instruction) {
+      toast('提示词不能为空', 'error')
+      return
+    }
+    saveAction({ ...draft, label, instruction })
+    setDraft(null)
+    toast(isNew ? '已新增动作' : '已保存动作', 'success')
+  }
+
+  function remove(action: ActionMeta) {
+    if (!window.confirm(`删除动作《${action.label}》？`)) return
+    deleteAction(action.id)
+  }
+
+  function restore() {
+    if (!window.confirm('恢复成内置的五个动作？你改过的提示词会被覆盖，自己新增的动作会被删掉。')) return
+    resetActions()
+  }
+
+  return (
+    <Sheet
+      open={sheet === 'actions'}
+      title={isEditing ? (isNew ? '新增动作' : '编辑动作') : '动作与提示词'}
+      onClose={closeSheet}
+      foot={
+        isEditing ? (
+          <>
+            <button type="button" className="btn btn--primary btn--block" onClick={save}>
+              保存
+            </button>
+            <button type="button" className="btn btn--block" onClick={() => setDraft(null)}>
+              取消
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="button" className="btn btn--primary btn--block" onClick={() => setDraft(newAction())}>
+              ＋ 新增动作
+            </button>
+            <button type="button" className="btn btn--block" onClick={() => openSheet('settings')}>
+              返回设置
+            </button>
+          </>
+        )
+      }
+    >
+      {isEditing && draft ? (
+        <div className="card-list">
+          <div className="field">
+            <label className="field-label" htmlFor="act-label">
+              按钮文字
+            </label>
+            <input
+              id="act-label"
+              className="input"
+              maxLength={LABEL_MAX}
+              value={draft.label}
+              placeholder="例如：改口径"
+              onChange={(e) => setDraft({ ...draft, label: e.target.value })}
+            />
+            <div className="field-hint">显示在 dock 和动作面板上，建议 2–4 个字。</div>
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="act-hint">
+              按钮说明（可选）
+            </label>
+            <input
+              id="act-hint"
+              className="input"
+              maxLength={HINT_MAX}
+              value={draft.hint}
+              placeholder="例如：把这一段改成对外发布的正式口径"
+              onChange={(e) => setDraft({ ...draft, hint: e.target.value })}
+            />
+            <div className="field-hint">显示在按钮下面一行，方便自己记住这个动作是干什么的。</div>
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="act-instr">
+              发给 AI 的提示词
+            </label>
+            <textarea
+              id="act-instr"
+              className="textarea"
+              rows={7}
+              spellCheck={false}
+              value={draft.instruction}
+              placeholder="例如：改写【目标段落】：改成对外发布的正式口径，保持事实不变，去掉口语和夸张表达。"
+              onChange={(e) => setDraft({ ...draft, instruction: e.target.value })}
+            />
+            <div className="field-hint">
+              这段文字会作为【任务】发给模型，可以自己写任何规则。用「【目标段落】」指代当前这一段（它后面会
+              自动接上正文）。留空会用按钮说明兜底。
+            </div>
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="act-sysextra">
+              附加系统规则（可选）
+            </label>
+            <textarea
+              id="act-sysextra"
+              className="textarea"
+              rows={3}
+              spellCheck={false}
+              value={draft.systemExtra ?? ''}
+              placeholder="例如：续写规则：直接接在已有文字后面往下写，不要重复已有内容。"
+              onChange={(e) => setDraft({ ...draft, systemExtra: e.target.value })}
+            />
+            <div className="field-hint">会追加到系统提示词末尾，用来约束这一类动作的写法。</div>
+          </div>
+
+          <div className="field">
+            <div className="field-label">结果默认放到哪</div>
+            <div className="row row--wrap">
+              <button
+                type="button"
+                className={draft.defaultMode === 'replace' ? 'chip chip--auto' : 'chip'}
+                aria-pressed={draft.defaultMode === 'replace'}
+                onClick={() => setDraft({ ...draft, defaultMode: 'replace' })}
+              >
+                替换本段
+              </button>
+              <button
+                type="button"
+                className={draft.defaultMode === 'append' ? 'chip chip--auto' : 'chip'}
+                aria-pressed={draft.defaultMode === 'append'}
+                onClick={() => setDraft({ ...draft, defaultMode: 'append' })}
+              >
+                插入新段
+              </button>
+            </div>
+          </div>
+
+          <div className="field">
+            <div className="field-label">额外选项</div>
+            <div className="row row--wrap">
+              <button
+                type="button"
+                className={draft.allowEmptyTarget ? 'chip chip--auto' : 'chip'}
+                aria-pressed={draft.allowEmptyTarget === true}
+                onClick={() => setDraft({ ...draft, allowEmptyTarget: !draft.allowEmptyTarget })}
+              >
+                允许空段落
+              </button>
+              <button
+                type="button"
+                className={draft.useFollowing ? 'chip chip--auto' : 'chip'}
+                aria-pressed={draft.useFollowing === true}
+                onClick={() => setDraft({ ...draft, useFollowing: !draft.useFollowing })}
+              >
+                带上后续段落
+              </button>
+            </div>
+            <div className="field-hint">
+              「允许空段落」给续写这类动作用；「带上后续段落」会把目标段之后 1–2 段作为【后文】一起发送，
+              便于衔接。两者都会影响发给模型的内容。
+            </div>
+          </div>
+
+          {!isNew && (
+            <button type="button" className="btn btn--block" onClick={() => remove(draft)}>
+              删除这个动作
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="card-list">
+          <div className="card card--muted">
+            <div className="card-list">
+              <div className="small">这些就是正文下方那排按钮。点开可以改名字和提示词。</div>
+              <div className="field-hint">
+                提示词决定这个按钮具体做什么 —— 改得好不好，全看这段文字。改完立即生效，存在本机浏览器里。
+              </div>
+            </div>
+          </div>
+
+          {actions.map((action) => (
+            <div className="list-item" key={action.id}>
+              <div className="list-item-main">
+                <div className="list-item-title">{action.label}</div>
+                <div className="small muted">{action.hint || '（没有说明）'}</div>
+                <div className="small muted">{preview(action.instruction) || '（提示词为空，会用按钮说明兜底）'}</div>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={`编辑动作《${action.label}》`}
+                onClick={() => setDraft({ ...action })}
+              >
+                ✏️
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={`删除动作《${action.label}》`}
+                onClick={() => remove(action)}
+              >
+                🗑️
+              </button>
+            </div>
+          ))}
+
+          <div className="row row--between">
+            <span className="field-hint">至少保留一个动作</span>
+            <button type="button" className="btn btn--sm" onClick={restore}>
+              恢复默认
+            </button>
+          </div>
+
+          <div className="card card--muted">
+            <div className="card-list">
+              <div className="field-hint">
+                dock 上最多显示前 3 个动作，其余的在「⋯」里。想换 dock 的按钮，删掉前面的就行。
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </Sheet>
+  )
+}

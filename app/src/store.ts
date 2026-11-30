@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type {
+  ActionMeta,
   AiActionId,
   AiRun,
   AiSettings,
@@ -12,7 +13,7 @@ import type {
   SheetKind,
   Toast,
 } from './types'
-import { ACTIONS, actionMeta } from './lib/actions'
+import { actionMeta, createAction, normalizeActions } from './lib/actions'
 import { makeParagraph, newId, paragraphsFromText, docTitleFromText } from './lib/paragraphs'
 import { buildPrompt } from './lib/context'
 import { streamChat } from './lib/ai'
@@ -81,6 +82,12 @@ interface AppState {
 
   // ---- settings ----
   updateSettings: (patch: Partial<AiSettings>) => void
+
+  // ---- actions（用户可自定义的动作与提示词）----
+  saveAction: (action: ActionMeta) => void
+  deleteAction: (id: AiActionId) => void
+  resetActions: () => void
+  newAction: () => ActionMeta
 
   // ---- ai run ----
   startRun: (actionId: AiActionId, opts?: { instruction?: string; mode?: ApplyMode }) => Promise<void>
@@ -490,6 +497,32 @@ export const useApp = create<AppState>((set, get) => ({
     void saveSettings(next).catch(() => warnStorageOnce('设置保存失败，修改可能不会被记住'))
   },
 
+  // ---------------- actions ----------------
+  saveAction: (action) => {
+    const list = get().settings.actions
+    const exists = list.some((a) => a.id === action.id)
+    const next = exists ? list.map((a) => (a.id === action.id ? action : a)) : [...list, action]
+    get().updateSettings({ actions: next })
+  },
+
+  deleteAction: (id) => {
+    const list = get().settings.actions
+    if (list.length <= 1) {
+      // 全删光的话动作面板和 dock 就空了，留最后一个更安全
+      get().toast('至少要保留一个动作', 'error')
+      return
+    }
+    get().updateSettings({ actions: list.filter((a) => a.id !== id) })
+    get().toast('已删除动作', 'success')
+  },
+
+  resetActions: () => {
+    get().updateSettings({ actions: normalizeActions(undefined) })
+    get().toast('已恢复默认动作', 'success')
+  },
+
+  newAction: () => createAction(),
+
   // ---------------- ai run ----------------
   startRun: async (actionId, opts) => {
     const { doc, settings, activeParagraphId, contextCards } = get()
@@ -506,7 +539,7 @@ export const useApp = create<AppState>((set, get) => ({
     const target = doc.paragraphs[targetIndex]
     if (!target) return
     // 哪些动作允许目标段落为空，交给 action 元数据决定，别在这里硬编码动作 id
-    if (!actionMeta(actionId).allowEmptyTarget && !target.text.trim()) {
+    if (!actionMeta(actionId, settings.actions).allowEmptyTarget && !target.text.trim()) {
       get().toast('这一段是空的', 'error')
       return
     }
@@ -521,7 +554,7 @@ export const useApp = create<AppState>((set, get) => ({
       settings,
     })
 
-    const meta = actionMeta(actionId)
+    const meta = actionMeta(actionId, settings.actions)
     const run: AiRun = {
       id: newId(),
       actionId,
@@ -646,4 +679,3 @@ export const selectActiveParagraph = (s: AppState): Paragraph | null => {
   return s.doc.paragraphs.find((p) => p.id === s.activeParagraphId) ?? null
 }
 
-export { ACTIONS }

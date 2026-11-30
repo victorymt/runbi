@@ -1,13 +1,12 @@
 import { useEffect, useRef } from 'react'
 import type { JSX, MouseEvent as ReactMouseEvent } from 'react'
 import { useApp } from '../store'
-import { actionMeta } from '../lib/actions'
 import type { AiActionId } from '../types'
 import { commitActiveParagraph } from './ParagraphBlock'
 import { copyText } from '../lib/clipboard'
 
-/** dock 上直出的三个动作，其余动作走 action sheet */
-const DOCK_ACTIONS: AiActionId[] = ['polish', 'rewrite', 'continue']
+/** dock 上最多直出几个动作，其余走 action sheet（顺序跟用户在设置里的排布一致） */
+const DOCK_ACTION_COUNT = 3
 
 /** 长按多久算长按（ms） */
 const LONG_PRESS_MS = 420
@@ -25,6 +24,9 @@ export function Dock(): JSX.Element {
   const cancelRun = useApp((s) => s.cancelRun)
   const openSheet = useApp((s) => s.openSheet)
   const readOnly = useApp((s) => s.readOnly)
+  // 动作是用户可配置的：删掉了就少一个按钮，新增的排在后面
+  const actions = useApp((s) => s.settings.actions)
+  const dockActions = actions.slice(0, DOCK_ACTION_COUNT)
   const toggleReadOnly = useApp((s) => s.toggleReadOnly)
   const toast = useApp((s) => s.toast)
 
@@ -159,15 +161,15 @@ export function Dock(): JSX.Element {
           </button>
         ) : (
           <>
-            {DOCK_ACTIONS.map((id) => (
+            {dockActions.map((action, i) => (
               <button
-                key={id}
+                key={action.id}
                 type="button"
-                className={`dock-btn${id === 'polish' ? ' dock-btn--primary' : ''}`}
+                className={`dock-btn${i === 0 ? ' dock-btn--primary' : ''}`}
                 disabled={!activeId}
-                {...pressProps(id)}
+                {...pressProps(action.id)}
               >
-                {actionMeta(id).label}
+                {action.label}
               </button>
             ))}
             <button

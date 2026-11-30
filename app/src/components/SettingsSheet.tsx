@@ -33,6 +33,8 @@ export function SettingsSheet() {
   const settings = useApp((s) => s.settings)
   const updateSettings = useApp((s) => s.updateSettings)
   const closeSheet = useApp((s) => s.closeSheet)
+  const openSheet = useApp((s) => s.openSheet)
+  const actions = useApp((s) => s.settings.actions)
   const toast = useApp((s) => s.toast)
 
   const [showKey, setShowKey] = useState(false)
@@ -287,6 +289,16 @@ export function SettingsSheet() {
             <span className="field-hint">
               {(settings.systemPrompt ?? '').trim() ? '当前使用自定义提示词' : '当前使用内置默认'}
             </span>
+          </div>
+        </div>
+
+        <div className="field">
+          <div className="field-label">动作与提示词</div>
+          <button type="button" className="btn btn--block" onClick={() => openSheet('actions')}>
+            管理动作（{actions.length} 个）
+          </button>
+          <div className="field-hint">
+            润色、改写这些按钮发给 AI 的提示词由你决定：可以改文字、改规则，也能新增自己的动作或删掉不用的。
           </div>
         </div>
 

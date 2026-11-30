@@ -14,7 +14,7 @@ import type {
   ID,
   Paragraph,
 } from '../types'
-import { actionMeta } from './actions.ts'
+import { CUSTOM_ACTION, actionMeta } from './actions.ts'
 import { MESSAGE_OVERHEAD_TOKENS, estimateTokens } from './token.ts'
 
 /** 续写/改写时，最多带几段「后文」供衔接 */
@@ -55,8 +55,6 @@ const SYSTEM_BASE = [
   '5. 不要复述上下文里与任务无关的内容。',
 ].join('\n')
 
-const CONTINUE_SYSTEM_EXTRA = '续写规则：直接接在已有文字的后面往下写，不要重复已有内容，不要重写前面的句子。'
-
 /** 内置默认系统提示词，设置面板里作为占位说明展示 */
 export const DEFAULT_SYSTEM_PROMPT = SYSTEM_BASE
 
@@ -65,33 +63,29 @@ interface TaskCopy {
   instruction: string
 }
 
+/** 当前动作的元数据（动作是用户可配置的数据，以 settings.actions 为准） */
+function metaOf(input: BuildPromptInput) {
+  return actionMeta(input.actionId, input.settings?.actions)
+}
+
+/**
+ * 组装「【任务】」那一行。
+ * 优先用动作里配的提示词（用户可以在设置里改）；「自定义」动作则用用户当场输入的那句话。
+ */
 function taskCopy(input: BuildPromptInput): TaskCopy {
-  const meta = actionMeta(input.actionId)
-  switch (input.actionId) {
-    case 'polish':
-      return { instruction: '润色【目标段落】：保持原意、事实和语气不变，让句子更通顺、准确、自然；不要扩写，也不要缩写。' }
-    case 'rewrite':
-      return { instruction: '改写【目标段落】：保持原意和信息量不变，换一种表达方式重写，句式可以不同，但不要增加新的事实。' }
-    case 'continue':
-      return {
-        instruction:
-          '续写【目标段落】：接着这一段最后一句继续往下写，只输出新增的文字。不要重复已有内容，不要重写前面的句子，不要总结前文。',
-      }
-    case 'expand':
-      return { instruction: '扩写【目标段落】：保持原意和语气不变，补充细节、论据或描写，让内容更充分，篇幅明显增加。' }
-    case 'shorten':
-      return { instruction: '缩写【目标段落】：保留关键信息和语气，删去冗余表达，篇幅明显缩短。' }
-    case 'custom': {
-      const extra = (input.instruction ?? '').trim()
-      return {
-        instruction: extra
-          ? `按用户的自定义要求处理【目标段落】：${extra}`
-          : '按用户的要求修改【目标段落】，让它更符合写作需要。',
-      }
+  if (input.actionId === CUSTOM_ACTION.id) {
+    const extra = (input.instruction ?? '').trim()
+    return {
+      instruction: extra
+        ? `按用户的自定义要求处理【目标段落】：${extra}`
+        : '按用户的要求修改【目标段落】，让它更符合写作需要。',
     }
-    default:
-      return { instruction: `处理【目标段落】：${meta.hint || '按通用写作要求修改这一段。'}` }
   }
+  const meta = metaOf(input)
+  const configured = (meta.instruction ?? '').trim()
+  if (configured) return { instruction: configured }
+  // 用户把提示词清空了：退回按 hint 生成，别发一个没有任务的请求出去
+  return { instruction: `处理【目标段落】：${meta.hint || '按通用写作要求修改这一段。'}` }
 }
 
 // ---------------- 内部结构 ----------------
@@ -152,7 +146,7 @@ function prepare(input: BuildPromptInput): Prepared {
   const targetIndex = resolveTargetIndex(input)
   const targetText = (input.target?.text ?? '').trim()
 
-  const wantsFollowing = input.actionId === 'continue' || input.actionId === 'rewrite'
+  const wantsFollowing = metaOf(input).useFollowing === true
   const followParas = wantsFollowing ? paragraphs.slice(targetIndex + 1, targetIndex + 1 + FOLLOW_MAX_PARAS) : []
   const followingIds = new Set<ID>(followParas.map((p) => p.id))
 
@@ -199,7 +193,7 @@ function prepare(input: BuildPromptInput): Prepared {
 
 function targetSectionLabel(input: BuildPromptInput, prepared: Prepared): string {
   const no = prepared.targetIndex + 1
-  if (input.actionId === 'continue') {
+  if (metaOf(input).allowEmptyTarget) {
     return `【目标段落】（第 ${no} 段，是当前文档已经写到的地方，请从这里接着往下写）`
   }
   return `【目标段落】（第 ${no} 段，需要处理的就是这一段）`
@@ -209,7 +203,9 @@ function buildSystem(input: BuildPromptInput): string {
   // 用户在设置里写了系统提示词就用他的（用于固定文风/身份），否则用内置默认
   const custom = input.settings?.systemPrompt?.trim()
   const base = custom ? custom : SYSTEM_BASE
-  return input.actionId === 'continue' ? `${base}\n${CONTINUE_SYSTEM_EXTRA}` : base
+  // 动作自己的附加规则（例如续写要求「不要重复已有内容」）也由用户配置
+  const extra = (metaOf(input).systemExtra ?? '').trim()
+  return extra ? `${base}\n${extra}` : base
 }
 
 function buildUser(input: BuildPromptInput, prepared: Prepared, followingText: string, hasMoreFollowing: boolean): string {
@@ -221,7 +217,7 @@ function buildUser(input: BuildPromptInput, prepared: Prepared, followingText: s
     parts.push(`【上下文】（按顺序提供，用于理解和衔接；不要直接复述）\n${blocks.join('\n\n')}`)
   }
 
-  const emptyText = input.actionId === 'continue' ? '（这一段还是空的，请直接开始写）' : '（这一段是空的）'
+  const emptyText = metaOf(input).allowEmptyTarget ? '（这一段还是空的，请直接开始写）' : '（这一段是空的）'
   const targetText = prepared.targetText || emptyText
   parts.push(`${targetSectionLabel(input, prepared)}\n${targetText}`)
 

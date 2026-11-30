@@ -30,16 +30,25 @@ export interface DocMeta {
 
 // ---------------- AI ----------------
 
-export type AiActionId = 'polish' | 'rewrite' | 'continue' | 'expand' | 'shorten' | 'custom'
+/** 动作 id：内置动作是固定字符串，用户新增的动作是随机 id，所以不写成联合类型 */
+export type AiActionId = string
 
 export interface ActionMeta {
   id: AiActionId
+  /** 按钮上显示的文字 */
   label: string
+  /** 按钮下方的一行说明 */
   hint: string
+  /** 发给模型的【任务】指令；「自定义」动作忽略此项（改用用户当场输入的那句话） */
+  instruction: string
+  /** 追加到 system 消息末尾的额外规则（可选），例如续写要求「不要重复已有内容」 */
+  systemExtra?: string
   /** 结果默认如何落到文档里 */
   defaultMode: ApplyMode
   /** 目标段落为空时是否仍允许执行（续写就是典型场景） */
   allowEmptyTarget?: boolean
+  /** 是否把目标段落之后的文字当作「后文」一起发送（续写/改写需要） */
+  useFollowing?: boolean
 }
 
 /** 生成结果的应用方式 */
@@ -56,6 +65,8 @@ export interface AiSettings {
   contextWindow: number
   /** 自定义系统提示词；留空则用内置默认 */
   systemPrompt?: string
+  /** 动作列表（润色/改写/续写…）。用户可以改名、改提示词、增删，存在本地。 */
+  actions: ActionMeta[]
 }
 
 // ---------------- 上下文 ----------------
@@ -141,7 +152,7 @@ export interface AiRun {
 
 // ---------------- UI ----------------
 
-export type SheetKind = 'action' | 'context' | 'settings' | 'import' | null
+export type SheetKind = 'action' | 'context' | 'settings' | 'import' | 'actions' | null
 
 export interface Toast {
   id: ID

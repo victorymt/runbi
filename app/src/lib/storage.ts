@@ -1,5 +1,6 @@
 import { get, set, del } from 'idb-keyval'
 import type { AiSettings, Doc, DocMeta } from '../types'
+import { DEFAULT_ACTIONS, normalizeActions } from './actions.ts'
 
 const K_SETTINGS = 'runbi:settings'
 const K_INDEX = 'runbi:docs:index'
@@ -13,6 +14,7 @@ export const DEFAULT_SETTINGS: AiSettings = {
   maxTokens: 2000,
   contextWindow: 32000,
   systemPrompt: '',
+  actions: DEFAULT_ACTIONS,
 }
 
 export const PROVIDER_PRESETS: { id: string; name: string; baseUrl: string; model: string }[] = [
@@ -27,10 +29,11 @@ export const PROVIDER_PRESETS: { id: string; name: string; baseUrl: string; mode
 export async function loadSettings(): Promise<AiSettings> {
   try {
     const s = await get<AiSettings>(K_SETTINGS)
-    if (!s) return { ...DEFAULT_SETTINGS }
-    return { ...DEFAULT_SETTINGS, ...s }
+    // actions 可能是老版本存下的（没有提示词字段）或被手改坏的，统一过一遍校验
+    if (!s) return { ...DEFAULT_SETTINGS, actions: normalizeActions(undefined) }
+    return { ...DEFAULT_SETTINGS, ...s, actions: normalizeActions(s.actions) }
   } catch {
-    return { ...DEFAULT_SETTINGS }
+    return { ...DEFAULT_SETTINGS, actions: normalizeActions(undefined) }
   }
 }
 

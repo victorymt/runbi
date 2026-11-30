@@ -32,6 +32,8 @@ export function ResultCard(): JSX.Element | null {
   const cancelRun = useApp((s) => s.cancelRun)
   const openSheet = useApp((s) => s.openSheet)
   const readOnly = useApp((s) => s.readOnly)
+  // 动作是用户可配置的，结果卡标题要跟着用户的改名走
+  const actions = useApp((s) => s.settings.actions)
 
   const cardRef = useRef<HTMLDivElement | null>(null)
   const runId = run?.id ?? null
@@ -50,7 +52,7 @@ export function ResultCard(): JSX.Element | null {
 
   if (!run) return null
 
-  const meta = actionMeta(run.actionId)
+  const meta = actionMeta(run.actionId, actions)
   const streaming = run.status === 'streaming'
   const done = run.status === 'done'
   const failed = run.status === 'error'
