@@ -4,7 +4,7 @@ import { DEFAULT_ACTIONS } from '../lib/actions'
 import { DEFAULT_SETTINGS } from '../lib/storage'
 import { makeParagraph, newId } from '../lib/paragraphs'
 import { useApp } from '../store'
-import type { ActionMeta, Doc } from '../types'
+import type { ActionMeta, AiRun, Doc } from '../types'
 
 export function makeDoc(text = '原始内容'): Doc {
   return {
@@ -16,12 +16,32 @@ export function makeDoc(text = '原始内容'): Doc {
   }
 }
 
+export function makeRun(over: Partial<AiRun> = {}): AiRun {
+  return {
+    id: 'run-1',
+    actionId: 'polish',
+    actionLabel: '润色',
+    targetParagraphId: 'p1',
+    mode: 'replace',
+    status: 'done',
+    text: '生成出来的正文',
+    promptTokens: 128,
+    promptPreview: '【System】…\n\n【User】…',
+    trimmed: [],
+    startedAt: Date.now(),
+    ...over,
+  }
+}
+
 export function cloneDefaults(): ActionMeta[] {
   return DEFAULT_ACTIONS.map((a) => ({ ...a }))
 }
 
-/** 把 store 重置成一份可控的初始状态，每个用例开始前调用 */
-export function seedState(patch: Record<string, unknown> = {}): void {
+/**
+ * 把 store 重置成一份可控的初始状态，每个用例开始前调用。
+ * patch 用 AppState 的 Partial，字段名写错时 TS 会直接报错（用 Record<string, unknown> 会静默失效）。
+ */
+export function seedState(patch: Partial<ReturnType<typeof useApp.getState>> = {}): void {
   useApp.setState({
     ready: true,
     doc: null,

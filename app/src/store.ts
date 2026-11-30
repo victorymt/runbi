@@ -107,6 +107,9 @@ interface AppState {
 
 let abortController: AbortController | null = null
 
+/** 编辑后延迟多久落盘（防抖）。导出是为了让测试用同一个值，而不是自己抄一份 */
+export const SAVE_DEBOUNCE_MS = 500
+
 /**
  * 待保存的改动。按 docId 分开记，不能用模块级单一计时器：
  * 否则编辑完 A 后立刻切到 B 再编辑，B 的 scheduleSave 会把 A 的待保存任务 clear 掉，
@@ -164,7 +167,7 @@ function scheduleSave(doc: Doc) {
       const latest = pendingSaves.get(doc.id)
       pendingSaves.delete(doc.id)
       if (latest) void persistDoc(latest)
-    }, 500),
+    }, SAVE_DEBOUNCE_MS),
   )
 }
 

@@ -4,13 +4,11 @@
 // ============================================================
 
 import { clear } from 'idb-keyval'
-import { beforeEach, describe, expect, it } from 'vitest'
-import { useApp } from '../store'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { SAVE_DEBOUNCE_MS, useApp } from '../store'
 import { INSTRUCTION_MAX } from '../lib/actions'
 import { loadDoc, loadDocMetas, loadSettings, saveDoc } from '../lib/storage'
 import { makeDoc, seedState, sleep } from './helpers'
-
-const DEBOUNCE_MS = 500
 
 describe('store 持久化', () => {
   beforeEach(async () => {
@@ -31,7 +29,7 @@ describe('store 持久化', () => {
     await useApp.getState().deleteDoc(doc.id)
 
     // 越过防抖时间，确认没有任何补写
-    await sleep(DEBOUNCE_MS + 200)
+    await sleep(SAVE_DEBOUNCE_MS + 150)
 
     expect(await loadDoc(doc.id)).toBeNull()
     expect((await loadDocMetas()).some((m) => m.id === doc.id)).toBe(false)
@@ -67,8 +65,10 @@ describe('store 持久化', () => {
     for (let i = 0; i < 5; i += 1) {
       useApp.getState().updateSettings({ baseUrl: `https://x${i}.example.com/v1` })
     }
-    await sleep(120)
-    expect((await loadSettings()).baseUrl).toBe('https://x4.example.com/v1')
+    // 写入是异步的：轮询等待真正落盘，而不是靠经验值 sleep
+    await vi.waitFor(async () => {
+      expect((await loadSettings()).baseUrl).toBe('https://x4.example.com/v1')
+    })
   })
 })
 
@@ -90,9 +90,10 @@ describe('store 动作管理', () => {
     const inMemory = useApp.getState().settings.actions.find((a) => a.id === 'act-long')
     expect(inMemory?.instruction.length).toBe(INSTRUCTION_MAX)
 
-    await sleep(120)
-    const onDisk = (await loadSettings()).actions.find((a) => a.id === 'act-long')
-    expect(onDisk?.instruction.length).toBe(INSTRUCTION_MAX)
+    await vi.waitFor(async () => {
+      const onDisk = (await loadSettings()).actions.find((a) => a.id === 'act-long')
+      expect(onDisk?.instruction.length).toBe(INSTRUCTION_MAX)
+    })
   })
 
   it('至少保留一个动作，删到最后一个会被拒绝', () => {

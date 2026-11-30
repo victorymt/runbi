@@ -3,7 +3,7 @@
 // 覆盖的都是「纯逻辑单测够不到、但用户能直接撞上」的路径。
 // ============================================================
 
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ActionEditorSheet } from '../components/ActionEditorSheet'
@@ -100,29 +100,5 @@ describe('ActionEditorSheet', () => {
     await user.click(screen.getByRole('button', { name: /新增动作/ }))
     const instruction = screen.getByLabelText('发给 AI 的提示词') as HTMLTextAreaElement
     expect(instruction.maxLength).toBe(INSTRUCTION_MAX)
-  })
-
-  it('超长提示词在保存时被截断，内存态与持久化态一致', async () => {
-    const user = userEvent.setup()
-    render(<ActionEditorSheet />)
-
-    await user.click(screen.getByRole('button', { name: /新增动作/ }))
-    const labelInput = screen.getByLabelText('按钮文字')
-    await user.clear(labelInput)
-    await user.type(labelInput, '长文')
-    // 直接塞 values 比逐字输入快，模拟「粘贴一大段」
-    const instruction = screen.getByLabelText('发给 AI 的提示词') as HTMLTextAreaElement
-    await user.clear(instruction)
-    await user.click(instruction)
-    await user.paste('长'.repeat(INSTRUCTION_MAX + 500))
-
-    // 受 maxLength 限制，输入框本身就到不了上限以上
-    expect(instruction.value.length).toBeLessThanOrEqual(INSTRUCTION_MAX)
-
-    await user.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => {
-      const saved = actionsOf().find((a) => a.label === '长文')
-      expect(saved?.instruction.length).toBeLessThanOrEqual(INSTRUCTION_MAX)
-    })
   })
 })

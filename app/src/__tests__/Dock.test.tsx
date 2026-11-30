@@ -9,7 +9,7 @@ import { Dock } from '../components/Dock'
 import { DEFAULT_ACTIONS } from '../lib/actions'
 import { DEFAULT_SETTINGS } from '../lib/storage'
 import type { ActionMeta } from '../types'
-import { makeDoc, seedState } from './helpers'
+import { makeDoc, makeRun, seedState } from './helpers'
 
 function action(id: string, label: string): ActionMeta {
   return { id, label, hint: '', instruction: `${label}的提示词`, defaultMode: 'replace' }
@@ -60,19 +60,7 @@ describe('Dock', () => {
     seedState({
       doc,
       activeParagraphId: doc.paragraphs[0].id,
-      run: {
-        id: 'r1',
-        actionId: 'polish',
-        actionLabel: '润色',
-        targetParagraphId: doc.paragraphs[0].id,
-        mode: 'replace',
-        status: 'streaming',
-        text: '',
-        promptTokens: 0,
-        promptPreview: '',
-        trimmed: [],
-        startedAt: Date.now(),
-      },
+      run: makeRun({ targetParagraphId: doc.paragraphs[0].id, status: 'streaming', text: '' }),
     })
     render(<Dock />)
     expect(dockLabels()).toEqual([])

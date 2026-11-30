@@ -8,23 +8,10 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { ResultCard } from '../components/ResultCard'
 import { DEFAULT_SETTINGS } from '../lib/storage'
 import type { ActionMeta, AiRun } from '../types'
-import { makeDoc, seedState } from './helpers'
+import { makeDoc, makeRun, seedState } from './helpers'
 
 function runOf(over: Partial<AiRun> = {}): AiRun {
-  return {
-    id: 'run-1',
-    actionId: 'act-abc123',
-    actionLabel: '公文化',
-    targetParagraphId: 'p1',
-    mode: 'replace',
-    status: 'done',
-    text: '生成出来的正文',
-    promptTokens: 128,
-    promptPreview: '【System】…\n\n【User】…',
-    trimmed: [],
-    startedAt: Date.now(),
-    ...over,
-  }
+  return makeRun({ actionId: 'act-abc123', actionLabel: '公文化', ...over })
 }
 
 function seedRun(actions: ActionMeta[], over: Partial<AiRun> = {}): void {
