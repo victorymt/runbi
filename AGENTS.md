@@ -25,10 +25,15 @@ scripts/ocr-review.sh <commit>    # 审指定提交
 ### 这个环境里 ocr 的坑（脚本已处理，手工跑时也要注意）
 
 - **会话目录写不进去**：ocr 要写 `~/.opencodereview/sessions/`，在沙箱里是只读的，会报
-  `mkdir ... read-only file system`。必须把 `HOME` 指向仓库内的假目录，并软链真实 config：
-  `scripts/ocr-review.sh` 已经做了这件事，用完自动清理。
-- **别把 config 软链带进审查**：假 HOME 里的 `config.json` 是软链，含 API Key。
-  手工跑时务必加 `--exclude '.ocr-home/**'`。
+  `mkdir ... read-only file system`。必须把 `HOME` 指向一个可写目录，并软链真实 config：
+  `scripts/ocr-review.sh` 已经做了，用完自动清理。
+- **假 HOME 不要放在仓库里**：用 `mktemp -d` 放仓库外。原因有三——并发跑两次不会互相
+  `rm -rf` 掉会话；含凭据的 config 软链不会落进工作区（只靠 `.gitignore` 兜底不够）；
+  配合 `umask 077` 会话内容不会对同机其他用户可读。手工跑时如果非要放在仓库内，
+  必须加 `--exclude '.ocr-home/**'`。
+- **覆盖 HOME 会丢 git 全局配置**：ocr 会派生子进程跑 `git diff`，看不到真实的
+  `~/.gitconfig`（`core.excludesfile` / `safe.directory` / `diff.*`）可能静默改变结果。
+  脚本里已经把 `GIT_CONFIG_GLOBAL` 显式指回真实路径，手工跑时注意同样处理。
 - **一次 review 控制在 10 分钟左右**：后台任务大约 15 分钟会被 SIGTERM。
   用 `--effort low --timeout 12`，文件多就分批审。
 - **`src/__tests__/**` 默认不被审**：ocr 的 `default_path` 规则会跳过测试目录。
