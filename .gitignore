@@ -1,0 +1,30 @@
+# 依赖
+node_modules/
+.pnpm-store/
+
+# 构建产物（npm run build 生成，可随时重建）
+app/dist/
+.vite/
+
+# 机器专属配置（app/.npmrc 里是本机绝对缓存路径，换机器会失效）
+app/.npmrc
+.npmrc
+
+# 日志与临时文件
+*.log
+npm-debug.log*
+*.tmp
+*.bak
+
+# 环境变量与密钥（本项目 BYOK，Key 存在浏览器里，不应出现在仓库）
+.env
+.env.*
+!.env.example
+
+# 编辑器 / 操作系统
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~

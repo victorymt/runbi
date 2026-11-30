@@ -1,0 +1,339 @@
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import type {
+  ChangeEvent,
+  CompositionEvent,
+  FocusEvent,
+  JSX,
+  KeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+} from 'react'
+import { useApp } from '../store'
+import type { ID, Paragraph } from '../types'
+
+// ============================================================
+// 模块级注册表：store 只记录「哪一段被激活」，但真正把焦点/光标
+// 放回 textarea 需要等 React 渲染完。切段、合并都要用它做跨段聚焦。
+// ============================================================
+
+interface EditorEntry {
+  el: HTMLTextAreaElement
+  /** 该 textarea 当前是否处于输入法组合（拼音）状态 */
+  composing: boolean
+}
+
+const editors = new Map<ID, EditorEntry>()
+
+export type CaretPos = number | 'start' | 'end'
+
+function applyCaret(el: HTMLTextAreaElement, caret: CaretPos) {
+  const len = el.value.length
+  const pos = caret === 'start' ? 0 : caret === 'end' ? len : Math.max(0, Math.min(caret, len))
+  try {
+    el.setSelectionRange(pos, pos)
+  } catch {
+    // 个别输入法/浏览器在特定时机调用 setSelectionRange 会抛错，忽略即可
+  }
+}
+
+/** 立刻把焦点放到某段的 textarea（元素已挂载才有效）。 */
+export function focusParagraph(pid: ID, caret: CaretPos = 'end'): boolean {
+  const entry = editors.get(pid)
+  if (!entry) return false
+  entry.el.focus({ preventScroll: true })
+  applyCaret(entry.el, caret)
+  return true
+}
+
+/** 目标段落还没挂载（新建段落）时先记账，等它挂载后再聚焦。 */
+let pendingFocus: { id: ID; caret: CaretPos } | null = null
+
+function requestFocus(pid: ID, caret: CaretPos = 'end') {
+  if (!focusParagraph(pid, caret)) pendingFocus = { id: pid, caret }
+}
+
+/** 只查看、不消费：StrictMode 下 effect 会跑两遍，消费早了第二遍就丢焦点 */
+function peekPending(pid: ID): CaretPos | null {
+  return pendingFocus && pendingFocus.id === pid ? pendingFocus.caret : null
+}
+
+/** 真正把焦点/光标应用出去时才消费掉记账 */
+function takePending(pid: ID): CaretPos | null {
+  if (pendingFocus && pendingFocus.id === pid) {
+    const caret = pendingFocus.caret
+    pendingFocus = null
+    return caret
+  }
+  return null
+}
+
+function syncToStore(pid: ID, text: string) {
+  const s = useApp.getState()
+  const p = s.doc?.paragraphs.find((x) => x.id === pid)
+  if (p && p.text !== text) s.setParagraphText(pid, text)
+}
+
+/**
+ * 把「当前正在编辑、可能还没同步进 store」的文本提交掉。
+ * 点 dock 触发 AI 之前调用，保证模型拿到的是屏幕上的最新正文。
+ * 组合（拼音）进行中绝不提交，否则会把拼音字母写进正文。
+ */
+export function commitActiveParagraph(): void {
+  const active = document.activeElement
+  for (const [pid, entry] of editors) {
+    if (entry.el === active) {
+      if (entry.composing) return
+      syncToStore(pid, entry.el.value)
+      return
+    }
+  }
+}
+
+function autosize(el: HTMLTextAreaElement) {
+  // auto → scrollHeight 是 textarea 自增高的标准做法；
+  // +1px 抹平 iOS/Android 对 scrollHeight 的取整差异，避免内部出现滚动条。
+  el.style.height = 'auto'
+  el.style.height = `${el.scrollHeight + 1}px`
+}
+
+interface ParagraphBlockProps {
+  para: Paragraph
+  index: number
+  active: boolean
+  inContext: boolean
+}
+
+export function ParagraphBlock({ para, index, active, inContext }: ParagraphBlockProps): JSX.Element {
+  const taRef = useRef<HTMLTextAreaElement | null>(null)
+  const boxRef = useRef<HTMLDivElement | null>(null)
+  const composingRef = useRef(false)
+  const prevActiveRef = useRef(active)
+  /** Shift+Enter 的软换行：放行一次，不要当成切段 */
+  const allowNewlineRef = useRef(false)
+
+  const setActiveParagraph = useApp((s) => s.setActiveParagraph)
+  const readOnly = useApp((s) => s.readOnly)
+
+  // ---- 注册 / 注销 textarea ----
+  const attachRef = useCallback(
+    (el: HTMLTextAreaElement | null) => {
+      taRef.current = el
+      if (el) editors.set(para.id, { el, composing: composingRef.current })
+      else editors.delete(para.id)
+    },
+    [para.id],
+  )
+
+  // ---- 进入只读时把 DOM 拉回 store 的真实内容 ----
+  // 场景：正在打拼音时点了只读，组合结束才上屏的那几个字会被 store 守卫拦掉，
+  // 于是 DOM 比 store 多出几个字，看起来像「改了没保存」。这里强制对齐。
+  useEffect(() => {
+    if (!readOnly) return
+    const el = taRef.current
+    if (el && el.value !== para.text) el.value = para.text
+  }, [readOnly, para.text])
+
+  // ---- 外部文本变化（接受 AI 结果 / 导入 / 合并）同步进 textarea ----
+  // textarea 是「非受控」的：组合期间 React 若用 value 回写会把中文打断，
+  // 所以 DOM 持有正在编辑的文本，store 只做落库，二者在这里对齐。
+  useLayoutEffect(() => {
+    const el = taRef.current
+    if (!el) return
+    if (!composingRef.current && el.value !== para.text) {
+      const focused = document.activeElement === el
+      const caret = el.selectionStart ?? 0
+      el.value = para.text
+      if (focused) applyCaret(el, Math.min(caret, para.text.length))
+    }
+    autosize(el)
+  }, [para.text])
+
+  // ---- store 驱动的激活：DOM 一提交就同步聚焦 ----
+  // 这里刻意不用 rAF：后台标签页 / 省电模式会把 rAF 节流到几百毫秒甚至不触发，
+  // 而「切段后键盘还留在屏幕上」就取决于这一下聚焦，必须确定性地发生。
+  // useLayoutEffect 在 DOM 提交后、绘制前运行，ref 已经挂好，等价于「等重渲染完再 focus」。
+  useLayoutEffect(() => {
+    if (!active) {
+      prevActiveRef.current = false
+      return
+    }
+    const first = !prevActiveRef.current
+    prevActiveRef.current = true
+    // StrictMode 会 mount→cleanup→mount，所以这里用「看一眼」而不是直接消费 pending
+    if (!first && peekPending(para.id) === null) return
+    const el = taRef.current
+    if (!el) return
+    const caret = takePending(para.id)
+    if (caret !== null) {
+      el.focus({ preventScroll: true })
+      applyCaret(el, caret)
+    } else if (document.activeElement !== el) {
+      el.focus({ preventScroll: true })
+    }
+    // 切段 / 合并后把目标段滚到 dock 之上（.para 的 scroll-margin-bottom 负责留白）
+    boxRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [active, para.id])
+
+  // ---- 横竖屏切换后字宽变了，高度要重算 ----
+  useEffect(() => {
+    const onResize = () => {
+      const el = taRef.current
+      if (el) autosize(el)
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  // ---------------- 输入 ----------------
+
+  function syncFrom(el: HTMLTextAreaElement) {
+    syncToStore(para.id, el.value)
+  }
+
+  /** 某些 Android 输入法的回车只插入 \n、不派发可拦截的 keydown：按 \n 兜底切段。 */
+  function splitByNewline(el: HTMLTextAreaElement) {
+    const parts = el.value.split('\n')
+    if (parts.length < 2) return
+    const s = useApp.getState()
+    s.setParagraphText(para.id, parts[0])
+    let anchor: ID = para.id
+    for (let i = 1; i < parts.length; i += 1) {
+      const id = s.insertParagraphAfter(anchor, parts[i])
+      if (!id) break
+      anchor = id
+    }
+    // 单个回车：光标应在新段开头；多行粘贴：光标落在最后一段末尾
+    requestFocus(anchor, parts.length === 2 ? 'start' : 'end')
+  }
+
+  function handleChange(e: ChangeEvent<HTMLTextAreaElement>) {
+    const el = e.currentTarget
+    autosize(el) // 组合过程中也要跟着长高（只改高度，不动 value，安全）
+    if (readOnly) return // 只读：DOM 不该有变化，有也是浏览器回滚过程中的噪声，别写回 store
+    if (composingRef.current) return // 组合中：DOM 是草稿，等 compositionend 一次性回写
+    if (el.value.includes('\n') && !allowNewlineRef.current) {
+      splitByNewline(el)
+      return
+    }
+    allowNewlineRef.current = false
+    syncFrom(el)
+  }
+
+  function handleCompositionStart() {
+    composingRef.current = true
+    const entry = editors.get(para.id)
+    if (entry) entry.composing = true
+  }
+
+  function handleCompositionEnd(e: CompositionEvent<HTMLTextAreaElement>) {
+    composingRef.current = false
+    const entry = editors.get(para.id)
+    if (entry) entry.composing = false
+    const el = e.currentTarget
+    autosize(el)
+    // 组合结束：把这一串中文一次性写回 store（组合期间被跳过的所有字符）
+    if (el.value.includes('\n') && !allowNewlineRef.current) splitByNewline(el)
+    else syncFrom(el)
+  }
+
+  function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (readOnly) return // 只读：不切段、不合并
+    // 输入法组合期间所有按键都归输入法：此时拦截 Enter/Backspace 会吞字、打断拼音。
+    // nativeEvent.isComposing 是 React 合成事件上最可靠的判断，再叠加 composingRef 兜底。
+    if (e.nativeEvent.isComposing || composingRef.current) return
+    const el = e.currentTarget
+
+    if (e.key === 'Enter') {
+      if (e.shiftKey) {
+        allowNewlineRef.current = true // Shift+Enter 保留段内软换行
+        return
+      }
+      e.preventDefault()
+      const start = el.selectionStart ?? el.value.length
+      const end = el.selectionEnd ?? start
+      const before = el.value.slice(0, start)
+      const after = el.value.slice(end)
+      const s = useApp.getState()
+      s.setParagraphText(para.id, before) // 前半留本段
+      const newId = s.insertParagraphAfter(para.id, after) // 后半进新段
+      if (newId) requestFocus(newId, 'start') // 新段聚焦，光标在开头
+      return
+    }
+
+    if (e.key === 'Backspace') {
+      const start = el.selectionStart ?? 0
+      const end = el.selectionEnd ?? start
+      if (start !== 0 || end !== 0) return
+      const s = useApp.getState()
+      const doc = s.doc
+      if (!doc) return
+      const idx = doc.paragraphs.findIndex((p) => p.id === para.id)
+      if (idx <= 0) {
+        // 首段：只允许删掉空段落（整篇至少保留一段）
+        if (el.value === '' && doc.paragraphs.length > 1) {
+          e.preventDefault()
+          const nextId = doc.paragraphs[1].id
+          s.removeParagraph(para.id)
+          requestFocus(nextId, 'start')
+        }
+        return
+      }
+      e.preventDefault()
+      const prev = doc.paragraphs[idx - 1]
+      const seam = prev.text.length
+      s.setParagraphText(prev.id, prev.text + el.value)
+      // 先聚焦上一段再删本段：本段一旦卸载焦点会掉到 body，手机键盘会跟着收起
+      focusParagraph(prev.id, seam)
+      s.removeParagraph(para.id)
+      return
+    }
+  }
+
+  function handleFocus() {
+    if (!active) setActiveParagraph(para.id)
+  }
+
+  function handleBlur(e: FocusEvent<HTMLTextAreaElement>) {
+    if (composingRef.current) return
+    syncFrom(e.currentTarget)
+  }
+
+  function handleBoxClick(e: ReactMouseEvent<HTMLDivElement>) {
+    // 点段落留白 / 序号也进入编辑（落点放段尾）
+    const el = taRef.current
+    if (!el || e.target === el) return
+    el.focus()
+    applyCaret(el, 'end')
+  }
+
+  return (
+    <div
+      ref={boxRef}
+      className={`para${active ? ' para--active' : ''}${inContext ? ' para--ctx' : ''}`}
+      onClick={handleBoxClick}
+    >
+      <div className="para-head">
+        <span className="para-idx">{index + 1}</span>
+        {inContext && <span className="para-badge">上下文</span>}
+      </div>
+      <textarea
+        ref={attachRef}
+        className={readOnly ? 'para-textarea para-textarea--readonly' : 'para-textarea'}
+        aria-label={`第 ${index + 1} 段正文`}
+        aria-readonly={readOnly || undefined}
+        defaultValue={para.text}
+        placeholder={readOnly ? '' : '写点什么…'}
+        rows={1}
+        readOnly={readOnly}
+        autoComplete="off"
+        enterKeyHint={readOnly ? 'done' : 'enter'}
+        spellCheck={false}
+        onChange={handleChange}
+        onCompositionStart={handleCompositionStart}
+        onCompositionEnd={handleCompositionEnd}
+        onKeyDown={handleKeyDown}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
+      />
+    </div>
+  )
+}

@@ -1,0 +1,318 @@
+import { useState } from 'react'
+import { useApp } from '../store'
+import { PROVIDER_PRESETS } from '../lib/storage'
+import { testConnection } from '../lib/ai'
+import { DEFAULT_SYSTEM_PROMPT } from '../lib/context'
+import type { AiErrorKind } from '../types'
+import { Sheet } from './Sheet'
+
+/** 每种失败原因给一句「下一步该点哪」的建议，而不是只显示「失败」。 */
+const ADVICE: Record<AiErrorKind, string> = {
+  cors: '浏览器被跨域（CORS）限制挡住了。换一个允许浏览器直连的厂商，或者自建一个中转 / 反代，把 baseURL 指向它。',
+  network: '网络不通。检查手机网络、baseURL 有没有写错（多打空格 / http 少了 s）、是否被公司或校园网拦截。',
+  auth: 'API Key 不对或已失效。回厂商后台重新复制一遍，注意别带前后空格或换行。',
+  notfound: '地址不对。baseURL 一般以 /v1 结尾，例如 https://api.deepseek.com/v1；别把 /chat/completions 也填进来。',
+  model: '模型名不存在。对照厂商文档检查大小写和斜杠，例如 deepseek-chat、Qwen/Qwen2.5-7B-Instruct。',
+  ratelimit: '被限流或者额度用完了。等一两分钟再试，或换一个 Key / 更便宜的模型。',
+  server: '对方服务器出错。稍后重试；持续失败就换个厂商。',
+  aborted: '请求被取消了，再点一次「测试连接」。',
+  parse: '返回的不是 OpenAI 兼容格式。确认 baseURL 指向的是 /chat/completions 兼容接口。',
+  unknown: '看下面的原始信息定位；也可以先换个厂商勾一下「预设」对比。',
+}
+
+interface TestResult {
+  ok: boolean
+  message: string
+  advice?: string
+  detail?: string
+}
+
+/** 设置面板：BYOK（用户自己的 baseURL + Key + 模型）。改动即时保存到 IndexedDB。 */
+export function SettingsSheet() {
+  const sheet = useApp((s) => s.sheet)
+  const settings = useApp((s) => s.settings)
+  const updateSettings = useApp((s) => s.updateSettings)
+  const closeSheet = useApp((s) => s.closeSheet)
+  const toast = useApp((s) => s.toast)
+
+  const [showKey, setShowKey] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [result, setResult] = useState<TestResult | null>(null)
+
+  const configured = Boolean(settings.baseUrl.trim() && settings.apiKey.trim() && settings.model.trim())
+
+  async function handleTest() {
+    if (testing) return
+    setTesting(true)
+    setResult(null)
+    try {
+      const r = await testConnection(settings)
+      if (r.ok) {
+        setResult({ ok: true, message: `连接成功，${settings.model} 可以用了。` })
+        toast('连接成功', 'success')
+      } else {
+        const advice = ADVICE[r.error.kind] ?? ADVICE.unknown
+        setResult({ ok: false, message: r.error.message, advice, detail: r.error.detail })
+        toast(`连接失败：${r.error.message}`, 'error')
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      setResult({ ok: false, message: `测试失败：${message}`, advice: ADVICE.unknown })
+      toast('测试失败', 'error')
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  function setNumber(patch: 'temperature' | 'maxTokens' | 'contextWindow', raw: string) {
+    if (raw.trim() === '') return
+    const n = Number(raw)
+    if (!Number.isFinite(n)) return
+    if (patch === 'temperature') updateSettings({ temperature: n })
+    else if (patch === 'maxTokens') updateSettings({ maxTokens: n })
+    else updateSettings({ contextWindow: n })
+  }
+
+  return (
+    <Sheet
+      open={sheet === 'settings'}
+      title="AI 接口设置"
+      onClose={closeSheet}
+      foot={
+        <>
+          <button
+            type="button"
+            className="btn btn--block"
+            onClick={() => void handleTest()}
+            disabled={testing || !configured}
+          >
+            {testing ? (
+              <>
+                <span className="spinner" /> 测试中
+              </>
+            ) : (
+              '测试连接'
+            )}
+          </button>
+          <button type="button" className="btn btn--primary btn--block" onClick={closeSheet}>
+            完成
+          </button>
+        </>
+      }
+    >
+      <div className="card-list">
+        <div className="field">
+          <div className="field-label">快速填入</div>
+          <div className="row row--wrap">
+            {PROVIDER_PRESETS.map((preset) => {
+              const active = settings.baseUrl.trim() === preset.baseUrl && settings.model.trim() === preset.model
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={active ? 'chip chip--auto' : 'chip'}
+                  onClick={() => {
+                    updateSettings({ baseUrl: preset.baseUrl, model: preset.model })
+                    setResult(null)
+                  }}
+                >
+                  {preset.name}
+                </button>
+              )
+            })}
+          </div>
+          <div className="field-hint">点一下填好地址和模型名，再粘上自己的 API Key 就能用。</div>
+        </div>
+
+        <div className="field">
+          <label className="field-label" htmlFor="st-base">
+            接口地址 baseURL
+          </label>
+          <input
+            id="st-base"
+            className="input"
+            value={settings.baseUrl}
+            placeholder="https://api.deepseek.com/v1"
+            inputMode="url"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            onChange={(e) => updateSettings({ baseUrl: e.target.value })}
+          />
+          <div className="field-hint">OpenAI 兼容接口，一般以 /v1 结尾。</div>
+        </div>
+
+        <div className="field">
+          <label className="field-label" htmlFor="st-key">
+            API Key
+          </label>
+          <div className="row">
+            <div className="list-item-main">
+              <input
+                id="st-key"
+                className="input"
+                type={showKey ? 'text' : 'password'}
+                value={settings.apiKey}
+                placeholder="sk-…"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(e) => updateSettings({ apiKey: e.target.value })}
+              />
+            </div>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setShowKey((v) => !v)}
+              aria-pressed={showKey}
+              aria-label={showKey ? '隐藏 API Key' : '显示 API Key'}
+            >
+              {showKey ? '隐藏' : '显示'}
+            </button>
+          </div>
+        </div>
+
+        <div className="field">
+          <label className="field-label" htmlFor="st-model">
+            模型名
+          </label>
+          <input
+            id="st-model"
+            className="input"
+            value={settings.model}
+            placeholder="deepseek-chat"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            onChange={(e) => updateSettings({ model: e.target.value })}
+          />
+        </div>
+
+        <div className="divider" />
+
+        <div className="field">
+          <label className="field-label" htmlFor="st-temp">
+            温度 temperature（0–2）
+          </label>
+          <input
+            id="st-temp"
+            className="input"
+            type="number"
+            inputMode="decimal"
+            min={0}
+            max={2}
+            step={0.1}
+            value={settings.temperature}
+            onChange={(e) => setNumber('temperature', e.target.value)}
+            onBlur={(e) => {
+              const n = Number(e.target.value)
+              updateSettings({ temperature: Number.isFinite(n) ? Math.min(2, Math.max(0, n)) : 0.8 })
+            }}
+          />
+          <div className="field-hint">越低越稳，越高越发散。润色建议 0.6–0.9。</div>
+        </div>
+
+        <div className="field">
+          <label className="field-label" htmlFor="st-maxtok">
+            单次最大输出 maxTokens
+          </label>
+          <input
+            id="st-maxtok"
+            className="input"
+            type="number"
+            inputMode="numeric"
+            min={64}
+            step={100}
+            value={settings.maxTokens}
+            onChange={(e) => setNumber('maxTokens', e.target.value)}
+            onBlur={(e) => {
+              const n = Number(e.target.value)
+              updateSettings({ maxTokens: Number.isFinite(n) ? Math.min(32768, Math.max(64, Math.round(n))) : 2000 })
+            }}
+          />
+        </div>
+
+        <div className="field">
+          <label className="field-label" htmlFor="st-window">
+            上下文窗口 contextWindow
+          </label>
+          <input
+            id="st-window"
+            className="input"
+            type="number"
+            inputMode="numeric"
+            min={1000}
+            step={1000}
+            value={settings.contextWindow}
+            onChange={(e) => setNumber('contextWindow', e.target.value)}
+            onBlur={(e) => {
+              const n = Number(e.target.value)
+              updateSettings({
+                contextWindow: Number.isFinite(n) ? Math.min(2000000, Math.max(1000, Math.round(n))) : 32000,
+              })
+            }}
+          />
+          <div className="field-hint">用来算上下文预算条。不确定就按厂商文档填，8k / 32k / 128k。</div>
+        </div>
+
+        <div className="divider" />
+
+        <div className="field">
+          <label className="field-label" htmlFor="st-sysprompt">
+            系统提示词（可选）
+          </label>
+          <textarea
+            id="st-sysprompt"
+            className="textarea"
+            rows={6}
+            spellCheck={false}
+            placeholder={DEFAULT_SYSTEM_PROMPT}
+            value={settings.systemPrompt ?? ''}
+            onChange={(e) => updateSettings({ systemPrompt: e.target.value })}
+          />
+          <div className="field-hint">
+            留空就用内置默认（要求模型只输出正文，不加解释、代码块和引号）。想固定文风或身份就写在这里，
+            例如「你是《读库》的编辑，文字克制，少用形容词，不用网络流行语」。
+          </div>
+          <div className="row">
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={() => updateSettings({ systemPrompt: '' })}
+              disabled={!(settings.systemPrompt ?? '').trim()}
+            >
+              恢复默认
+            </button>
+            <span className="field-hint">
+              {(settings.systemPrompt ?? '').trim() ? '当前使用自定义提示词' : '当前使用内置默认'}
+            </span>
+          </div>
+        </div>
+
+        {result && (
+          <div className="card">
+            <div className="card-list">
+              <div className="row row--between">
+                <span className={result.ok ? 'chip chip--auto' : 'chip'}>{result.ok ? '✓ 连接成功' : '✕ 连接失败'}</span>
+                {!result.ok && <span className="badge">看下面建议</span>}
+              </div>
+              <div className={result.ok ? 'small' : 'result-text--error'}>{result.message}</div>
+              {result.advice && <div className="field-hint">怎么办：{result.advice}</div>}
+              {result.detail && <div className="mono muted small">{result.detail}</div>}
+            </div>
+          </div>
+        )}
+
+        <div className="card card--muted">
+          <div className="card-list">
+            <div className="small">API Key 只保存在这台设备的浏览器（IndexedDB）里，不会上传到我们的服务器。</div>
+            <div className="field-hint">
+              所有请求都由手机直接发往你填的 baseURL。换设备或清缓存后需要重新填。改动即时保存，点「完成」收起面板。
+            </div>
+          </div>
+        </div>
+      </div>
+    </Sheet>
+  )
+}

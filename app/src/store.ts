@@ -1,0 +1,550 @@
+import { create } from 'zustand'
+import type {
+  AiActionId,
+  AiRun,
+  AiSettings,
+  ApplyMode,
+  ContextCard,
+  Doc,
+  DocMeta,
+  ID,
+  Paragraph,
+  SheetKind,
+  Toast,
+} from './types'
+import { ACTIONS, actionMeta } from './lib/actions'
+import { makeParagraph, newId, paragraphsFromText, docTitleFromText } from './lib/paragraphs'
+import { buildPrompt } from './lib/context'
+import { streamChat } from './lib/ai'
+import {
+  DEFAULT_SETTINGS,
+  deleteDocData,
+  loadDoc,
+  loadDocMetas,
+  loadSettings,
+  saveDoc,
+  saveSettings,
+} from './lib/storage'
+
+/** 自动上下文：向前取几段、向后取几段 */
+const AUTO_PREV = 3
+const AUTO_NEXT = 1
+
+interface AppState {
+  // ---- data ----
+  ready: boolean
+  docMetas: DocMeta[]
+  doc: Doc | null
+  settings: AiSettings
+
+  // ---- editor ----
+  activeParagraphId: ID | null
+
+  // ---- context ----
+  contextCards: ContextCard[]
+  /** 用户手动删掉/停用的自动上下文段落 id，切换段落重建时不再加回来 */
+  autoExcluded: ID[]
+
+  // ---- ai ----
+  run: AiRun | null
+
+  // ---- ui ----
+  sheet: SheetKind
+  toasts: Toast[]
+  /** 只读模式：锁定正文编辑与 AI 应用，专注阅读/校对 */
+  readOnly: boolean
+
+  // ---- lifecycle ----
+  hydrate: () => Promise<void>
+
+  // ---- documents ----
+  createDoc: (title?: string) => Promise<void>
+  openDoc: (id: ID) => Promise<void>
+  closeDoc: () => void
+  renameDoc: (title: string) => void
+  deleteDoc: (id: ID) => Promise<void>
+  importText: (raw: string, title?: string) => Promise<void>
+
+  // ---- editing ----
+  setParagraphText: (pid: ID, text: string) => void
+  setActiveParagraph: (pid: ID | null) => void
+  insertParagraphAfter: (pid: ID, text?: string) => ID | null
+  removeParagraph: (pid: ID) => void
+
+  // ---- context ----
+  rebuildAutoContext: (targetIndex: number) => void
+  addParagraphsToContext: (ids: ID[]) => void
+  addNoteToContext: (text: string, label?: string) => void
+  removeContextCard: (id: ID) => void
+  toggleContextCard: (id: ID) => void
+  resetAutoExcluded: () => void
+
+  // ---- settings ----
+  updateSettings: (patch: Partial<AiSettings>) => void
+
+  // ---- ai run ----
+  startRun: (actionId: AiActionId, opts?: { instruction?: string; mode?: ApplyMode }) => Promise<void>
+  cancelRun: () => void
+  acceptRun: () => void
+  discardRun: () => void
+  setRunMode: (mode: ApplyMode) => void
+
+  // ---- ui ----
+  setReadOnly: (v: boolean) => void
+  toggleReadOnly: () => void
+  openSheet: (kind: SheetKind) => void
+  closeSheet: () => void
+  toast: (text: string, kind?: Toast['kind']) => void
+  dismissToast: (id: ID) => void
+}
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+let abortController: AbortController | null = null
+
+function scheduleSave(doc: Doc) {
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(async () => {
+    const metas = await saveDoc(doc)
+    useApp.setState({ docMetas: metas })
+  }, 500)
+}
+
+function touch(doc: Doc): Doc {
+  return { ...doc, updatedAt: Date.now() }
+}
+
+function isConfigured(s: AiSettings): boolean {
+  return Boolean(s.baseUrl.trim() && s.apiKey.trim() && s.model.trim())
+}
+
+export const useApp = create<AppState>((set, get) => ({
+  ready: false,
+  docMetas: [],
+  doc: null,
+  settings: { ...DEFAULT_SETTINGS },
+  activeParagraphId: null,
+  contextCards: [],
+  autoExcluded: [],
+  run: null,
+  sheet: null,
+  toasts: [],
+  readOnly: false,
+
+  // ---------------- lifecycle ----------------
+  hydrate: async () => {
+    const [settings, docMetas] = await Promise.all([loadSettings(), loadDocMetas()])
+    set({ settings, docMetas, ready: true })
+  },
+
+  // ---------------- documents ----------------
+  createDoc: async (title) => {
+    const p = makeParagraph('')
+    const doc: Doc = {
+      id: newId(),
+      title: title?.trim() || '未命名文档',
+      paragraphs: [p],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }
+    const metas = await saveDoc(doc)
+    set({
+      doc,
+      docMetas: metas,
+      activeParagraphId: p.id,
+      contextCards: [],
+      autoExcluded: [],
+      run: null,
+      sheet: null,
+    })
+  },
+
+  openDoc: async (id) => {
+    const doc = await loadDoc(id)
+    if (!doc) {
+      get().toast('文档读取失败', 'error')
+      return
+    }
+    const first = doc.paragraphs[0]?.id ?? null
+    set({
+      doc,
+      activeParagraphId: first,
+      contextCards: [],
+      autoExcluded: [],
+      run: null,
+      sheet: null,
+    })
+    if (first) {
+      const idx = doc.paragraphs.findIndex((p) => p.id === first)
+      get().rebuildAutoContext(idx)
+    }
+  },
+
+  closeDoc: () => {
+    set({ doc: null, activeParagraphId: null, contextCards: [], autoExcluded: [], run: null, sheet: null })
+  },
+
+  renameDoc: (title) => {
+    const doc = get().doc
+    if (!doc || get().readOnly) return
+    const next = touch({ ...doc, title: title.trim() || '未命名文档' })
+    set({ doc: next })
+    scheduleSave(next)
+  },
+
+  deleteDoc: async (id) => {
+    const metas = await deleteDocData(id)
+    const { doc } = get()
+    set({ docMetas: metas })
+    if (doc?.id === id) get().closeDoc()
+  },
+
+  importText: async (raw, title) => {
+    const texts = paragraphsFromText(raw)
+    if (texts.length === 0) {
+      get().toast('没有可导入的内容', 'error')
+      return
+    }
+    const paragraphs = texts.map((t) => makeParagraph(t))
+    const doc: Doc = {
+      id: newId(),
+      title: title?.trim() || docTitleFromText(raw, '导入的文档'),
+      paragraphs,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }
+    const metas = await saveDoc(doc)
+    set({
+      doc,
+      docMetas: metas,
+      activeParagraphId: paragraphs[0].id,
+      contextCards: [],
+      autoExcluded: [],
+      run: null,
+      sheet: null,
+    })
+    get().rebuildAutoContext(0)
+    get().toast(`已导入 ${paragraphs.length} 段`, 'success')
+  },
+
+  // ---------------- editing ----------------
+  setParagraphText: (pid, text) => {
+    const doc = get().doc
+    if (!doc || get().readOnly) return
+    const idx = doc.paragraphs.findIndex((p) => p.id === pid)
+    if (idx < 0) return
+    const paragraphs = doc.paragraphs.slice()
+    paragraphs[idx] = { ...paragraphs[idx], text }
+    const next = touch({ ...doc, paragraphs })
+    set({ doc: next })
+    scheduleSave(next)
+  },
+
+  setActiveParagraph: (pid) => {
+    const doc = get().doc
+    if (!doc || !pid) {
+      set({ activeParagraphId: pid })
+      return
+    }
+    const idx = doc.paragraphs.findIndex((p) => p.id === pid)
+    set({ activeParagraphId: pid })
+    if (idx >= 0) get().rebuildAutoContext(idx)
+  },
+
+  insertParagraphAfter: (pid, text = '') => {
+    const doc = get().doc
+    if (!doc || get().readOnly) return null
+    const idx = doc.paragraphs.findIndex((p) => p.id === pid)
+    if (idx < 0) return null
+    const p = makeParagraph(text)
+    const paragraphs = doc.paragraphs.slice()
+    paragraphs.splice(idx + 1, 0, p)
+    const next = touch({ ...doc, paragraphs })
+    set({ doc: next, activeParagraphId: p.id })
+    scheduleSave(next)
+    get().rebuildAutoContext(idx + 1)
+    return p.id
+  },
+
+  removeParagraph: (pid) => {
+    const doc = get().doc
+    if (!doc || doc.paragraphs.length <= 1 || get().readOnly) return
+    const idx = doc.paragraphs.findIndex((p) => p.id === pid)
+    if (idx < 0) return
+    const paragraphs = doc.paragraphs.slice()
+    paragraphs.splice(idx, 1)
+    const next = touch({ ...doc, paragraphs })
+    const activeId =
+      get().activeParagraphId === pid
+        ? (paragraphs[Math.max(0, idx - 1)]?.id ?? paragraphs[0]?.id ?? null)
+        : get().activeParagraphId
+    set({ doc: next, activeParagraphId: activeId })
+    scheduleSave(next)
+    if (activeId) {
+      const newIdx = paragraphs.findIndex((p) => p.id === activeId)
+      get().rebuildAutoContext(newIdx)
+    }
+  },
+
+  // ---------------- context ----------------
+  rebuildAutoContext: (targetIndex) => {
+    const doc = get().doc
+    if (!doc) return
+    const kept = get().contextCards.filter((c) => c.source === 'user')
+    const excluded = new Set(get().autoExcluded)
+    const auto: ContextCard[] = []
+    const push = (i: number, role: string) => {
+      const p = doc.paragraphs[i]
+      if (!p || !p.text.trim()) return
+      if (excluded.has(p.id)) return
+      auto.push({
+        id: `auto-${p.id}`,
+        kind: 'paragraphs',
+        label: `${role} · 第 ${i + 1} 段`,
+        paragraphIds: [p.id],
+        source: 'auto',
+        enabled: true,
+      })
+    }
+    for (let i = Math.max(0, targetIndex - AUTO_PREV); i < targetIndex; i++) push(i, '前文')
+    for (let i = targetIndex + 1; i <= Math.min(doc.paragraphs.length - 1, targetIndex + AUTO_NEXT); i++)
+      push(i, '后文')
+    set({ contextCards: [...auto, ...kept] })
+  },
+
+  addParagraphsToContext: (ids) => {
+    const doc = get().doc
+    if (!doc) return
+    const cards = get().contextCards.slice()
+    for (const pid of ids) {
+      if (cards.some((c) => c.kind === 'paragraphs' && c.paragraphIds?.includes(pid))) continue
+      const idx = doc.paragraphs.findIndex((p) => p.id === pid)
+      if (idx < 0) continue
+      cards.push({
+        id: newId(),
+        kind: 'paragraphs',
+        label: `第 ${idx + 1} 段`,
+        paragraphIds: [pid],
+        source: 'user',
+        enabled: true,
+      })
+    }
+    set({ contextCards: cards })
+    get().toast('已加入上下文', 'success')
+  },
+
+  addNoteToContext: (text, label) => {
+    const t = text.trim()
+    if (!t) return
+    set({
+      contextCards: [
+        ...get().contextCards,
+        {
+          id: newId(),
+          kind: 'note',
+          label: label?.trim() || t.slice(0, 12),
+          text: t,
+          source: 'user',
+          enabled: true,
+        },
+      ],
+    })
+  },
+
+  removeContextCard: (id) => {
+    const card = get().contextCards.find((c) => c.id === id)
+    const cards = get().contextCards.filter((c) => c.id !== id)
+    if (card?.source === 'auto' && card.paragraphIds?.length) {
+      // 自动卡被删掉 = 用户明确不要这段，记下来，切段落重建时不要再塞回来
+      const merged = new Set([...get().autoExcluded, ...card.paragraphIds])
+      set({ contextCards: cards, autoExcluded: [...merged] })
+      return
+    }
+    set({ contextCards: cards })
+  },
+
+  toggleContextCard: (id) => {
+    const card = get().contextCards.find((c) => c.id === id)
+    if (!card) return
+    // 自动卡停用等价于「不要它」——直接移除并记入 excluded；手动卡才保留禁用态
+    if (card.source === 'auto') {
+      get().removeContextCard(id)
+      return
+    }
+    set({
+      contextCards: get().contextCards.map((c) => (c.id === id ? { ...c, enabled: !c.enabled } : c)),
+    })
+  },
+
+  resetAutoExcluded: () => {
+    const { doc, activeParagraphId } = get()
+    set({ autoExcluded: [] })
+    if (doc && activeParagraphId) {
+      const idx = doc.paragraphs.findIndex((p) => p.id === activeParagraphId)
+      if (idx >= 0) get().rebuildAutoContext(idx)
+    }
+    get().toast('已恢复自动上下文', 'success')
+  },
+
+  // ---------------- settings ----------------
+  updateSettings: (patch) => {
+    const next = { ...get().settings, ...patch }
+    set({ settings: next })
+    void saveSettings(next)
+  },
+
+  // ---------------- ai run ----------------
+  startRun: async (actionId, opts) => {
+    const { doc, settings, activeParagraphId, contextCards } = get()
+    if (!doc || !activeParagraphId) {
+      get().toast('先点一个段落', 'error')
+      return
+    }
+    if (!isConfigured(settings)) {
+      get().toast('先配置 AI 接口（baseURL / API Key / 模型）', 'error')
+      set({ sheet: 'settings' })
+      return
+    }
+    const targetIndex = doc.paragraphs.findIndex((p) => p.id === activeParagraphId)
+    const target = doc.paragraphs[targetIndex]
+    if (!target) return
+    if (actionId !== 'continue' && !target.text.trim()) {
+      get().toast('这一段是空的', 'error')
+      return
+    }
+
+    const built = buildPrompt({
+      actionId,
+      instruction: opts?.instruction,
+      target,
+      targetIndex,
+      paragraphs: doc.paragraphs,
+      contextCards: contextCards.filter((c) => c.enabled),
+      settings,
+    })
+
+    const meta = actionMeta(actionId)
+    const run: AiRun = {
+      id: newId(),
+      actionId,
+      targetParagraphId: target.id,
+      mode: opts?.mode ?? meta.defaultMode,
+      status: 'streaming',
+      text: '',
+      promptTokens: built.promptTokens,
+      promptPreview: built.promptPreview,
+      trimmed: built.trimmed,
+      startedAt: Date.now(),
+      instruction: opts?.instruction,
+    }
+    set({ run, sheet: null })
+
+    abortController?.abort()
+    abortController = new AbortController()
+    await streamChat({
+      settings,
+      messages: built.messages,
+      signal: abortController.signal,
+      onDelta: (delta) => {
+        const cur = get().run
+        if (!cur || cur.id !== run.id) return
+        set({ run: { ...cur, text: cur.text + delta } })
+      },
+      onDone: (full) => {
+        const cur = get().run
+        if (!cur || cur.id !== run.id) return
+        set({ run: { ...cur, status: 'done', text: full } })
+      },
+      onError: (error) => {
+        const cur = get().run
+        if (!cur || cur.id !== run.id) return
+        if (error.kind === 'aborted') {
+          set({ run: null })
+          return
+        }
+        set({ run: { ...cur, status: 'error', error } })
+      },
+    })
+  },
+
+  cancelRun: () => {
+    abortController?.abort()
+    abortController = null
+    set({ run: null })
+  },
+
+  acceptRun: () => {
+    const { run, doc, readOnly } = get()
+    if (readOnly) {
+      get().toast('只读模式下不能应用结果，先退出只读', 'error')
+      return
+    }
+    if (!run || !doc || run.status !== 'done') return
+    const text = run.text.trim()
+    if (!text) {
+      get().toast('结果是空的', 'error')
+      return
+    }
+    const idx = doc.paragraphs.findIndex((p) => p.id === run.targetParagraphId)
+    if (idx < 0) {
+      set({ run: null })
+      return
+    }
+    const paragraphs = doc.paragraphs.slice()
+    if (run.mode === 'replace') {
+      paragraphs[idx] = { ...paragraphs[idx], text }
+    } else {
+      const parts = paragraphsFromText(text)
+      const added = (parts.length ? parts : [text]).map((t) => makeParagraph(t))
+      paragraphs.splice(idx + 1, 0, ...added)
+    }
+    const next = touch({ ...doc, paragraphs })
+    set({ doc: next, run: null })
+    scheduleSave(next)
+    get().toast(run.mode === 'replace' ? '已替换本段' : '已插入新段落', 'success')
+  },
+
+  discardRun: () => {
+    abortController?.abort()
+    abortController = null
+    set({ run: null })
+  },
+
+  setRunMode: (mode) => {
+    const run = get().run
+    if (!run) return
+    set({ run: { ...run, mode } })
+  },
+
+  // ---------------- ui ----------------
+  setReadOnly: (v) => {
+    if (get().readOnly === v) return
+    if (v) {
+      // 进入只读：正在生成的请求没有意义了，直接停掉
+      abortController?.abort()
+      abortController = null
+      set({ readOnly: true, run: null, sheet: null })
+      get().toast('已进入只读模式', 'info')
+    } else {
+      set({ readOnly: false })
+      get().toast('已退出只读，可以编辑了', 'success')
+    }
+  },
+  toggleReadOnly: () => get().setReadOnly(!get().readOnly),
+
+  openSheet: (kind) => set({ sheet: kind }),
+  closeSheet: () => set({ sheet: null }),
+  toast: (text, kind = 'info') => {
+    const t: Toast = { id: newId(), text, kind }
+    set({ toasts: [...get().toasts, t] })
+    setTimeout(() => get().dismissToast(t.id), 2600)
+  },
+  dismissToast: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
+}))
+
+/** 供组件使用的派生选择器 */
+export const selectActiveParagraph = (s: AppState): Paragraph | null => {
+  if (!s.doc || !s.activeParagraphId) return null
+  return s.doc.paragraphs.find((p) => p.id === s.activeParagraphId) ?? null
+}
+
+export { ACTIONS }

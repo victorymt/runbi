@@ -1,0 +1,87 @@
+import { get, set, del } from 'idb-keyval'
+import type { AiSettings, Doc, DocMeta } from '../types'
+
+const K_SETTINGS = 'runbi:settings'
+const K_INDEX = 'runbi:docs:index'
+const docKey = (id: string) => `runbi:doc:${id}`
+
+export const DEFAULT_SETTINGS: AiSettings = {
+  baseUrl: '',
+  apiKey: '',
+  model: '',
+  temperature: 0.8,
+  maxTokens: 2000,
+  contextWindow: 32000,
+  systemPrompt: '',
+}
+
+export const PROVIDER_PRESETS: { id: string; name: string; baseUrl: string; model: string }[] = [
+  { id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  { id: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  { id: 'siliconflow', name: '硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-7B-Instruct' },
+  { id: 'dashscope', name: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+  { id: 'moonshot', name: 'Kimi', baseUrl: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
+  { id: 'zhipu', name: '智谱（需中转）', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
+]
+
+export async function loadSettings(): Promise<AiSettings> {
+  try {
+    const s = await get<AiSettings>(K_SETTINGS)
+    if (!s) return { ...DEFAULT_SETTINGS }
+    return { ...DEFAULT_SETTINGS, ...s }
+  } catch {
+    return { ...DEFAULT_SETTINGS }
+  }
+}
+
+export async function saveSettings(s: AiSettings): Promise<void> {
+  await set(K_SETTINGS, s)
+}
+
+export async function loadDocMetas(): Promise<DocMeta[]> {
+  try {
+    const list = await get<DocMeta[]>(K_INDEX)
+    return Array.isArray(list) ? list : []
+  } catch {
+    return []
+  }
+}
+
+async function writeIndex(metas: DocMeta[]): Promise<void> {
+  const sorted = [...metas].sort((a, b) => b.updatedAt - a.updatedAt)
+  await set(K_INDEX, sorted)
+}
+
+export async function loadDoc(id: string): Promise<Doc | null> {
+  try {
+    const d = await get<Doc>(docKey(id))
+    return d ?? null
+  } catch {
+    return null
+  }
+}
+
+/** 保存文档并同步索引。索引里只存轻量元信息。 */
+export async function saveDoc(doc: Doc): Promise<DocMeta[]> {
+  await set(docKey(doc.id), doc)
+  const metas = await loadDocMetas()
+  const chars = doc.paragraphs.reduce((n, p) => n + p.text.length, 0)
+  const meta: DocMeta = {
+    id: doc.id,
+    title: doc.title,
+    updatedAt: doc.updatedAt,
+    chars,
+  }
+  const next = metas.filter((m) => m.id !== doc.id)
+  next.push(meta)
+  await writeIndex(next)
+  return next
+}
+
+export async function deleteDocData(id: string): Promise<DocMeta[]> {
+  await del(docKey(id))
+  const metas = await loadDocMetas()
+  const next = metas.filter((m) => m.id !== id)
+  await writeIndex(next)
+  return next
+}

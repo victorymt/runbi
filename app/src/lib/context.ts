@@ -1,0 +1,342 @@
+// ============================================================
+// prompt 组装：把「动作 + 上下文卡 + 目标段落 + 后文」拼成 messages。
+// 设计目标：
+// 1. 模型只输出正文（不要解释 / 代码块 / 引号）；
+// 2. 上下文卡片可被用户删除/禁用，超预算时按优先级自动裁剪并告知；
+// 3. promptPreview 是人能读懂、能直接复制给别的模型的完整 prompt。
+// ============================================================
+
+import type {
+  AiActionId,
+  AiSettings,
+  ChatMessage,
+  ContextCard,
+  ID,
+  Paragraph,
+} from '../types'
+import { actionMeta } from './actions.ts'
+import { MESSAGE_OVERHEAD_TOKENS, estimateTokens } from './token.ts'
+
+/** 续写/改写时，最多带几段「后文」供衔接 */
+const FOLLOW_MAX_PARAS = 2
+/** 「后文」最多带多少字符（防止目标在文档中间时把后半篇全塞进去） */
+const FOLLOW_MAX_CHARS = 800
+/** contextWindow 没填时的兜底值 */
+const DEFAULT_CONTEXT_WINDOW = 32000
+/** 至少给 prompt 留多少 token 空间（防止 maxTokens 比窗口还大） */
+const MIN_USABLE_TOKENS = 256
+
+export interface BuildPromptInput {
+  actionId: AiActionId
+  instruction?: string
+  target: Paragraph
+  targetIndex: number
+  paragraphs: Paragraph[]
+  contextCards: ContextCard[]
+  settings: AiSettings
+}
+
+export interface BuiltPrompt {
+  messages: ChatMessage[]
+  promptPreview: string
+  promptTokens: number
+  trimmed: string[]
+}
+
+// ---------------- 文案 ----------------
+
+const SYSTEM_BASE = [
+  '你是一位专业的中文写作助手，负责在用户已有的长文档中处理指定的段落。',
+  '输出规则（必须严格遵守）：',
+  '1. 只输出处理后的正文本身，不要输出任何解释、说明、前言、后记、注释，也不要写「以下是……」之类的话。',
+  '2. 不要用 markdown 代码块（```）包裹结果，不要用引号把结果括起来。',
+  '3. 不要添加原文没有的标题、序号或列表符号。',
+  '4. 保持原文的语种和语气（除非任务明确要求改变）。',
+  '5. 不要复述上下文里与任务无关的内容。',
+].join('\n')
+
+const CONTINUE_SYSTEM_EXTRA = '续写规则：直接接在已有文字的后面往下写，不要重复已有内容，不要重写前面的句子。'
+
+/** 内置默认系统提示词，设置面板里作为占位说明展示 */
+export const DEFAULT_SYSTEM_PROMPT = SYSTEM_BASE
+
+interface TaskCopy {
+  /** 写进 user message「【任务】」段的一句话 */
+  instruction: string
+}
+
+function taskCopy(input: BuildPromptInput): TaskCopy {
+  const meta = actionMeta(input.actionId)
+  switch (input.actionId) {
+    case 'polish':
+      return { instruction: '润色【目标段落】：保持原意、事实和语气不变，让句子更通顺、准确、自然；不要扩写，也不要缩写。' }
+    case 'rewrite':
+      return { instruction: '改写【目标段落】：保持原意和信息量不变，换一种表达方式重写，句式可以不同，但不要增加新的事实。' }
+    case 'continue':
+      return {
+        instruction:
+          '续写【目标段落】：接着这一段最后一句继续往下写，只输出新增的文字。不要重复已有内容，不要重写前面的句子，不要总结前文。',
+      }
+    case 'expand':
+      return { instruction: '扩写【目标段落】：保持原意和语气不变，补充细节、论据或描写，让内容更充分，篇幅明显增加。' }
+    case 'shorten':
+      return { instruction: '缩写【目标段落】：保留关键信息和语气，删去冗余表达，篇幅明显缩短。' }
+    case 'custom': {
+      const extra = (input.instruction ?? '').trim()
+      return {
+        instruction: extra
+          ? `按用户的自定义要求处理【目标段落】：${extra}`
+          : '按用户的要求修改【目标段落】，让它更符合写作需要。',
+      }
+    }
+    default:
+      return { instruction: `处理【目标段落】：${meta.hint || '按通用写作要求修改这一段。'}` }
+  }
+}
+
+// ---------------- 内部结构 ----------------
+
+interface PreparedCard {
+  card: ContextCard
+  label: string
+  content: string
+  /** 这张卡在 prompt 里占的 token（含标题行） */
+  tokens: number
+}
+
+interface Prepared {
+  targetIndex: number
+  targetText: string
+  cards: PreparedCard[]
+  followingText: string
+  followingIds: Set<ID>
+  hasMoreFollowing: boolean
+}
+
+function resolveTargetIndex(input: BuildPromptInput): number {
+  const paras = input.paragraphs ?? []
+  const byId = paras.findIndex((p) => p.id === input.target?.id)
+  if (byId >= 0) return byId
+  const raw = Number.isFinite(input.targetIndex) ? Math.floor(input.targetIndex) : -1
+  if (raw < 0) return 0
+  if (raw > paras.length - 1) return Math.max(0, paras.length - 1)
+  return raw
+}
+
+/** 把一张上下文卡解析成可读文本 */
+function cardText(card: ContextCard, byId: Map<ID, string>): string {
+  if (card.kind === 'note') return (card.text ?? '').trim()
+  const ids = card.paragraphIds ?? []
+  const parts: string[] = []
+  for (const id of ids) {
+    const t = byId.get(id)
+    if (t && t.trim()) parts.push(t.trim())
+  }
+  if (parts.length) return parts.join('\n\n')
+  // document 类卡片没有 paragraphIds 时，允许直接用 text 字段
+  return (card.text ?? '').trim()
+}
+
+function truncateChars(text: string, max: number): string {
+  const chars = Array.from(text)
+  if (chars.length <= max) return text
+  return chars.slice(0, max).join('').trimEnd() + '…'
+}
+
+function prepare(input: BuildPromptInput): Prepared {
+  const paragraphs = input.paragraphs ?? []
+  const byId = new Map<ID, string>()
+  for (const p of paragraphs) byId.set(p.id, p.text ?? '')
+
+  const targetIndex = resolveTargetIndex(input)
+  const targetText = (input.target?.text ?? '').trim()
+
+  const wantsFollowing = input.actionId === 'continue' || input.actionId === 'rewrite'
+  const followParas = wantsFollowing ? paragraphs.slice(targetIndex + 1, targetIndex + 1 + FOLLOW_MAX_PARAS) : []
+  const followingIds = new Set<ID>(followParas.map((p) => p.id))
+
+  // 后文最多 FOLLOW_MAX_CHARS 字符
+  const followTexts: string[] = []
+  let used = 0
+  for (const p of followParas) {
+    const t = (p.text ?? '').trim()
+    if (!t) continue
+    if (used >= FOLLOW_MAX_CHARS) break
+    const remain = FOLLOW_MAX_CHARS - used
+    const piece = truncateChars(t, remain)
+    followTexts.push(piece)
+    used += Array.from(piece).length
+  }
+  const followingText = followTexts.join('\n\n')
+  const hasMoreFollowing = paragraphs.length > targetIndex + 1 + followParas.length
+
+  const cards: PreparedCard[] = []
+  for (const card of input.contextCards ?? []) {
+    if (card.enabled === false) continue
+    // 后文已经单独成段，避免和上下文卡重复
+    if (
+      wantsFollowing &&
+      card.kind === 'paragraphs' &&
+      (card.paragraphIds?.length ?? 0) > 0 &&
+      card.paragraphIds!.every((id) => followingIds.has(id))
+    ) {
+      continue
+    }
+    const content = cardText(card, byId)
+    if (!content) continue
+    const label = (card.label ?? '').trim() || (card.kind === 'note' ? '备注' : '上下文')
+    cards.push({
+      card,
+      label,
+      content,
+      tokens: estimateTokens(content) + estimateTokens(label) + MESSAGE_OVERHEAD_TOKENS,
+    })
+  }
+
+  return { targetIndex, targetText, cards, followingText, followingIds, hasMoreFollowing }
+}
+
+function targetSectionLabel(input: BuildPromptInput, prepared: Prepared): string {
+  const no = prepared.targetIndex + 1
+  if (input.actionId === 'continue') {
+    return `【目标段落】（第 ${no} 段，是当前文档已经写到的地方，请从这里接着往下写）`
+  }
+  return `【目标段落】（第 ${no} 段，需要处理的就是这一段）`
+}
+
+function buildSystem(input: BuildPromptInput): string {
+  // 用户在设置里写了系统提示词就用他的（用于固定文风/身份），否则用内置默认
+  const custom = input.settings?.systemPrompt?.trim()
+  const base = custom ? custom : SYSTEM_BASE
+  return input.actionId === 'continue' ? `${base}\n${CONTINUE_SYSTEM_EXTRA}` : base
+}
+
+function buildUser(input: BuildPromptInput, prepared: Prepared, followingText: string, hasMoreFollowing: boolean): string {
+  const parts: string[] = []
+  parts.push(`【任务】\n${taskCopy(input).instruction}`)
+
+  if (prepared.cards.length > 0) {
+    const blocks = prepared.cards.map((c, i) => `[上下文 ${i + 1}｜${c.label}]\n${c.content}`)
+    parts.push(`【上下文】（按顺序提供，用于理解和衔接；不要直接复述）\n${blocks.join('\n\n')}`)
+  }
+
+  const emptyText = input.actionId === 'continue' ? '（这一段还是空的，请直接开始写）' : '（这一段是空的）'
+  const targetText = prepared.targetText || emptyText
+  parts.push(`${targetSectionLabel(input, prepared)}\n${targetText}`)
+
+  if (followingText) {
+    const more = hasMoreFollowing ? '，后面还有内容未列出' : ''
+    parts.push(`【后文】（目标段落之后已有的文字，只用于衔接${more}；不要重写、不要重复）\n${followingText}`)
+  }
+
+  return parts.join('\n\n')
+}
+
+function messagesOf(system: string, user: string): ChatMessage[] {
+  return [
+    { role: 'system', content: system },
+    { role: 'user', content: user },
+  ]
+}
+
+function promptTokensOf(system: string, user: string): number {
+  return estimateTokens(system) + estimateTokens(user) + MESSAGE_OVERHEAD_TOKENS * 2
+}
+
+function previewOf(system: string, user: string): string {
+  return `【System】\n${system}\n\n【User】\n${user}`
+}
+
+/** 预算：模型窗口 - 预留输出 maxTokens */
+function budgetOf(settings: AiSettings): { total: number; usable: number } {
+  const rawTotal = Number(settings?.contextWindow)
+  const total = Number.isFinite(rawTotal) && rawTotal > 0 ? Math.floor(rawTotal) : DEFAULT_CONTEXT_WINDOW
+  const rawMax = Number(settings?.maxTokens)
+  const reserve = Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : 0
+  const usable = Math.max(MIN_USABLE_TOKENS, total - reserve)
+  return { total, usable }
+}
+
+/**
+ * 组装本次请求的 prompt。
+ * 超出预算时自动裁剪：先裁 source === 'auto' 的卡（离目标最远的先裁），
+ * 再裁用户手动添加的卡（后加的卡先裁），最后省略「后文」。
+ * 裁掉的内容写进 trimmed，UI 可以提示用户。
+ */
+export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
+  const system = buildSystem(input)
+  const prepared = prepare(input)
+  const { usable } = budgetOf(input.settings)
+
+  let cards = prepared.cards
+  let followingText = prepared.followingText
+  const trimmed: string[] = []
+
+  let user = buildUser(input, { ...prepared, cards }, followingText, prepared.hasMoreFollowing)
+  let tokens = promptTokensOf(system, user)
+
+  const autoIds = cards.filter((c) => c.card.source === 'auto').map((c) => c.card.id)
+  const userIds = cards
+    .filter((c) => c.card.source !== 'auto')
+    .map((c) => c.card.id)
+    .reverse()
+
+  for (const id of [...autoIds, ...userIds]) {
+    if (tokens <= usable) break
+    const victim = cards.find((c) => c.card.id === id)
+    if (!victim) continue
+    cards = cards.filter((c) => c.card.id !== id)
+    const kindText = victim.card.source === 'auto' ? '自动加入的上下文' : '你添加的上下文'
+    trimmed.push(`已省略${kindText}「${victim.label}」（超出模型上下文预算）`)
+    user = buildUser(input, { ...prepared, cards }, followingText, prepared.hasMoreFollowing)
+    tokens = promptTokensOf(system, user)
+  }
+
+  if (tokens > usable && followingText) {
+    followingText = ''
+    trimmed.push('已省略「后文」（超出模型上下文预算）')
+    user = buildUser(input, { ...prepared, cards }, followingText, false)
+    tokens = promptTokensOf(system, user)
+  }
+
+  if (tokens > usable) {
+    trimmed.push('目标段落本身较长，可能仍然超出模型上下文窗口，建议先精简这一段')
+  }
+
+  return {
+    messages: messagesOf(system, user),
+    promptPreview: previewOf(system, user),
+    promptTokens: tokens,
+    trimmed,
+  }
+}
+
+/**
+ * 预算条用的估算：返回「未裁剪」的原始需求，方便 UI 显示是否超出。
+ * buildPrompt 会自动裁剪到可用预算内；这里不做裁剪。
+ */
+export function estimateBudget(input: BuildPromptInput): {
+  used: number
+  total: number
+  ratio: number
+  segments: { context: number; target: number }
+} {
+  const system = buildSystem(input)
+  const prepared = prepare(input)
+  const user = buildUser(input, prepared, prepared.followingText, prepared.hasMoreFollowing)
+  const used = promptTokensOf(system, user)
+  // total 用「可用 prompt 预算」（窗口 - 预留输出），与真实裁剪阈值一致；
+  // 否则 UI 判超预算会比实际裁剪更宽松，用户会看到「没超」但生成时却被裁。
+  const { usable: total } = budgetOf(input.settings)
+  const context = prepared.cards.reduce((n, c) => n + c.tokens, 0)
+  const target =
+    estimateTokens(taskCopy(input).instruction) +
+    estimateTokens(prepared.targetText) +
+    estimateTokens(prepared.followingText)
+  return {
+    used,
+    total,
+    ratio: total > 0 ? used / total : 0,
+    segments: { context, target },
+  }
+}

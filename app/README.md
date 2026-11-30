@@ -1,0 +1,98 @@
+# 润笔 · 手机端 AI 段落编辑器
+
+基于已有文档的手机端 AI 编辑工具：打开/粘贴一篇文档 → 点某一段 → 润色 / 续写 / 改写 → 流式预览 → 接受或丢弃。
+上下文由你自己掌控：相邻段落会自动加入，你可以随时增删、禁用。
+
+AI 走 BYOK（Bring Your Own Key）：在设置里填 **baseURL + API Key + 模型名**，支持任何 OpenAI 兼容接口。
+**没有服务端，没有账号，文档和 Key 都只存在这台设备的浏览器里。**
+
+---
+
+## 快速开始
+
+```bash
+cd ai-editor/app
+npm install          # 首次
+npm run dev          # → http://localhost:5199
+```
+
+手机访问：手机和电脑连同一个 Wi-Fi，浏览器打开 `http://<电脑局域网IP>:5199`。
+
+### 配置 AI
+
+设置 → 选一个预设（DeepSeek / OpenAI / 硅基流动 / 通义 / Kimi）→ 填 API Key → 点「测试连接」。
+
+> 注意 CORS：纯前端直连要求厂商允许浏览器跨域。实测可直连的有 DeepSeek、OpenRouter、硅基流动、通义 DashScope、火山、千帆；
+> 智谱 / together / groq 预检失败，需要自建中转（任何能转发 `POST /v1/chat/completions` 的服务都行）。
+
+### 本地联调（没有真实 Key 时）
+
+```bash
+node scripts/mock-server.mjs     # → http://127.0.0.1:5301/v1
+```
+
+设置里填 `baseUrl=http://127.0.0.1:5301/v1`、`apiKey=test`、`model=mock`，就能跑通完整的流式 → 接受流程。
+mock 还支持：`apiKey=badkey` 模拟 401、`model=bad-model` 模拟模型名错误，用来验证错误提示。
+
+---
+
+## 怎么用
+
+1. **新建 / 导入**：文档列表页新建空文档，或「导入文本」粘贴（按空行分段）／选 `.txt` `.md` 文件。
+2. **写**：点任意段落开始编辑。回车分段，段首退格合并到上一段。
+3. **让 AI 动手**：点某一段 → 底部选 **润色 / 改写 / 续写**，或点「更多动作」看全部（含扩写、缩写、自定义指令）。
+4. **看结果**：结果出现在该段落**下方**，流式输出；可以切换「替换本段 / 插入新段」，再选接受、重试或丢弃。
+5. **管上下文**：点顶栏的上下文按钮，能看到这次会送给模型哪些内容（自动加入的前后段 + 你手动加的），可开关、删除、添加。
+6. **装到桌面**：Android Chrome 菜单里选「添加到主屏幕」，会像 App 一样全屏打开。
+
+---
+
+## 架构
+
+```
+src/
+  types.ts          全局类型契约
+  store.ts          zustand store：文档 / 上下文 / AI 运行状态 / UI
+  styles.css        设计系统（唯一的 CSS 文件）
+  lib/
+    actions.ts      六个 AI 动作的元信息
+    storage.ts      IndexedDB 持久化 + provider 预设
+    token.ts        token 估算（中文 ≈0.89 token/字）
+    paragraphs.ts   文本 → 段落切分
+    context.ts      prompt 组装 + token 预算裁剪
+    ai.ts           流式客户端（裸 fetch + SSE）+ 错误分类 + 连接测试
+  components/
+    DocList.tsx         文档列表 / 首页
+    Editor.tsx          写作面（顶栏 + 段落列表 + dock）
+    ParagraphBlock.tsx  单段落（自动增高 textarea + IME 守卫 + 分/合段）
+    Dock.tsx            底部动作条
+    ResultCard.tsx      AI 结果卡（流式 / 接受 / 重试 / 丢弃）
+    ActionSheet.tsx     全部动作 + 自定义指令
+    ContextSheet.tsx    上下文管理（token 预算 + 卡片增删）
+    SettingsSheet.tsx   BYOK 配置 + 连接测试
+    ImportSheet.tsx     粘贴 / 选文件导入
+    Sheet.tsx           通用底部面板
+    ToastStack.tsx      轻提示
+scripts/
+  mock-server.mjs   本地 mock OpenAI 服务（联调用）
+  make-icons.mjs    生成 PWA 图标
+```
+
+**几个刻意的技术选择**
+
+- **不用富文本编辑器内核**（Tiptap/ProseMirror）。当前只处理纯文本，段落用原生 `textarea` 更稳：
+  中文输入法不会被打断、包体小、没有 schema 迁移负担。将来要加格式（加粗/标题）时只需替换 `ParagraphBlock` 的渲染层，数据模型不用动。
+- **不用 `openai` 官方 SDK**。它会附带 `X-Stainless-*` 请求头，严格厂商的 CORS 预检只放行
+  `authorization,content-type`，多一个头整个请求就失败。这里用裸 `fetch` 手写 SSE 解析。
+- **生成结果不直接写进文档**。流式文本先落在 `run` 状态里，用户点「接受」才落到段落 —— 保证 AI 不会偷偷改你的稿子。
+- **上下文引用段落 id，不引用位置**。否则前面删一段，上下文就错位了。
+
+---
+
+## 已知限制（第一版）
+
+- 只支持纯文本，不支持加粗/标题/图片/表格。
+- 单设备本地存储，没有云同步、没有多端。
+- 不做行内 ghost text 补全（手机上没有 Tab 键接受，且会与系统输入法预测冲突）。
+- 长文（数万字）时全部段落都在 DOM 里，段落极多（>2000 段）可能变卡，后续再做虚拟列表。
+- Key 以明文存在 IndexedDB（浏览器沙箱内）。共用设备请谨慎。
