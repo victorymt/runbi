@@ -70,9 +70,9 @@ fi
 
 # 配置项内部以 ~/ 开头的路径会解析到假 HOME（典型：core.excludesfile = ~/.gitignore_global），
 # 文件不存在时 git 静默忽略，diff 结果可能变。把 HOME 根目录下的这类真实文件软链进来。
-# 只处理 ~/file、不处理子目录：
-# - ~/.config/git 整个目录已经软链过，子路径本来就可达；
-# - 深层软链会顺着目录软链写进真实 HOME，甚至被 ln -f 删掉真实文件，不值得。
+# 创建前必须确认落点在假 HOME 内部：父目录若是软链指向真实目录（~/.config/git
+# 已整体软链的情况），往里面写会写穿到真实 HOME。用 realpath 解析后判断，
+# 解析到假 HOME 之外的直接跳过——那种情况本来就已经可达。
 # 目标已存在（含软链）时跳过，同样是为了不碰真实文件。
 # 已知残留：include.path 里的**相对**路径以配置文件位置为基准解析，这里覆盖不到。
 while IFS= read -r line; do
@@ -83,12 +83,19 @@ while IFS= read -r line; do
   esac
   rel="${value#\~/}"
   case "$rel" in
-    ""|*/*) continue ;;
+    ""|..|../*|*/..|*/../*) continue ;;
   esac
   target="${REAL_HOME}/${rel}"
   dest="${FAKE_HOME}/${rel}"
-  if [ -e "$target" ] && [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
-    ln -sfn "$target" "$dest"
+  # -f：只软链普通文件，目录/fifo 之类放过
+  if [ -f "$target" ] && [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
+    parent=$(dirname "$dest")
+    case "$(realpath -m "$parent")" in
+      "${FAKE_HOME}"|"${FAKE_HOME}"/*)
+        mkdir -p "$parent"
+        ln -sfn "$target" "$dest"
+        ;;
+    esac
   fi
 done < <(HOME="$REAL_HOME" git config --global --get-regexp '^(core\.(excludesfile|attributesfile)|include\.path)$' 2>/dev/null || true)
 
