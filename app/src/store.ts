@@ -98,15 +98,72 @@ interface AppState {
   dismissToast: (id: ID) => void
 }
 
-let saveTimer: ReturnType<typeof setTimeout> | null = null
 let abortController: AbortController | null = null
 
+/**
+ * 待保存的改动。按 docId 分开记，不能用模块级单一计时器：
+ * 否则编辑完 A 后立刻切到 B 再编辑，B 的 scheduleSave 会把 A 的待保存任务 clear 掉，
+ * A 最后一次改动就永久丢在内存里了。
+ */
+const saveTimers = new Map<ID, ReturnType<typeof setTimeout>>()
+const pendingSaves = new Map<ID, Doc>()
+/** 存储写失败只提醒一次：连续失败时逐条 toast 会刷屏 */
+let storageWarned = false
+
+function warnStorageOnce(message: string) {
+  if (storageWarned) return
+  storageWarned = true
+  useApp.getState().toast(message, 'error')
+}
+
+function persistDoc(doc: Doc) {
+  void saveDoc(doc)
+    .then((metas) => useApp.setState({ docMetas: metas }))
+    .catch(() => {
+      // IndexedDB 写入失败（配额超限 / 隐私模式）不能变成静默的 unhandled rejection
+      warnStorageOnce('保存失败，请检查浏览器存储空间')
+    })
+}
+
 function scheduleSave(doc: Doc) {
-  if (saveTimer) clearTimeout(saveTimer)
-  saveTimer = setTimeout(async () => {
-    const metas = await saveDoc(doc)
-    useApp.setState({ docMetas: metas })
-  }, 500)
+  pendingSaves.set(doc.id, doc)
+  const timer = saveTimers.get(doc.id)
+  if (timer) clearTimeout(timer)
+  saveTimers.set(
+    doc.id,
+    setTimeout(() => {
+      saveTimers.delete(doc.id)
+      const latest = pendingSaves.get(doc.id)
+      pendingSaves.delete(doc.id)
+      if (latest) persistDoc(latest)
+    }, 500),
+  )
+}
+
+/** 切走 / 关闭文档前，把还没落盘的改动立刻写掉 */
+function flushSave() {
+  for (const docId of [...saveTimers.keys()]) {
+    const timer = saveTimers.get(docId)
+    if (timer) clearTimeout(timer)
+    saveTimers.delete(docId)
+    const doc = pendingSaves.get(docId)
+    pendingSaves.delete(docId)
+    if (doc) persistDoc(doc)
+  }
+}
+
+/** 文档已被删除：丢弃它的待保存任务，否则定时器会把删掉的文档又写回来 */
+function dropPendingSave(id: ID) {
+  const timer = saveTimers.get(id)
+  if (timer) clearTimeout(timer)
+  saveTimers.delete(id)
+  pendingSaves.delete(id)
+}
+
+/** 停掉正在进行的流式生成（请求还挂着的话会继续读流、白烧 token） */
+function stopStream() {
+  abortController?.abort()
+  abortController = null
 }
 
 function touch(doc: Doc): Doc {
@@ -132,12 +189,16 @@ export const useApp = create<AppState>((set, get) => ({
 
   // ---------------- lifecycle ----------------
   hydrate: async () => {
+    // loadSettings / loadDocMetas 内部已经各自兜底，不会 reject
     const [settings, docMetas] = await Promise.all([loadSettings(), loadDocMetas()])
     set({ settings, docMetas, ready: true })
   },
 
   // ---------------- documents ----------------
   createDoc: async (title) => {
+    // 新建会替换当前文档，先把上一个文档没落盘的改动写掉，并停掉它的生成请求
+    flushSave()
+    stopStream()
     const p = makeParagraph('')
     const doc: Doc = {
       id: newId(),
@@ -146,7 +207,13 @@ export const useApp = create<AppState>((set, get) => ({
       createdAt: Date.now(),
       updatedAt: Date.now(),
     }
-    const metas = await saveDoc(doc)
+    let metas: DocMeta[]
+    try {
+      metas = await saveDoc(doc)
+    } catch {
+      get().toast('新建文档失败：浏览器存储不可用', 'error')
+      return
+    }
     set({
       doc,
       docMetas: metas,
@@ -159,6 +226,10 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   openDoc: async (id) => {
+    // 切文档前先保存当前文档，并停掉进行中的生成
+    flushSave()
+    stopStream()
+    // loadDoc 内部已兜底，读不到时返回 null
     const doc = await loadDoc(id)
     if (!doc) {
       get().toast('文档读取失败', 'error')
@@ -180,6 +251,8 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   closeDoc: () => {
+    flushSave()
+    stopStream()
     set({ doc: null, activeParagraphId: null, contextCards: [], autoExcluded: [], run: null, sheet: null })
   },
 
@@ -192,7 +265,15 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   deleteDoc: async (id) => {
-    const metas = await deleteDocData(id)
+    // 先丢掉这个文档的待保存任务，否则删完之后定时器还会把它写回去
+    dropPendingSave(id)
+    let metas: DocMeta[]
+    try {
+      metas = await deleteDocData(id)
+    } catch {
+      get().toast('删除失败，请重试', 'error')
+      return
+    }
     const { doc } = get()
     set({ docMetas: metas })
     if (doc?.id === id) get().closeDoc()
@@ -204,6 +285,9 @@ export const useApp = create<AppState>((set, get) => ({
       get().toast('没有可导入的内容', 'error')
       return
     }
+    // 导入会替换当前文档，先落盘并停掉生成
+    flushSave()
+    stopStream()
     const paragraphs = texts.map((t) => makeParagraph(t))
     const doc: Doc = {
       id: newId(),
@@ -212,7 +296,13 @@ export const useApp = create<AppState>((set, get) => ({
       createdAt: Date.now(),
       updatedAt: Date.now(),
     }
-    const metas = await saveDoc(doc)
+    let metas: DocMeta[]
+    try {
+      metas = await saveDoc(doc)
+    } catch {
+      get().toast('导入失败：浏览器存储不可用', 'error')
+      return
+    }
     set({
       doc,
       docMetas: metas,
@@ -315,6 +405,7 @@ export const useApp = create<AppState>((set, get) => ({
     const doc = get().doc
     if (!doc) return
     const cards = get().contextCards.slice()
+    let added = 0
     for (const pid of ids) {
       if (cards.some((c) => c.kind === 'paragraphs' && c.paragraphIds?.includes(pid))) continue
       const idx = doc.paragraphs.findIndex((p) => p.id === pid)
@@ -327,6 +418,12 @@ export const useApp = create<AppState>((set, get) => ({
         source: 'user',
         enabled: true,
       })
+      added += 1
+    }
+    // 全是重复 / 找不到段落时别谎报成功
+    if (added === 0) {
+      get().toast('这些段落已经在上下文里了', 'info')
+      return
     }
     set({ contextCards: cards })
     get().toast('已加入上下文', 'success')
@@ -389,7 +486,8 @@ export const useApp = create<AppState>((set, get) => ({
   updateSettings: (patch) => {
     const next = { ...get().settings, ...patch }
     set({ settings: next })
-    void saveSettings(next)
+    // 设置面板每敲一个字就写一次，失败时必须接住，否则是 unhandled rejection
+    void saveSettings(next).catch(() => warnStorageOnce('设置保存失败，修改可能不会被记住'))
   },
 
   // ---------------- ai run ----------------
@@ -407,7 +505,8 @@ export const useApp = create<AppState>((set, get) => ({
     const targetIndex = doc.paragraphs.findIndex((p) => p.id === activeParagraphId)
     const target = doc.paragraphs[targetIndex]
     if (!target) return
-    if (actionId !== 'continue' && !target.text.trim()) {
+    // 哪些动作允许目标段落为空，交给 action 元数据决定，别在这里硬编码动作 id
+    if (!actionMeta(actionId).allowEmptyTarget && !target.text.trim()) {
       get().toast('这一段是空的', 'error')
       return
     }
@@ -438,7 +537,7 @@ export const useApp = create<AppState>((set, get) => ({
     }
     set({ run, sheet: null })
 
-    abortController?.abort()
+    stopStream()
     abortController = new AbortController()
     await streamChat({
       settings,
@@ -467,8 +566,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   cancelRun: () => {
-    abortController?.abort()
-    abortController = null
+    stopStream()
     set({ run: null })
   },
 
@@ -500,12 +598,14 @@ export const useApp = create<AppState>((set, get) => ({
     const next = touch({ ...doc, paragraphs })
     set({ doc: next, run: null })
     scheduleSave(next)
+    // 「插入新段」会把目标段落之后的段落整体后移，自动上下文按旧索引算出来的内容会错位
+    const targetIdx = paragraphs.findIndex((p) => p.id === run.targetParagraphId)
+    if (targetIdx >= 0) get().rebuildAutoContext(targetIdx)
     get().toast(run.mode === 'replace' ? '已替换本段' : '已插入新段落', 'success')
   },
 
   discardRun: () => {
-    abortController?.abort()
-    abortController = null
+    stopStream()
     set({ run: null })
   },
 
@@ -520,8 +620,7 @@ export const useApp = create<AppState>((set, get) => ({
     if (get().readOnly === v) return
     if (v) {
       // 进入只读：正在生成的请求没有意义了，直接停掉
-      abortController?.abort()
-      abortController = null
+      stopStream()
       set({ readOnly: true, run: null, sheet: null })
       get().toast('已进入只读模式', 'info')
     } else {

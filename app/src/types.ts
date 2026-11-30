@@ -38,6 +38,8 @@ export interface ActionMeta {
   hint: string
   /** 结果默认如何落到文档里 */
   defaultMode: ApplyMode
+  /** 目标段落为空时是否仍允许执行（续写就是典型场景） */
+  allowEmptyTarget?: boolean
 }
 
 /** 生成结果的应用方式 */

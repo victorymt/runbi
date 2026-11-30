@@ -12,6 +12,8 @@ import type { AiErrorInfo, AiSettings, StreamOptions } from '../types'
 
 const DEFAULT_MAX_TOKENS = 2000
 const DEFAULT_TEMPERATURE = 0.8
+/** 「测试连接」的超时：厂商/中转不响应时不能让设置页一直转圈 */
+const TEST_TIMEOUT_MS = 15000
 
 /** 清洗用户填的 baseURL：补协议、去空白/引号、去末尾斜杠、去误粘贴的 /chat/completions */
 export function normalizeBaseUrl(raw: string): string {
@@ -30,11 +32,24 @@ export function normalizeBaseUrl(raw: string): string {
   return s
 }
 
-/** baseURL → 完整的 chat completions 地址 */
+/**
+ * baseURL → 完整的 chat completions 地址。
+ * 用 URL 拼 pathname 而不是字符串相加：baseURL 上带查询串时（如 Azure 的
+ * `.../openai/deployments/y?api-version=2024-02-01`）字符串相加会拼出
+ * `...?api-version=2024-02-01/chat/completions` 这种非法地址。
+ */
 export function chatCompletionsUrl(baseUrl: string): string {
   const base = normalizeBaseUrl(baseUrl)
   if (!base) return ''
-  return `${base}/chat/completions`
+  try {
+    const url = new URL(base)
+    url.hash = ''
+    url.pathname = `${url.pathname.replace(/\/+$/, '')}/chat/completions`
+    return url.toString()
+  } catch {
+    // URL 不合法时退回字符串拼接，保持旧行为
+    return `${base}/chat/completions`
+  }
 }
 
 // ---------------- 错误分类 ----------------
@@ -43,6 +58,13 @@ function isAbortError(e: unknown): boolean {
   if (!e) return false
   const name = (e as { name?: unknown }).name
   return name === 'AbortError'
+}
+
+/** AbortSignal.timeout() 触发时抛的是 TimeoutError，不是 AbortError */
+function isTimeoutError(e: unknown): boolean {
+  if (!e) return false
+  const name = (e as { name?: unknown }).name
+  return name === 'TimeoutError'
 }
 
 function abortedError(): AiErrorInfo {
@@ -188,43 +210,103 @@ function contentFromJson(raw: string): string | null {
   try {
     const json = JSON.parse(raw) as {
       choices?: { message?: { content?: unknown } }[]
-      error?: unknown
     }
     const content = json?.choices?.[0]?.message?.content
-    if (typeof content === 'string') return content
-    if (json?.error) return null
-    return null
+    return typeof content === 'string' ? content : null
   } catch {
     return null
   }
 }
 
+/** 一行 SSE 事件解析出来的内容 */
+interface SseEvent {
+  /** 正文增量（delta.content 或 message.content） */
+  piece: string
+  /** 这一行只带 reasoning_content（思考过程，没有正文） */
+  reasoning: boolean
+  /** 流内错误载荷（厂商会先回 200 再在流里下发 {"error":{...}}） */
+  error: string | null
+  /** 是否 [DONE] */
+  done: boolean
+}
+
+/** 把 {"error":{message,code,type}} / "字符串错误" 归一成一句可读的错误文本 */
+function errorTextOf(err: unknown): string | null {
+  if (!err) return null
+  if (typeof err === 'string') return err.trim() || null
+  if (typeof err !== 'object') return String(err)
+  const e = err as { message?: unknown; code?: unknown; type?: unknown }
+  const message = typeof e.message === 'string' ? e.message : ''
+  const code = typeof e.code === 'string' || typeof e.code === 'number' ? String(e.code) : ''
+  const type = typeof e.type === 'string' ? e.type : ''
+  const text = [message, code, type].filter(Boolean).join(' / ')
+  if (text) return text
+  try {
+    return JSON.stringify(err).slice(0, 300)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 解析一行 SSE 数据。
+ * 返回 null 表示这行不是 `data:` 事件（注释 / 心跳 / 空行）。
+ * 流式读取（readStream）和整段兜底解析（contentFromSseText）共用这一份，
+ * 避免两处实现细节分叉导致兜底路径行为不一致。
+ */
+function parseSseLine(line: string): SseEvent | null {
+  const trimmed = line.trim()
+  if (!trimmed.startsWith('data:')) return null
+  const payload = trimmed.slice(5).trim()
+  if (!payload) return { piece: '', reasoning: false, error: null, done: false }
+  if (payload === '[DONE]') return { piece: '', reasoning: false, error: null, done: true }
+  try {
+    const json = JSON.parse(payload) as {
+      choices?: {
+        delta?: { content?: unknown; reasoning_content?: unknown }
+        message?: { content?: unknown }
+      }[]
+      error?: unknown
+    }
+    const choice = json?.choices?.[0]
+    const delta = choice?.delta?.content
+    const message = choice?.message?.content
+    let piece = ''
+    if (typeof delta === 'string') piece = delta
+    else if (typeof message === 'string') piece = message
+    return {
+      piece,
+      reasoning: typeof choice?.delta?.reasoning_content === 'string',
+      error: errorTextOf(json?.error),
+      done: false,
+    }
+  } catch {
+    // 半行 / keep-alive，忽略
+    return { piece: '', reasoning: false, error: null, done: false }
+  }
+}
+
 /** 从完整文本里按 SSE 行解析（用于非流式 content-type 但实际是 SSE 的兜底） */
-function contentFromSseText(raw: string): { content: string; sawSse: boolean; sawReasoning: boolean } {
+function contentFromSseText(raw: string): {
+  content: string
+  sawSse: boolean
+  sawReasoning: boolean
+  error: string | null
+} {
   let content = ''
   let sawSse = false
   let sawReasoning = false
+  let error: string | null = null
   for (const line of raw.split('\n')) {
-    const trimmed = line.trim()
-    if (!trimmed.startsWith('data:')) continue
+    const event = parseSseLine(line)
+    if (!event) continue
     sawSse = true
-    const payload = trimmed.slice(5).trim()
-    if (!payload || payload === '[DONE]') continue
-    try {
-      const json = JSON.parse(payload) as {
-        choices?: { delta?: { content?: unknown; reasoning_content?: unknown }; message?: { content?: unknown } }[]
-      }
-      const choice = json?.choices?.[0]
-      const delta = choice?.delta?.content
-      const message = choice?.message?.content
-      if (typeof delta === 'string') content += delta
-      else if (typeof message === 'string') content += message
-      if (typeof choice?.delta?.reasoning_content === 'string') sawReasoning = true
-    } catch {
-      // 半行 / keep-alive，忽略
-    }
+    if (event.done) continue
+    if (event.reasoning) sawReasoning = true
+    if (event.error) error = event.error
+    if (event.piece) content += event.piece
   }
-  return { content, sawSse, sawReasoning }
+  return { content, sawSse, sawReasoning, error }
 }
 
 interface ReadResult {
@@ -232,13 +314,15 @@ interface ReadResult {
   raw: string
   sawSse: boolean
   sawReasoning: boolean
+  /** 流内通过 {"error":...} 下发的错误（没有则 null） */
+  error: string | null
 }
 
 /** 读流：同时支持 SSE（data: {...}）与普通 JSON（读完整段再解析） */
 async function readStream(res: Response, onDelta: (d: string) => void): Promise<ReadResult> {
   if (!res.body) {
     const raw = await safeText(res)
-    return { content: '', raw, sawSse: false, sawReasoning: false }
+    return { content: '', raw, sawSse: false, sawReasoning: false, error: null }
   }
   const reader = res.body.getReader()
   const decoder = new TextDecoder('utf-8')
@@ -247,34 +331,20 @@ async function readStream(res: Response, onDelta: (d: string) => void): Promise<
   let content = ''
   let sawSse = false
   let sawReasoning = false
+  let streamError: string | null = null
   let finished = false
 
   /** 处理一行 SSE 数据；返回 true 表示收到 [DONE] */
   const handleLine = (line: string): boolean => {
-    const trimmed = line.trim()
-    if (!trimmed.startsWith('data:')) return false
+    const event = parseSseLine(line)
+    if (!event) return false
     sawSse = true
-    const payload = trimmed.slice(5).trim()
-    if (!payload) return false
-    if (payload === '[DONE]') return true
-    try {
-      const json = JSON.parse(payload) as {
-        choices?: {
-          delta?: { content?: unknown; reasoning_content?: unknown }
-          message?: { content?: unknown }
-        }[]
-      }
-      const choice = json?.choices?.[0]
-      const delta = choice?.delta?.content
-      const message = choice?.message?.content
-      if (typeof choice?.delta?.reasoning_content === 'string') sawReasoning = true
-      const piece = typeof delta === 'string' ? delta : typeof message === 'string' ? message : ''
-      if (piece) {
-        content += piece
-        onDelta(piece)
-      }
-    } catch {
-      // 单行 JSON 不完整 / 注释行，忽略
+    if (event.reasoning) sawReasoning = true
+    if (event.error) streamError = event.error
+    if (event.done) return true
+    if (event.piece) {
+      content += event.piece
+      onDelta(event.piece)
     }
     return false
   }
@@ -309,7 +379,7 @@ async function readStream(res: Response, onDelta: (d: string) => void): Promise<
   }
 
   raw += decoder.decode()
-  return { content, raw, sawSse, sawReasoning }
+  return { content, raw, sawSse, sawReasoning, error: streamError }
 }
 
 /**
@@ -407,6 +477,18 @@ export async function streamChat(opts: StreamOptions): Promise<void> {
     return
   }
 
+  // 厂商在 200 的流里下发错误（限流 / Key 失效 / 模型下线），把真实原因透出来，
+  // 否则用户只会看到「模型没有返回内容」这种无从排查的提示。
+  const streamError = result.error ?? sse.error
+  if (streamError) {
+    fail({
+      kind: 'unknown',
+      message: `接口在生成过程中返回了错误：${streamError}`,
+      detail: result.raw.slice(0, 800),
+    })
+    return
+  }
+
   if (sse.sawSse || result.sawSse) {
     if (sse.sawReasoning || result.sawReasoning) {
       fail({
@@ -448,9 +530,22 @@ export async function testConnection(
       method: 'POST',
       headers: headersOf(settings.apiKey),
       body: JSON.stringify(body),
+      // 没有超时的话，厂商/中转不响应时设置页的加载态会一直转下去。
+      // 旧浏览器可能没有 AbortSignal.timeout，退化成不带超时，别让请求直接失败。
+      signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(TEST_TIMEOUT_MS) : undefined,
     })
   } catch (e) {
     if (isAbortError(e)) return { ok: false, error: abortedError() }
+    if (isTimeoutError(e)) {
+      return {
+        ok: false,
+        error: {
+          kind: 'network',
+          message: `测试连接超时（${TEST_TIMEOUT_MS / 1000} 秒）。请检查 baseURL 是否能访问、网络是否正常，或换一个厂商。`,
+          detail: e instanceof Error ? `${e.name}: ${e.message}` : String(e),
+        },
+      }
+    }
     return { ok: false, error: networkError(e) }
   }
 

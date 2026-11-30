@@ -140,7 +140,7 @@ export function ContextSheet() {
               </div>
               <div className="row row--between small muted">
                 <span>上下文 {budget.segments.context.toLocaleString()}</span>
-                <span>目标段 {budget.segments.target.toLocaleString()}</span>
+                <span>目标段+系统 {budget.segments.target.toLocaleString()}</span>
               </div>
               {over && (
                 <div className="result-text--error">

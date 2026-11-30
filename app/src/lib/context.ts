@@ -109,7 +109,6 @@ interface Prepared {
   targetText: string
   cards: PreparedCard[]
   followingText: string
-  followingIds: Set<ID>
   hasMoreFollowing: boolean
 }
 
@@ -140,7 +139,9 @@ function cardText(card: ContextCard, byId: Map<ID, string>): string {
 function truncateChars(text: string, max: number): string {
   const chars = Array.from(text)
   if (chars.length <= max) return text
-  return chars.slice(0, max).join('').trimEnd() + '…'
+  // 省略号也算一个字符：截到 max - 1 再补「…」，保证结果长度不超过 max
+  if (max <= 1) return '…'
+  return chars.slice(0, max - 1).join('').trimEnd() + '…'
 }
 
 function prepare(input: BuildPromptInput): Prepared {
@@ -193,7 +194,7 @@ function prepare(input: BuildPromptInput): Prepared {
     })
   }
 
-  return { targetIndex, targetText, cards, followingText, followingIds, hasMoreFollowing }
+  return { targetIndex, targetText, cards, followingText, hasMoreFollowing }
 }
 
 function targetSectionLabel(input: BuildPromptInput, prepared: Prepared): string {
@@ -253,7 +254,9 @@ function budgetOf(settings: AiSettings): { total: number; usable: number } {
   const total = Number.isFinite(rawTotal) && rawTotal > 0 ? Math.floor(rawTotal) : DEFAULT_CONTEXT_WINDOW
   const rawMax = Number(settings?.maxTokens)
   const reserve = Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : 0
-  const usable = Math.max(MIN_USABLE_TOKENS, total - reserve)
+  // 用 total 再兜一次底：maxTokens 配得比窗口还大时，total - reserve 会变成负数，
+  // 光靠 MIN_USABLE_TOKENS 会把可用预算抬到超过真实窗口，裁剪阈值就失真了。
+  const usable = Math.min(total, Math.max(MIN_USABLE_TOKENS, total - reserve))
   return { total, usable }
 }
 
@@ -275,7 +278,24 @@ export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
   let user = buildUser(input, { ...prepared, cards }, followingText, prepared.hasMoreFollowing)
   let tokens = promptTokensOf(system, user)
 
-  const autoIds = cards.filter((c) => c.card.source === 'auto').map((c) => c.card.id)
+  // 自动卡按「离目标段落越远越先裁」排序（与下方注释的承诺一致）。
+  // 卡上只有段落 id，这里换算成与目标段落的位置距离。
+  const paragraphIndex = new Map<ID, number>()
+  ;(input.paragraphs ?? []).forEach((p, i) => paragraphIndex.set(p.id, i))
+  const distanceOf = (c: PreparedCard): number => {
+    const pid = c.card.paragraphIds?.[0]
+    const idx = pid === undefined ? undefined : paragraphIndex.get(pid)
+    return idx === undefined ? Number.POSITIVE_INFINITY : Math.abs(idx - prepared.targetIndex)
+  }
+  const autoIds = cards
+    .filter((c) => c.card.source === 'auto')
+    .sort((a, b) => {
+      const da = distanceOf(a)
+      const db = distanceOf(b)
+      if (da === db) return 0
+      return da > db ? -1 : 1
+    })
+    .map((c) => c.card.id)
   const userIds = cards
     .filter((c) => c.card.source !== 'auto')
     .map((c) => c.card.id)
@@ -329,10 +349,10 @@ export function estimateBudget(input: BuildPromptInput): {
   // 否则 UI 判超预算会比实际裁剪更宽松，用户会看到「没超」但生成时却被裁。
   const { usable: total } = budgetOf(input.settings)
   const context = prepared.cards.reduce((n, c) => n + c.tokens, 0)
-  const target =
-    estimateTokens(taskCopy(input).instruction) +
-    estimateTokens(prepared.targetText) +
-    estimateTokens(prepared.followingText)
+  // target 段 = 「除上下文卡之外的全部开销」：任务指令、目标段落、后文、系统提示词、
+  // 段落标签与消息开销。用 used 减去 context 得到，保证两段之和恒等于 used，
+  // 否则分段条会比实际用量偏小（UI 上看起来没超预算，生成时却被裁）。
+  const target = Math.max(0, used - context)
   return {
     used,
     total,

@@ -470,6 +470,68 @@ test('context: 小窗口时 ratio 可以超过 1，供 UI 显示超预算', () =
   ok(budget.ratio > 1, `应超过 1，实际 ${budget.ratio}`)
 })
 
+test('context: estimateBudget 两个分段之和等于总用量', () => {
+  const paragraphs = longParagraphs(6, '分')
+  const input = makePromptInput({
+    paragraphs,
+    target: paragraphs[2],
+    targetIndex: 2,
+    contextCards: [card({ id: 'a1', label: '自动卡1', paragraphIds: ['p0'], source: 'auto' })],
+    settings: settings({ contextWindow: 1000, maxTokens: 100 }),
+  })
+  const budget = estimateBudget(input)
+  // 分段条是给人看用量的，两段加起来必须等于总量，否则 UI 会低估实际消耗
+  eq(budget.segments.context + budget.segments.target, budget.used)
+})
+
+test('context: maxTokens 大于窗口时可用预算不会超过窗口', () => {
+  // window 1000、maxTokens 5000：total - reserve 是负数，不能被 MIN_USABLE 抬到超过窗口
+  const budget = estimateBudget(
+    makePromptInput({ settings: settings({ contextWindow: 1000, maxTokens: 5000 }) }),
+  )
+  ok(budget.total > 0, '可用预算应大于 0')
+  ok(budget.total <= 1000, `可用预算不应超过窗口 1000，实际 ${budget.total}`)
+})
+
+test('context: 窗口极小时可用预算被窗口钳住', () => {
+  const budget = estimateBudget(makePromptInput({ settings: settings({ contextWindow: 100, maxTokens: 50 }) }))
+  eq(budget.total, 100)
+})
+
+test('context: 自动卡按「离目标越远越先裁」的顺序裁剪', () => {
+  const paragraphs = longParagraphs(9, '远')
+  const built = buildPrompt(
+    makePromptInput({
+      paragraphs,
+      target: paragraphs[4],
+      targetIndex: 4,
+      contextCards: [
+        card({ id: 'near', label: '近卡', paragraphIds: ['p3'], source: 'auto' }),
+        card({ id: 'far', label: '远卡', paragraphIds: ['p0'], source: 'auto' }),
+      ],
+      settings: settings({ contextWindow: 400, maxTokens: 100 }),
+    }),
+  )
+  ok(built.trimmed.length > 0, '应当发生裁剪')
+  const idxFar = built.trimmed.findIndex((t) => t.includes('远卡'))
+  const idxNear = built.trimmed.findIndex((t) => t.includes('近卡'))
+  ok(idxFar >= 0, `离目标更远的卡应先被裁，实际裁剪: ${JSON.stringify(built.trimmed)}`)
+  if (idxNear >= 0) ok(idxFar < idxNear, '更远的卡必须排在更近的卡前面被裁')
+})
+
+test('context: 后文截断后不超过 FOLLOW_MAX_CHARS（800 字符）', () => {
+  const long = '后'.repeat(2000)
+  const paragraphs = [para('p0', '目标段落。'), para('p1', long), para('p2', long)]
+  const built = buildPrompt(
+    makePromptInput({ actionId: 'rewrite', paragraphs, target: paragraphs[0], targetIndex: 0 }),
+  )
+  const section = built.messages[1].content.split('【后文】')[1] ?? ''
+  const body = section.slice(section.indexOf('\n') + 1)
+  const len = Array.from(body).length
+  ok(len > 0, '应当带上后文')
+  ok(len <= 800, `后文不应超过 800 字符，实际 ${len}`)
+})
+
 // ============================================================
 // ai.ts
 // ============================================================
@@ -493,6 +555,14 @@ test('ai: chatCompletionsUrl 拼接', () => {
   eq(chatCompletionsUrl('https://api.deepseek.com/v1'), 'https://api.deepseek.com/v1/chat/completions')
   eq(chatCompletionsUrl('api.deepseek.com'), 'https://api.deepseek.com/chat/completions')
   eq(chatCompletionsUrl(''), '')
+})
+
+test('ai: chatCompletionsUrl 保留 baseURL 上的查询串（Azure 风格）', () => {
+  // 字符串直接相加会拼成 `...?api-version=2024-02-01/chat/completions`，是非法地址
+  eq(
+    chatCompletionsUrl('https://x.openai.azure.com/openai/deployments/y?api-version=2024-02-01'),
+    'https://x.openai.azure.com/openai/deployments/y/chat/completions?api-version=2024-02-01',
+  )
 })
 
 // ---- fetch 打桩辅助 ----
@@ -848,6 +918,56 @@ test('ai: testConnection 配置缺失时不发请求', async () => {
     const res = await testConnection(settings({ baseUrl: '' }))
     eq(res.ok, false)
     eq(called, false)
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('ai: SSE 流里的 error 载荷会透出真实原因', async () => {
+  // 部分厂商先回 200，再在流里下发限流 / 余额不足 / 模型下线
+  stubFetch(() =>
+    sseResponse([
+      'data: {"error":{"message":"余额不足","code":402,"type":"insufficient_quota"}}\n\n',
+      'data: [DONE]\n\n',
+    ]),
+  )
+  try {
+    const events = await runStream()
+    eq(events.doneCalls, 0)
+    eq(events.errorCalls, 1)
+    eq(events.errors[0].kind, 'unknown')
+    includes(events.errors[0].message, '余额不足')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('ai: 流里有正文时流尾错误不覆盖已生成的内容', async () => {
+  stubFetch(() =>
+    sseResponse([sseChunk('有正文'), 'data: {"error":{"message":"流尾错误"}}\n\n', 'data: [DONE]\n\n']),
+  )
+  try {
+    const events = await runStream()
+    eq(events.done, '有正文')
+    eq(events.errorCalls, 0)
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('ai: testConnection 带超时信号，超时给出可操作提示', async () => {
+  const calls = stubFetch(() => {
+    const err = new Error('The operation timed out.')
+    err.name = 'TimeoutError'
+    throw err
+  })
+  try {
+    const res = await testConnection(settings())
+    // 没有 signal 的话，厂商不响应时设置页会一直转圈
+    ok(calls[0].init.signal instanceof AbortSignal, 'testConnection 必须带 AbortSignal')
+    eq(res.ok, false)
+    eq(res.error.kind, 'network')
+    includes(res.error.message, '超时')
   } finally {
     restoreFetch()
   }
