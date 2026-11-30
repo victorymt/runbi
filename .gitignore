@@ -1,6 +1,8 @@
 # 依赖
 node_modules/
 .pnpm-store/
+# 项目内的 npm 缓存（沙箱里本地缓存目录不可写时的兜底）
+.npm-cache/
 
 # 构建产物（npm run build 生成，可随时重建）
 app/dist/

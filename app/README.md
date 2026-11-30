@@ -90,6 +90,23 @@ scripts/
 
 ---
 
+## 测试
+
+```bash
+npm test          # 全部：74 项 lib 层 + 20 项组件层
+npm run test:lib  # 只跑 lib 层（Node 直跑 .ts，零依赖，1 秒内）
+npm run test:ui   # 只跑组件层（vitest + jsdom）
+```
+
+两层分工：
+
+| 层 | 工具 | 覆盖 |
+|---|---|---|
+| `scripts/test-lib.mjs` | 自带的迷你测试框架，Node 原生跑 `.ts` | 纯函数：token 估算、分段、prompt 组装与裁剪、SSE 解析、错误分类、动作配置清洗 |
+| `src/__tests__/*.test.tsx` | vitest + jsdom + Testing Library | 交互与时序：动作编辑器增删改、dock 渲染契约、结果卡标题、store 的防抖/串行化/删除墓碑 |
+
+组件层用 `fake-indexeddb` 顶替真实 IndexedDB，所以 store 的持久化逻辑可以直接测。
+
 ## 已知限制（第一版）
 
 - 只支持纯文本，不支持加粗/标题/图片/表格。

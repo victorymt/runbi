@@ -77,8 +77,11 @@ mock 还支持 `apiKey=badkey` 模拟 401、`model=bad-model` 模拟模型名错
 - 手机适配：底部 dock、全屏 sheet、安全区、软键盘避让、暗色模式、PWA manifest + 图标
 
 **验证**
-- `npx tsc --noEmit` 0 error；`npm run build` 通过（JS 278KB / gzip 88KB）
-- lib 层 54 项单元测试全绿（token 估算、分段、prompt 组装与裁剪、SSE 解析、错误分类）
+- `npx tsc --noEmit` 0 error；`npm run build` 通过（JS 295KB / gzip 92KB）
+- **94 项自动化测试全绿**：`npm test`（74 项 lib 层纯逻辑 + 20 项组件/交互层）
+- lib 层：token 估算、分段、prompt 组装与裁剪、SSE 解析、错误分类、动作配置清洗
+- 组件层：动作编辑器的增删改、dock 渲染契约、结果卡标题、store 的持久化时序
+  （防抖串行化、删除墓碑、并发新建）
 - 浏览器端到端实测：390×844 移动仿真下跑通「配置 → 建文档 → 输入 → 润色 → 流式 → 接受」，
   以及分段/合并/续写插入/上下文面板/导入/暗色
 
