@@ -79,6 +79,21 @@ describe('TabBar', () => {
     expect(useApp.getState().doc?.id).toBe(docs[1].id)
   })
 
+  it('焦点在 × 上按 Enter 只关闭标签，不会误切过去', async () => {
+    const user = userEvent.setup()
+    const docs = [docTitle('第一篇'), docTitle('第二篇')]
+    seedTabs(docs) // 激活第一篇，第二篇在后台
+    render(<TabBar />)
+
+    const closeBtn = screen.getByRole('button', { name: '关闭《第二篇》' })
+    closeBtn.focus()
+    await user.keyboard('{Enter}')
+
+    // 第二篇被关掉，并且没有因为按键冒泡被切过去
+    expect(useApp.getState().tabIds).toEqual([docs[0].id])
+    expect(useApp.getState().doc?.id).toBe(docs[0].id)
+  })
+
   it('长标题靠 title 暴露全称（视觉上靠 CSS 省略）', () => {
     const longTitle = '这是一篇标题特别长的文章用来测试省略'
     seedTabs([docTitle(longTitle), docTitle('短')])

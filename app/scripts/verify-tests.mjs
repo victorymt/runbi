@@ -68,9 +68,29 @@ const MUTATIONS = [
   {
     name: '切换标签时还原各自的段落光标',
     file: 'src/store.ts',
-    search: '    activeParagraphId: target.activeParagraphId,',
-    replace: '    activeParagraphId: target.doc.paragraphs[0]?.id ?? null,',
+    search: '    activeParagraphId: tab.activeParagraphId,',
+    replace: '    activeParagraphId: tab.doc.paragraphs[0]?.id ?? null,',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/tabs.test.ts'] },
+  },
+  {
+    name: '标签上的按键不吞掉内部 × 的 Enter',
+    file: 'src/components/TabBar.tsx',
+    search: '                if (e.target !== e.currentTarget) return\n',
+    replace: '',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/TabBar.test.tsx'] },
+  },
+  {
+    name: '「已打开」徽标与可省略的标题分开',
+    file: 'src/components/DocList.tsx',
+    search: `                          <span className="list-item-title-text">{meta.title}</span>
+                          {openIds.includes(meta.id) && (
+                            <span className="badge list-item-badge">已打开</span>
+                          )}`,
+    replace: `                          <span className="list-item-title-text">
+                            {meta.title}
+                            {openIds.includes(meta.id) && <span className="badge">已打开</span>}
+                          </span>`,
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/DocList.test.tsx'] },
   },
   {
     name: '流内错误优先于已生成正文',

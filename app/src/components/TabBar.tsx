@@ -25,8 +25,8 @@ export function TabBar() {
   }
 
   return (
-    <div className="tabbar" role="tablist" aria-label="打开的文档">
-      <div className="tabbar-scroll">
+    <div className="tabbar">
+      <div className="tabbar-scroll" role="tablist" aria-label="打开的文档">
         {tabIds.map((id) => {
           const active = id === activeDocId
           const title = titleOf(id)
@@ -40,6 +40,9 @@ export function TabBar() {
               title={title}
               onClick={() => switchTab(id)}
               onKeyDown={(e) => {
+                // 焦点在内部的 × 上时，按键会冒泡到这里；不拦住的话按 Enter 会先切标签、
+                // 还把按钮的默认点击 preventDefault 掉，键盘用户就没法关闭标签了
+                if (e.target !== e.currentTarget) return
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault()
                   switchTab(id)

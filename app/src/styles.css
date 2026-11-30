@@ -160,8 +160,8 @@ select {
 
 .tab-close {
   flex: none;
-  width: 22px;
-  height: 22px;
+  width: 30px;
+  height: 30px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -174,7 +174,8 @@ select {
   cursor: pointer;
 }
 
-.tab-close:hover {
+.tab-close:hover,
+.tab-close:active {
   background: var(--line);
   color: var(--ink);
 }
@@ -892,6 +893,26 @@ select {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 标题 + 状态徽标并排的行：标题自己负责省略，徽标永远完整可见 */
+.list-item-title--row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: visible;
+  white-space: normal;
+}
+
+.list-item-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-item-badge {
+  flex: none;
 }
 
 .list-item-sub {

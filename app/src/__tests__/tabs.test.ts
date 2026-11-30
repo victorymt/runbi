@@ -14,7 +14,7 @@ import { useApp } from '../store'
 import { makeParagraph } from '../lib/paragraphs'
 import { saveDoc } from '../lib/storage'
 import type { Doc } from '../types'
-import { makeDoc, seedState } from './helpers'
+import { makeDoc, makeRun, seedState } from './helpers'
 
 function docWith(texts: string[]): Doc {
   const base = makeDoc(texts[0] ?? '')
@@ -87,18 +87,22 @@ describe('多文档标签页', () => {
     expect(state().doc?.paragraphs[0].text).toBe('B 改过了')
   })
 
-  it('关闭激活标签自动切到另一个，标签不再残留', async () => {
-    const a = docWith(['A1'])
-    const b = docWith(['B1'])
+  it('关闭激活标签自动切到另一个，并还原那篇的段落光标', async () => {
+    const a = docWith(['A1', 'A2'])
+    const b = docWith(['B1', 'B2'])
     await openFresh(a)
+    // A 的光标停在第二段
+    state().setActiveParagraph(a.paragraphs[1].id)
     await openFresh(b)
-    state().switchTab(a.id)
-
-    state().closeTab(a.id)
-
-    expect(state().tabIds).toEqual([b.id])
     expect(state().doc?.id).toBe(b.id)
-    expect(state().parkedTabs[a.id]).toBeUndefined()
+
+    state().closeTab(b.id)
+
+    expect(state().tabIds).toEqual([a.id])
+    expect(state().doc?.id).toBe(a.id)
+    // 关键：不是回到第 1 段，而是 A 原来的位置
+    expect(state().activeParagraphId).toBe(a.paragraphs[1].id)
+    expect(state().parkedTabs[b.id]).toBeUndefined()
   })
 
   it('关掉最后一个标签回到文档列表', async () => {
@@ -123,6 +127,22 @@ describe('多文档标签页', () => {
 
     await state().openDoc(a.id)
     expect(state().listOpen).toBe(false)
+    expect(state().tabIds).toEqual([a.id])
+  })
+
+  it('回列表会中断生成，不让请求在后台空跑', () => {
+    const a = docWith(['A1'])
+    seedState({
+      doc: a,
+      activeParagraphId: a.paragraphs[0].id,
+      tabIds: [a.id],
+      run: makeRun({ status: 'streaming', text: '半截' }),
+    })
+
+    state().backToList()
+
+    expect(state().run).toBeNull()
+    expect(state().listOpen).toBe(true)
     expect(state().tabIds).toEqual([a.id])
   })
 

@@ -261,6 +261,22 @@ function attachTab(doc: Doc): void {
   }
 }
 
+/**
+ * 把后台标签的状态还原成 store 顶层字段。
+ * 切换标签和关闭标签都要做这件事，抽出来避免两处各写一份、以后加字段时只改一处。
+ */
+function tabRestorePatch(tab: ParkedTab) {
+  return {
+    doc: tab.doc,
+    activeParagraphId: tab.activeParagraphId,
+    contextCards: tab.contextCards,
+    autoExcluded: tab.autoExcluded,
+    run: null,
+    sheet: null,
+    listOpen: false,
+  }
+}
+
 /** 切到某个后台标签：当前标签转入后台，目标标签的状态还原到顶层 */
 function activateTab(id: ID): void {
   const state = useApp.getState()
@@ -270,14 +286,8 @@ function activateTab(id: ID): void {
   const parkedTabs = parkActiveTab()
   delete parkedTabs[id]
   useApp.setState({
-    doc: target.doc,
+    ...tabRestorePatch(target),
     parkedTabs,
-    activeParagraphId: target.activeParagraphId,
-    contextCards: target.contextCards,
-    autoExcluded: target.autoExcluded,
-    run: null,
-    sheet: null,
-    listOpen: false,
   })
 }
 
@@ -379,14 +389,9 @@ export const useApp = create<AppState>((set, get) => ({
       const next = parkedTabs[nextId]
       delete parkedTabs[nextId]
       set({
-        doc: next.doc,
+        ...tabRestorePatch(next),
         tabIds,
         parkedTabs,
-        activeParagraphId: next.activeParagraphId,
-        contextCards: next.contextCards,
-        autoExcluded: next.autoExcluded,
-        run: null,
-        sheet: null,
       })
       return
     }
@@ -404,7 +409,12 @@ export const useApp = create<AppState>((set, get) => ({
     })
   },
 
-  backToList: () => set({ listOpen: true, sheet: null }),
+  backToList: () => {
+    // 回列表后 Editor 会卸载，但 SSE 不会自己停：不中断的话请求会在后台继续读流、
+    // 白烧 token，用户还看不到任何进度
+    stopStream()
+    set({ listOpen: true, sheet: null, run: null })
+  },
 
   renameDoc: (title) => {
     const doc = get().doc

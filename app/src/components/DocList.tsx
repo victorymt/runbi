@@ -103,12 +103,10 @@ export function DocList() {
                       }}
                     >
                       <div className="list-item-main">
-                        <div className="list-item-title">
-                          {meta.title}
+                        <div className="list-item-title list-item-title--row">
+                          <span className="list-item-title-text">{meta.title}</span>
                           {openIds.includes(meta.id) && (
-                            <span className="badge" style={{ marginLeft: 8 }}>
-                              已打开
-                            </span>
+                            <span className="badge list-item-badge">已打开</span>
                           )}
                         </div>
                         <div className="list-item-sub">
