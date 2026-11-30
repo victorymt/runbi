@@ -1,0 +1,192 @@
+#!/usr/bin/env node
+// ============================================================
+// 变异测试：验证「测试真的能挡住它声称保护的那个 bug」。
+//
+// 做法：对每个已修 bug 做一次最小回退（把修复删掉/改回去），跑对应测试，
+// 断言测试**变红**；然后立刻恢复文件。全部跑完再跑一次全量测试确认收尾干净。
+//
+// 为什么需要这个：能通过的测试不一定是有效的测试。曾经的「超长提示词被截断」
+// 用例就是同义反复——把修复删掉它照样绿，反而制造虚假信心。
+//
+// 用法：npm run verify:tests
+// ============================================================
+
+import { readFileSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+
+/**
+ * 每个变异 = 一个「把修复改回 bug」的最小文本替换。
+ * search 必须在文件里恰好出现一次，否则视为脚本失效（代码重构后要同步更新这里）。
+ */
+const MUTATIONS = [
+  {
+    name: '编辑态删除动作后退出编辑态',
+    file: 'src/components/ActionEditorSheet.tsx',
+    search: '    if (draft?.id === action.id) setDraft(null)',
+    replace: '    // 变异：故意不退出编辑态',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ActionEditorSheet.test.tsx'] },
+  },
+  {
+    name: '结果卡标题不露内部 id',
+    file: 'src/components/ResultCard.tsx',
+    search: '  const actionLabel = run.actionLabel || meta.label',
+    replace: '  const actionLabel = meta.label',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ResultCard.test.tsx'] },
+  },
+  {
+    name: '动作列表为空时 dock 回退默认动作',
+    file: 'src/components/Dock.tsx',
+    search: '  const dockActions = (actions.length > 0 ? actions : DEFAULT_ACTIONS).slice(0, DOCK_ACTION_COUNT)',
+    replace: '  const dockActions = actions.slice(0, DOCK_ACTION_COUNT)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/Dock.test.tsx'] },
+  },
+  {
+    name: 'saveAction 走 normalizeActions 清洗',
+    file: 'src/store.ts',
+    search: '    get().updateSettings({ actions: normalizeActions(merged) })',
+    replace: '    get().updateSettings({ actions: merged })',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/store.test.ts'] },
+  },
+  {
+    name: '测试连接把 body 读取放进超时 try',
+    file: 'src/lib/ai.ts',
+    search: '    text = await res.text()',
+    replace: '    text = await safeText(res)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '流内错误优先于已生成正文',
+    file: 'src/lib/ai.ts',
+    search: `  if (result.error) {
+    fail({
+      kind: 'unknown',
+      message: \`生成中途被中断：\${result.error}\`,
+      detail: result.raw.slice(0, 800),
+    })
+    return
+  }
+
+`,
+    replace: '',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+]
+
+/** 备份：路径 -> 原始内容，异常退出时用它恢复 */
+const backups = new Map()
+
+function restoreAll() {
+  for (const [path, content] of backups) {
+    try {
+      writeFileSync(path, content)
+    } catch (err) {
+      console.error(`恢复 ${path} 失败：${err}`)
+    }
+  }
+  backups.clear()
+}
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    console.error('\n被中断，正在恢复被变异的文件…')
+    restoreAll()
+    process.exit(130)
+  })
+}
+
+function run(cmd, args) {
+  const res = spawnSync(cmd, args, {
+    cwd: APP_DIR,
+    encoding: 'utf8',
+    stdio: 'pipe',
+    env: { ...process.env, CI: '1', FORCE_COLOR: '0' },
+  })
+  return { code: res.status, output: `${res.stdout ?? ''}${res.stderr ?? ''}` }
+}
+
+function countOccurrences(haystack, needle) {
+  if (!needle) return 0
+  let count = 0
+  let index = haystack.indexOf(needle)
+  while (index >= 0) {
+    count += 1
+    index = haystack.indexOf(needle, index + needle.length)
+  }
+  return count
+}
+
+/** 从测试输出里挑一行失败摘要，方便判断「红」的理由对不对 */
+function firstFailureLine(output) {
+  const lines = output.split('\n').map((l) => l.trim())
+  const hit = lines.find((l) => /^(×|✗|FAIL|AssertionError|❌)/.test(l))
+  return hit ? hit.slice(0, 120) : ''
+}
+
+function main() {
+  console.log('变异测试：把每个修复临时改回 bug，确认对应测试会变红\n')
+
+  const failures = []
+  let captured = 0
+
+  for (const mutation of MUTATIONS) {
+    const absPath = resolve(APP_DIR, mutation.file)
+    let original
+    try {
+      original = readFileSync(absPath, 'utf8')
+    } catch {
+      failures.push({ ...mutation, reason: `读不到文件 ${mutation.file}` })
+      continue
+    }
+
+    const hits = countOccurrences(original, mutation.search)
+    if (hits !== 1) {
+      failures.push({ ...mutation, reason: `变异点失效：期望匹配 1 次，实际 ${hits} 次（代码改过，请更新脚本）` })
+      continue
+    }
+
+    backups.set(absPath, original)
+    writeFileSync(absPath, original.replace(mutation.search, mutation.replace))
+
+    let result
+    try {
+      result = run(mutation.test.cmd, mutation.test.args)
+    } finally {
+      restoreAll()
+    }
+
+    if (result.code === 0) {
+      // 最危险的情况：bug 被复现了，测试却还是绿的
+      failures.push({ ...mutation, reason: '复现 bug 后测试仍然通过 —— 这条测试没有保护作用' })
+      console.log(`  ✗ ${mutation.name}`)
+    } else {
+      captured += 1
+      const hint = firstFailureLine(result.output)
+      console.log(`  ✓ ${mutation.name}${hint ? `  ← ${hint}` : ''}`)
+    }
+  }
+
+  console.log('')
+  if (failures.length > 0) {
+    console.log(`❌ ${captured}/${MUTATIONS.length} 个变异被捕获，失败 ${failures.length} 项：`)
+    for (const f of failures) console.log(`   - ${f.name}（${f.file}）：${f.reason}`)
+    process.exit(1)
+  }
+
+  console.log(`✅ ${captured}/${MUTATIONS.length} 个变异全部被测试捕获`)
+
+  // 收尾：确认文件都恢复了，全量测试仍然是绿的
+  console.log('\n恢复后跑一次全量测试…')
+  const full = run('npm', ['test', '--silent'])
+  if (full.code !== 0) {
+    console.log('❌ 恢复后全量测试失败，工作区可能没回到干净状态：')
+    console.log(full.output.split('\n').slice(-30).join('\n'))
+    process.exit(1)
+  }
+  console.log('✅ 全量测试通过，文件已全部恢复')
+}
+
+main()

@@ -10,7 +10,8 @@
     "test": "npm run test:lib && npm run test:ui",
     "test:lib": "node scripts/test-lib.mjs",
     "test:ui": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "verify:tests": "node scripts/verify-tests.mjs"
   },
   "dependencies": {
     "idb-keyval": "^6.3.0",

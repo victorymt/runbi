@@ -93,9 +93,10 @@ scripts/
 ## 测试
 
 ```bash
-npm test          # 全部：74 项 lib 层 + 20 项组件层
-npm run test:lib  # 只跑 lib 层（Node 直跑 .ts，零依赖，1 秒内）
-npm run test:ui   # 只跑组件层（vitest + jsdom）
+npm test            # 全部：74 项 lib 层 + 19 项组件层
+npm run test:lib    # 只跑 lib 层（Node 直跑 .ts，零依赖，1 秒内）
+npm run test:ui     # 只跑组件层（vitest + jsdom）
+npm run verify:tests  # 变异测试：确认这些测试真的能挡住它们保护的 bug
 ```
 
 两层分工：
@@ -106,6 +107,19 @@ npm run test:ui   # 只跑组件层（vitest + jsdom）
 | `src/__tests__/*.test.tsx` | vitest + jsdom + Testing Library | 交互与时序：动作编辑器增删改、dock 渲染契约、结果卡标题、store 的防抖/串行化/删除墓碑 |
 
 组件层用 `fake-indexeddb` 顶替真实 IndexedDB，所以 store 的持久化逻辑可以直接测。
+
+### 变异测试（`npm run verify:tests`）
+
+能通过的测试不一定是有效的测试。这个脚本对每个已修 bug 做一次**最小回退**（把修复改回 bug），
+跑对应测试并断言它变红，然后立刻恢复文件；全部跑完再跑一次全量测试确认收尾干净。
+
+它会明确报告两种失败：
+
+- **变异点失效**：脚本里的代码片段匹配不到（代码重构过，脚本需要同步更新）
+- **变异存活**：把 bug 改回去测试却仍然通过 —— 说明那条测试没有保护作用
+
+新增修复时，在 `scripts/verify-tests.mjs` 的 `MUTATIONS` 里补一条即可：文件、改前片段、
+改后片段、要跑的测试。
 
 ## 已知限制（第一版）
 
