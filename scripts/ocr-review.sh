@@ -44,6 +44,10 @@ fi
 # 会话内容含代码片段，别让同机其他用户读
 umask 077
 FAKE_HOME=$(mktemp -d "${TMPDIR:-/tmp}/ocr-home.XXXXXX")
+# 后面要用假 HOME 做路径前缀判断，而 mktemp 返回的路径本身可能含软链
+# （macOS 的 TMPDIR 在 /var 下，/var 是 /private/var 的软链），先规范化一次，
+# 否则「解析后的路径」和「未解析的前缀」永远对不上。
+FAKE_HOME_REAL=$(cd "$FAKE_HOME" && pwd -P)
 
 # trap 要在开始创建文件之前就位，避免中途失败留下垃圾
 cleanup() {
@@ -71,9 +75,23 @@ fi
 # 配置项内部以 ~/ 开头的路径会解析到假 HOME（典型：core.excludesfile = ~/.gitignore_global），
 # 文件不存在时 git 静默忽略，diff 结果可能变。把 HOME 根目录下的这类真实文件软链进来。
 # 创建前必须确认落点在假 HOME 内部：父目录若是软链指向真实目录（~/.config/git
-# 已整体软链的情况），往里面写会写穿到真实 HOME。用 realpath 解析后判断，
-# 解析到假 HOME 之外的直接跳过——那种情况本来就已经可达。
-# 目标已存在（含软链）时跳过，同样是为了不碰真实文件。
+# 已整体软链的情况），往里面写会写穿到真实 HOME。解析到假 HOME 之外的直接跳过——
+# 那种情况本来就已经可达。目标已存在（含软链）时跳过，同样是为了不碰真实文件。
+#
+# 路径解析用逐级 cd + pwd -P，不用 `realpath -m`：后者是 GNU coreutils 扩展，
+# macOS/BSD 上不可用，而这里恰恰要照顾 macOS。
+normalize_path() {
+  local path="$1"
+  local suffix=""
+  while [ ! -d "$path" ]; do
+    suffix="/$(basename "$path")${suffix}"
+    local up
+    up=$(dirname "$path")
+    [ "$up" = "$path" ] && break
+    path="$up"
+  done
+  printf '%s%s' "$(cd "$path" 2>/dev/null && pwd -P)" "$suffix"
+}
 # 已知残留：include.path 里的**相对**路径以配置文件位置为基准解析，这里覆盖不到。
 while IFS= read -r line; do
   value="${line#* }"
@@ -90,8 +108,8 @@ while IFS= read -r line; do
   # -f：只软链普通文件，目录/fifo 之类放过
   if [ -f "$target" ] && [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
     parent=$(dirname "$dest")
-    case "$(realpath -m "$parent")" in
-      "${FAKE_HOME}"|"${FAKE_HOME}"/*)
+    case "$(normalize_path "$parent")" in
+      "${FAKE_HOME_REAL}"|"${FAKE_HOME_REAL}"/*)
         mkdir -p "$parent"
         ln -sfn "$target" "$dest"
         ;;
