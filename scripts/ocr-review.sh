@@ -68,21 +68,29 @@ if [ -f "${REAL_HOME}/.gitconfig" ]; then
   ln -sfn "${REAL_HOME}/.gitconfig" "$FAKE_HOME/.gitconfig"
 fi
 
-# 配置项内部以 ~/ 开头的路径会解析到假 HOME（如 core.excludesfile = ~/.gitignore_global），
-# 文件不存在时 git 静默忽略，diff 结果照样可能变。把这类真实目标也软链进来。
-# 已知残留：include.path 里的**相对**路径是相对配置文件位置解析的，这里覆盖不到。
+# 配置项内部以 ~/ 开头的路径会解析到假 HOME（典型：core.excludesfile = ~/.gitignore_global），
+# 文件不存在时 git 静默忽略，diff 结果可能变。把 HOME 根目录下的这类真实文件软链进来。
+# 只处理 ~/file、不处理子目录：
+# - ~/.config/git 整个目录已经软链过，子路径本来就可达；
+# - 深层软链会顺着目录软链写进真实 HOME，甚至被 ln -f 删掉真实文件，不值得。
+# 目标已存在（含软链）时跳过，同样是为了不碰真实文件。
+# 已知残留：include.path 里的**相对**路径以配置文件位置为基准解析，这里覆盖不到。
 while IFS= read -r line; do
-  case "$line" in
-    *" ~/"*)
-      rel="${line#* ~/}"
-      target="${REAL_HOME}/${rel}"
-      if [ -e "$target" ]; then
-        mkdir -p "$(dirname "$FAKE_HOME/${rel}")"
-        ln -sfn "$target" "$FAKE_HOME/${rel}"
-      fi
-      ;;
+  value="${line#* }"
+  case "$value" in
+    "~/"*) ;;
+    *) continue ;;
   esac
-done < <(HOME="$REAL_HOME" git config --global --get-regexp '^(core\.excludesfile|include\.path)$' 2>/dev/null || true)
+  rel="${value#\~/}"
+  case "$rel" in
+    ""|*/*) continue ;;
+  esac
+  target="${REAL_HOME}/${rel}"
+  dest="${FAKE_HOME}/${rel}"
+  if [ -e "$target" ] && [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
+    ln -sfn "$target" "$dest"
+  fi
+done < <(HOME="$REAL_HOME" git config --global --get-regexp '^(core\.(excludesfile|attributesfile)|include\.path)$' 2>/dev/null || true)
 
 # 并发跑时用 OCR_LOG 各自指定，否则后跑的会覆盖前一份报告
 LOG="${OCR_LOG:-$REPO_ROOT/.ocr-review.log}"
