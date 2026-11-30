@@ -71,6 +71,15 @@ function abortedError(): AiErrorInfo {
   return { kind: 'aborted', message: '已停止生成' }
 }
 
+/** 测试连接超时：和「连不上」区分开，用户才知道是对方不响应而不是自己网络不通 */
+function testTimeoutError(e: unknown): AiErrorInfo {
+  return {
+    kind: 'network',
+    message: `测试连接超时（${TEST_TIMEOUT_MS / 1000} 秒）。请检查 baseURL 是否能访问、网络是否正常，或换一个厂商。`,
+    detail: e instanceof Error ? `${e.name}: ${e.message}` : String(e),
+  }
+}
+
 function networkError(e: unknown): AiErrorInfo {
   const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e)
   return {
@@ -458,6 +467,17 @@ export async function streamChat(opts: StreamOptions): Promise<void> {
     return
   }
 
+  // 厂商在 200 的流里下发错误（限流 / 审核中断 / 模型下线）：哪怕已经流出一部分正文也不能
+  // 当成成功结果，否则用户会把半截文本接受进文档。这里优先报错并保留原文便于排查。
+  if (result.error) {
+    fail({
+      kind: 'unknown',
+      message: `生成中途被中断：${result.error}`,
+      detail: result.raw.slice(0, 800),
+    })
+    return
+  }
+
   if (result.content.trim()) {
     done(result.content)
     return
@@ -477,13 +497,11 @@ export async function streamChat(opts: StreamOptions): Promise<void> {
     return
   }
 
-  // 厂商在 200 的流里下发错误（限流 / Key 失效 / 模型下线），把真实原因透出来，
-  // 否则用户只会看到「模型没有返回内容」这种无从排查的提示。
-  const streamError = result.error ?? sse.error
-  if (streamError) {
+  // 走兜底解析时才发现流内错误（readStream 没读到、靠整段文本重新解析）
+  if (sse.error) {
     fail({
       kind: 'unknown',
-      message: `接口在生成过程中返回了错误：${streamError}`,
+      message: `接口在生成过程中返回了错误：${sse.error}`,
       detail: result.raw.slice(0, 800),
     })
     return
@@ -525,6 +543,7 @@ export async function testConnection(
   body.max_tokens = 8
 
   let res: Response
+  let text: string
   try {
     res = await fetch(url, {
       method: 'POST',
@@ -534,22 +553,16 @@ export async function testConnection(
       // 旧浏览器可能没有 AbortSignal.timeout，退化成不带超时，别让请求直接失败。
       signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(TEST_TIMEOUT_MS) : undefined,
     })
+    // 超时信号要到「响应体读完」才真正结束：body 的读取也必须在 try 里。
+    // 否则服务端先回 200 响应头、再挂住 body 时，下面的读取会被超时打断，
+    // 而 safeText 会把它吞成空串，最终误报「连接成功」。
+    text = await res.text()
   } catch (e) {
     if (isAbortError(e)) return { ok: false, error: abortedError() }
-    if (isTimeoutError(e)) {
-      return {
-        ok: false,
-        error: {
-          kind: 'network',
-          message: `测试连接超时（${TEST_TIMEOUT_MS / 1000} 秒）。请检查 baseURL 是否能访问、网络是否正常，或换一个厂商。`,
-          detail: e instanceof Error ? `${e.name}: ${e.message}` : String(e),
-        },
-      }
-    }
+    if (isTimeoutError(e)) return { ok: false, error: testTimeoutError(e) }
     return { ok: false, error: networkError(e) }
   }
 
-  const text = await safeText(res)
   if (!res.ok) return { ok: false, error: classifyHttpError(res.status, text) }
 
   // 少数中转会 200 + {"error": ...}，不能只看状态码

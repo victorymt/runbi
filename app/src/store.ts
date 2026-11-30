@@ -114,6 +114,8 @@ let abortController: AbortController | null = null
  */
 const saveTimers = new Map<ID, ReturnType<typeof setTimeout>>()
 const pendingSaves = new Map<ID, Doc>()
+/** 已删除文档的墓碑：排队中的保存任务看到它就直接跳过，避免删掉的文档被写回来 */
+const deletedDocs = new Set<ID>()
 /** 存储写失败只提醒一次：连续失败时逐条 toast 会刷屏 */
 let storageWarned = false
 
@@ -123,13 +125,32 @@ function warnStorageOnce(message: string) {
   useApp.getState().toast(message, 'error')
 }
 
-function persistDoc(doc: Doc) {
-  void saveDoc(doc)
-    .then((metas) => useApp.setState({ docMetas: metas }))
-    .catch(() => {
-      // IndexedDB 写入失败（配额超限 / 隐私模式）不能变成静默的 unhandled rejection
-      warnStorageOnce('保存失败，请检查浏览器存储空间')
-    })
+/**
+ * 所有 IndexedDB 写操作串行化。
+ * saveDoc 会「读索引 → 改一条 → 写回索引」，两个保存并发跑就会各自基于旧快照回写，
+ * 后完成的那次会把前一次的结果覆盖掉（例如新建的文档从列表里消失）。
+ */
+let writeChain: Promise<unknown> = Promise.resolve()
+
+function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+  // 无论上一个任务成功还是失败，都要接着跑下一个；链上只留一个永不 reject 的尾巴
+  const run = writeChain.then(task, task)
+  writeChain = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  return run
+}
+
+function persistDoc(doc: Doc): Promise<void> {
+  return enqueueWrite(async () => {
+    if (deletedDocs.has(doc.id)) return
+    const metas = await saveDoc(doc)
+    useApp.setState({ docMetas: metas })
+  }).catch(() => {
+    // IndexedDB 写入失败（配额超限 / 隐私模式）不能变成静默的 unhandled rejection
+    warnStorageOnce('保存失败，请检查浏览器存储空间')
+  })
 }
 
 function scheduleSave(doc: Doc) {
@@ -142,21 +163,26 @@ function scheduleSave(doc: Doc) {
       saveTimers.delete(doc.id)
       const latest = pendingSaves.get(doc.id)
       pendingSaves.delete(doc.id)
-      if (latest) persistDoc(latest)
+      if (latest) void persistDoc(latest)
     }, 500),
   )
 }
 
-/** 切走 / 关闭文档前，把还没落盘的改动立刻写掉 */
-function flushSave() {
+/**
+ * 切走 / 关闭 / 新建文档前，把还没落盘的改动立刻写掉。
+ * 返回 Promise：调用方（新建、导入、打开）必须 await，否则它自己的写入会和这里并发。
+ */
+function flushSave(): Promise<void> {
+  const tasks: Promise<void>[] = []
   for (const docId of [...saveTimers.keys()]) {
     const timer = saveTimers.get(docId)
     if (timer) clearTimeout(timer)
     saveTimers.delete(docId)
     const doc = pendingSaves.get(docId)
     pendingSaves.delete(docId)
-    if (doc) persistDoc(doc)
+    if (doc) tasks.push(persistDoc(doc))
   }
+  return Promise.all(tasks).then(() => undefined)
 }
 
 /** 文档已被删除：丢弃它的待保存任务，否则定时器会把删掉的文档又写回来 */
@@ -204,7 +230,7 @@ export const useApp = create<AppState>((set, get) => ({
   // ---------------- documents ----------------
   createDoc: async (title) => {
     // 新建会替换当前文档，先把上一个文档没落盘的改动写掉，并停掉它的生成请求
-    flushSave()
+    await flushSave()
     stopStream()
     const p = makeParagraph('')
     const doc: Doc = {
@@ -216,7 +242,7 @@ export const useApp = create<AppState>((set, get) => ({
     }
     let metas: DocMeta[]
     try {
-      metas = await saveDoc(doc)
+      metas = await enqueueWrite(() => saveDoc(doc))
     } catch {
       get().toast('新建文档失败：浏览器存储不可用', 'error')
       return
@@ -234,7 +260,7 @@ export const useApp = create<AppState>((set, get) => ({
 
   openDoc: async (id) => {
     // 切文档前先保存当前文档，并停掉进行中的生成
-    flushSave()
+    await flushSave()
     stopStream()
     // loadDoc 内部已兜底，读不到时返回 null
     const doc = await loadDoc(id)
@@ -258,7 +284,8 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   closeDoc: () => {
-    flushSave()
+    // 同步接口没法 await，写入已经在串行队列里，顺序有保证
+    void flushSave()
     stopStream()
     set({ doc: null, activeParagraphId: null, contextCards: [], autoExcluded: [], run: null, sheet: null })
   },
@@ -274,10 +301,13 @@ export const useApp = create<AppState>((set, get) => ({
   deleteDoc: async (id) => {
     // 先丢掉这个文档的待保存任务，否则删完之后定时器还会把它写回去
     dropPendingSave(id)
+    // 墓碑：已经排进写队列的保存任务看到它就不会再写回这个文档
+    deletedDocs.add(id)
     let metas: DocMeta[]
     try {
-      metas = await deleteDocData(id)
+      metas = await enqueueWrite(() => deleteDocData(id))
     } catch {
+      deletedDocs.delete(id)
       get().toast('删除失败，请重试', 'error')
       return
     }
@@ -293,7 +323,7 @@ export const useApp = create<AppState>((set, get) => ({
       return
     }
     // 导入会替换当前文档，先落盘并停掉生成
-    flushSave()
+    await flushSave()
     stopStream()
     const paragraphs = texts.map((t) => makeParagraph(t))
     const doc: Doc = {
@@ -305,7 +335,7 @@ export const useApp = create<AppState>((set, get) => ({
     }
     let metas: DocMeta[]
     try {
-      metas = await saveDoc(doc)
+      metas = await enqueueWrite(() => saveDoc(doc))
     } catch {
       get().toast('导入失败：浏览器存储不可用', 'error')
       return
@@ -493,16 +523,19 @@ export const useApp = create<AppState>((set, get) => ({
   updateSettings: (patch) => {
     const next = { ...get().settings, ...patch }
     set({ settings: next })
-    // 设置面板每敲一个字就写一次，失败时必须接住，否则是 unhandled rejection
-    void saveSettings(next).catch(() => warnStorageOnce('设置保存失败，修改可能不会被记住'))
+    // 设置面板每敲一个字就写一次，走同一个写队列保证顺序，失败时也必须接住
+    void enqueueWrite(() => saveSettings(next)).catch(() =>
+      warnStorageOnce('设置保存失败，修改可能不会被记住'),
+    )
   },
 
   // ---------------- actions ----------------
   saveAction: (action) => {
     const list = get().settings.actions
     const exists = list.some((a) => a.id === action.id)
-    const next = exists ? list.map((a) => (a.id === action.id ? action : a)) : [...list, action]
-    get().updateSettings({ actions: next })
+    const merged = exists ? list.map((a) => (a.id === action.id ? action : a)) : [...list, action]
+    // 和 loadSettings 走同一套清洗：否则内存里是原文、刷新后是截断版，行为前后不一致
+    get().updateSettings({ actions: normalizeActions(merged) })
   },
 
   deleteAction: (id) => {
@@ -558,6 +591,7 @@ export const useApp = create<AppState>((set, get) => ({
     const run: AiRun = {
       id: newId(),
       actionId,
+      actionLabel: meta.label,
       targetParagraphId: target.id,
       mode: opts?.mode ?? meta.defaultMode,
       status: 'streaming',

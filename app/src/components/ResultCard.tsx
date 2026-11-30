@@ -53,6 +53,8 @@ export function ResultCard(): JSX.Element | null {
   if (!run) return null
 
   const meta = actionMeta(run.actionId, actions)
+  // 动作可能已经被删掉：优先用发起时记下的名字，避免标题显示成内部 id
+  const actionLabel = run.actionLabel || meta.label
   const streaming = run.status === 'streaming'
   const done = run.status === 'done'
   const failed = run.status === 'error'
@@ -72,7 +74,7 @@ export function ResultCard(): JSX.Element | null {
         {streaming && <span className="spinner" />}
         {done && <span>✨</span>}
         {failed && <span>⚠️</span>}
-        <span>{streaming ? `${meta.label}中…` : done ? `${meta.label}完成` : '生成失败'}</span>
+        <span>{streaming ? `${actionLabel}中…` : done ? `${actionLabel}完成` : '生成失败'}</span>
         {run.promptTokens > 0 && <span className="muted small">本次约 {run.promptTokens} tok</span>}
       </div>
 

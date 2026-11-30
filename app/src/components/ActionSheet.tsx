@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { useApp } from '../store'
 import { CUSTOM_ACTION } from '../lib/actions'
 import { commitActiveParagraph } from './ParagraphBlock'
@@ -26,7 +26,6 @@ export function ActionSheet() {
   const openSheet = useApp((s) => s.openSheet)
 
   const [instruction, setInstruction] = useState('')
-  const customRef = useRef<HTMLTextAreaElement>(null)
 
   const index = doc && activeParagraphId ? doc.paragraphs.findIndex((p) => p.id === activeParagraphId) : -1
   const target = index >= 0 && doc ? doc.paragraphs[index] : null
@@ -110,7 +109,6 @@ export function ActionSheet() {
           </label>
           <textarea
             id="action-custom"
-            ref={customRef}
             className="textarea"
             rows={3}
             value={instruction}

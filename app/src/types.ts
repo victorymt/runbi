@@ -132,6 +132,8 @@ export interface StreamOptions {
 export interface AiRun {
   id: ID
   actionId: AiActionId
+  /** 发起时动作的显示名：动作后来被改名/删除，结果卡标题也不该跳变或露出内部 id */
+  actionLabel: string
   /** 操作对象段落 */
   targetParagraphId: ID
   /** 结果如何应用（用户可在结果卡上切换） */

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { JSX, MouseEvent as ReactMouseEvent } from 'react'
 import { useApp } from '../store'
+import { DEFAULT_ACTIONS } from '../lib/actions'
 import type { AiActionId } from '../types'
 import { commitActiveParagraph } from './ParagraphBlock'
 import { copyText } from '../lib/clipboard'
@@ -26,7 +27,8 @@ export function Dock(): JSX.Element {
   const readOnly = useApp((s) => s.readOnly)
   // 动作是用户可配置的：删掉了就少一个按钮，新增的排在后面
   const actions = useApp((s) => s.settings.actions)
-  const dockActions = actions.slice(0, DOCK_ACTION_COUNT)
+  // 兜底：万一持久化的动作列表为空，也别让 dock 一个动作按钮都没有
+  const dockActions = (actions.length > 0 ? actions : DEFAULT_ACTIONS).slice(0, DOCK_ACTION_COUNT)
   const toggleReadOnly = useApp((s) => s.toggleReadOnly)
   const toast = useApp((s) => s.toast)
 
@@ -168,8 +170,9 @@ export function Dock(): JSX.Element {
                 className={`dock-btn${i === 0 ? ' dock-btn--primary' : ''}`}
                 disabled={!activeId}
                 {...pressProps(action.id)}
+                title={action.label}
               >
-                {action.label}
+                <span className="dock-btn-label">{action.label}</span>
               </button>
             ))}
             <button

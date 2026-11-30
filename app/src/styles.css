@@ -296,6 +296,7 @@ select {
   flex: 1;
   min-width: 0;
   height: 44px;
+  overflow: hidden;
   border: 1px solid var(--line-strong);
   border-radius: 12px;
   background: var(--surface);
@@ -308,6 +309,15 @@ select {
   justify-content: center;
   gap: 4px;
   transition: transform 0.1s, background 0.15s;
+}
+
+/* 动作名是用户自定义的，可能很长：单行省略，别把固定 44px 高的按钮撑破 */
+.dock-btn-label {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dock-btn:active {

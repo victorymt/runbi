@@ -67,11 +67,11 @@ export const CUSTOM_ACTION: ActionMeta = {
   defaultMode: 'replace',
 }
 
-/** 动作文字的长度上限，防止把面板撑坏 */
-const LABEL_MAX = 12
-const HINT_MAX = 40
-const INSTRUCTION_MAX = 2000
-const SYSTEM_EXTRA_MAX = 1000
+/** 各个字段的长度上限：既用于持久化清洗，也用于编辑表单的 maxLength，两处共用一份避免漂移 */
+export const LABEL_MAX = 12
+export const HINT_MAX = 40
+export const INSTRUCTION_MAX = 2000
+export const SYSTEM_EXTRA_MAX = 1000
 
 export function createAction(init?: Partial<ActionMeta>): ActionMeta {
   return {
@@ -99,7 +99,8 @@ export function normalizeActions(raw: unknown): ActionMeta[] {
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue
     const a = item as Partial<ActionMeta>
-    const builtin = typeof a.id === 'string' ? builtinById.get(a.id) : undefined
+    // 用 trim 后的 id 查：持久化数据里可能带前后空格，而下面最终采用的也是 trim 后的 id
+    const builtin = typeof a.id === 'string' ? builtinById.get(a.id.trim()) : undefined
     const id = typeof a.id === 'string' && a.id.trim() ? a.id.trim() : `act-${newId()}`
     if (seen.has(id)) continue
     seen.add(id)
@@ -122,7 +123,9 @@ export function normalizeActions(raw: unknown): ActionMeta[] {
       useFollowing: typeof a.useFollowing === 'boolean' ? a.useFollowing : builtin?.useFollowing === true,
     })
   }
-  return out
+  // 空数组 / 条目全是脏数据：回退默认值。否则 dock 一个动作都没有，
+  // 且 deleteAction 依赖的「至少保留一个动作」不变量会失效。
+  return out.length > 0 ? out : DEFAULT_ACTIONS.map((a) => ({ ...a }))
 }
 
 /**

@@ -15,7 +15,7 @@ import {
   splitIntoParagraphs,
 } from '../src/lib/paragraphs.ts'
 import { buildPrompt, estimateBudget } from '../src/lib/context.ts'
-import { DEFAULT_ACTIONS, actionMeta, createAction, normalizeActions } from '../src/lib/actions.ts'
+import { CUSTOM_ACTION, DEFAULT_ACTIONS, actionMeta, createAction, normalizeActions } from '../src/lib/actions.ts'
 import {
   chatCompletionsUrl,
   normalizeBaseUrl,
@@ -526,7 +526,9 @@ test('context: 后文截断后不超过 FOLLOW_MAX_CHARS（800 字符）', () =>
   const built = buildPrompt(
     makePromptInput({ actionId: 'rewrite', paragraphs, target: paragraphs[0], targetIndex: 0 }),
   )
-  const section = built.messages[1].content.split('【后文】')[1] ?? ''
+  const raw = built.messages[1].content
+  includes(raw, '【后文】', 'prompt 里应该带后文分段')
+  const section = raw.split('【后文】')[1]
   const body = section.slice(section.indexOf('\n') + 1)
   const len = Array.from(body).length
   ok(len > 0, '应当带上后文')
@@ -924,6 +926,27 @@ test('ai: testConnection 配置缺失时不发请求', async () => {
   }
 })
 
+test('ai: testConnection 响应体挂住时按超时失败，不会误报连接成功', async () => {
+  // 服务端先回 200 响应头、再挂住 body：超时信号要到 body 读取阶段才触发
+  const timeoutErr = new Error('The operation timed out.')
+  timeoutErr.name = 'TimeoutError'
+  stubFetch(() => ({
+    ok: true,
+    status: 200,
+    text: async () => {
+      throw timeoutErr
+    },
+  }))
+  try {
+    const res = await testConnection(settings())
+    eq(res.ok, false)
+    eq(res.error.kind, 'network')
+    includes(res.error.message, '超时')
+  } finally {
+    restoreFetch()
+  }
+})
+
 test('ai: SSE 流里的 error 载荷会透出真实原因', async () => {
   // 部分厂商先回 200，再在流里下发限流 / 余额不足 / 模型下线
   stubFetch(() =>
@@ -943,14 +966,17 @@ test('ai: SSE 流里的 error 载荷会透出真实原因', async () => {
   }
 })
 
-test('ai: 流里有正文时流尾错误不覆盖已生成的内容', async () => {
+test('ai: 流出部分正文后报错，仍按错误处理而不是半截成功', async () => {
+  // 厂商可能在流一半时因限流 / 审核中断下发 error：半截文本不能当成功结果给用户接受
   stubFetch(() =>
     sseResponse([sseChunk('有正文'), 'data: {"error":{"message":"流尾错误"}}\n\n', 'data: [DONE]\n\n']),
   )
   try {
     const events = await runStream()
-    eq(events.done, '有正文')
-    eq(events.errorCalls, 0)
+    eq(events.doneCalls, 0)
+    eq(events.errorCalls, 1)
+    includes(events.errors[0].message, '流尾错误')
+    eq(events.done, null, '不应把半截正文当成最终结果')
   } finally {
     restoreFetch()
   }
@@ -1002,8 +1028,11 @@ test('actions: normalizeActions 对老数据 / 脏数据兜底', () => {
   eq(migrated.length, 1)
   eq(migrated[0].instruction, DEFAULT_ACTIONS[0].instruction)
   // 不是数组 → 全部回到默认
-  eq(normalizeActions(undefined).length, 5)
-  eq(normalizeActions('bad').length, 5)
+  eq(normalizeActions(undefined).length, DEFAULT_ACTIONS.length)
+  eq(normalizeActions('bad').length, DEFAULT_ACTIONS.length)
+  // 空数组 / 条目全是脏数据 → 也要回退默认，否则 dock 一个动作都没有
+  eq(normalizeActions([]).length, DEFAULT_ACTIONS.length)
+  eq(normalizeActions([null, 'x']).length, DEFAULT_ACTIONS.length)
   // 脏条目丢掉，重复 id 只留第一个
   const messy = normalizeActions([
     null,
@@ -1027,7 +1056,7 @@ test('actions: actionMeta 找不到时回退到安全定义', () => {
   eq(meta.id, 'deleted-action')
   eq(meta.defaultMode, 'replace')
   // 自定义动作即使不在列表里也要能取到
-  eq(actionMeta('custom', []).label, '自定义')
+  eq(actionMeta('custom', []).label, CUSTOM_ACTION.label)
 })
 
 // ============================================================

@@ -1,10 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useApp } from '../store'
+import { HINT_MAX, INSTRUCTION_MAX, LABEL_MAX, SYSTEM_EXTRA_MAX } from '../lib/actions'
 import type { ActionMeta } from '../types'
 import { Sheet } from './Sheet'
-
-const LABEL_MAX = 12
-const HINT_MAX = 40
 
 function preview(text: string, max = 70): string {
   const t = text.replace(/\s+/g, ' ').trim()
@@ -58,6 +56,9 @@ export function ActionEditorSheet() {
   function remove(action: ActionMeta) {
     if (!window.confirm(`删除动作《${action.label}》？`)) return
     deleteAction(action.id)
+    // 删的就是当前草稿：必须退出编辑态，否则标题会变成「新增动作」，
+    // 再点保存会把刚删掉的动作按同一个 id 写回去
+    if (draft?.id === action.id) setDraft(null)
   }
 
   function restore() {
@@ -65,10 +66,13 @@ export function ActionEditorSheet() {
     resetActions()
   }
 
+  let sheetTitle = '动作与提示词'
+  if (draft) sheetTitle = isNew ? '新增动作' : '编辑动作'
+
   return (
     <Sheet
       open={sheet === 'actions'}
-      title={isEditing ? (isNew ? '新增动作' : '编辑动作') : '动作与提示词'}
+      title={sheetTitle}
       onClose={closeSheet}
       foot={
         isEditing ? (
@@ -132,6 +136,7 @@ export function ActionEditorSheet() {
               id="act-instr"
               className="textarea"
               rows={7}
+              maxLength={INSTRUCTION_MAX}
               spellCheck={false}
               value={draft.instruction}
               placeholder="例如：改写【目标段落】：改成对外发布的正式口径，保持事实不变，去掉口语和夸张表达。"
@@ -139,7 +144,7 @@ export function ActionEditorSheet() {
             />
             <div className="field-hint">
               这段文字会作为【任务】发给模型，可以自己写任何规则。用「【目标段落】」指代当前这一段（它后面会
-              自动接上正文）。留空会用按钮说明兜底。
+              自动接上正文）。必填。
             </div>
           </div>
 
@@ -151,6 +156,7 @@ export function ActionEditorSheet() {
               id="act-sysextra"
               className="textarea"
               rows={3}
+              maxLength={SYSTEM_EXTRA_MAX}
               spellCheck={false}
               value={draft.systemExtra ?? ''}
               placeholder="例如：续写规则：直接接在已有文字后面往下写，不要重复已有内容。"
@@ -229,7 +235,7 @@ export function ActionEditorSheet() {
               <div className="list-item-main">
                 <div className="list-item-title">{action.label}</div>
                 <div className="small muted">{action.hint || '（没有说明）'}</div>
-                <div className="small muted">{preview(action.instruction) || '（提示词为空，会用按钮说明兜底）'}</div>
+                <div className="small muted">{preview(action.instruction) || '（提示词为空）'}</div>
               </div>
               <button
                 type="button"
