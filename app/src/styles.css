@@ -25,9 +25,10 @@
   /* 移动端最小触控热区；标签本体比它矮，差值用来做透明热区 */
   --tap: 44px;
   --tab-h: 36px;
-  /* 触控热区相对标签本体向外扩张的量（正值）；本体比热区高时会算成 0 或负数，
-     此时 calc 里不会产生额外扩张，相当于不做处理 */
-  --tab-hot-outset: calc((var(--tap) - var(--tab-h)) / 2);
+  /* 触控热区相对标签本体向外扩张的量（正值）。用 max(0px, …) 兜住
+     「本体比热区还高」的情况：不加下限会算出负值，乘 -1 后变成正值，
+     伪元素反而向内收缩 */
+  --tab-hot-outset: max(0px, calc((var(--tap) - var(--tab-h)) / 2));
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
