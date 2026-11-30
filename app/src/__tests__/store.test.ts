@@ -110,6 +110,29 @@ describe('store 动作管理', () => {
     expect(useApp.getState().toasts.some((t) => t.text === '至少要保留一个动作')).toBe(true)
   })
 
+  it('删除不存在的动作不会谎报成功，也不会误报「至少保留一个」', () => {
+    useApp.getState().deleteAction('not-exists')
+
+    expect(useApp.getState().settings.actions).toHaveLength(5)
+    // 这两种提示都不该出现
+    expect(useApp.getState().toasts.some((t) => t.text === '已删除动作')).toBe(false)
+    expect(useApp.getState().toasts.some((t) => t.text === '至少要保留一个动作')).toBe(false)
+  })
+
+  it('只剩一个动作时删不存在的 id 也不会误报「至少保留一个」', () => {
+    useApp.setState({
+      settings: {
+        ...useApp.getState().settings,
+        actions: [{ id: 'only', label: '唯一', hint: '', instruction: '提示词', defaultMode: 'replace' }],
+      },
+    })
+
+    useApp.getState().deleteAction('ghost')
+
+    expect(useApp.getState().settings.actions).toHaveLength(1)
+    expect(useApp.getState().toasts.some((t) => t.text === '至少要保留一个动作')).toBe(false)
+  })
+
   it('resetActions 把动作列表恢复成内置默认值', () => {
     useApp.getState().deleteAction('expand')
     expect(useApp.getState().settings.actions.some((a) => a.id === 'expand')).toBe(false)

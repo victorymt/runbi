@@ -116,6 +116,22 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/tabs.test.ts'] },
   },
   {
+    name: '删除动作前先确认它存在',
+    file: 'src/store.ts',
+    search: `    // 动作不存在就别谎报成功，也别把「至少保留一个」的提示打到无关 id 上
+    if (!list.some((a) => a.id === id)) return
+`,
+    replace: '',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/store.test.ts'] },
+  },
+  {
+    name: '切到恢复的标签时补自动上下文',
+    file: 'src/store.ts',
+    search: '  if (target.contextCards.length === 0 && target.activeParagraphId) {',
+    replace: '  if (target.contextCards.length < 0 && target.activeParagraphId) {',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/tabs.test.ts'] },
+  },
+  {
     name: '流内错误优先于已生成正文',
     file: 'src/lib/ai.ts',
     search: `  if (result.error) {

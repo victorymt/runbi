@@ -137,12 +137,15 @@ const saveTimers = new Map<ID, ReturnType<typeof setTimeout>>()
 const pendingSaves = new Map<ID, Doc>()
 /** 已删除文档的墓碑：排队中的保存任务看到它就直接跳过，避免删掉的文档被写回来 */
 const deletedDocs = new Set<ID>()
-/** 存储写失败只提醒一次：连续失败时逐条 toast 会刷屏 */
-let storageWarned = false
+/**
+ * 存储写失败按「文案」分别只提醒一次：
+ * 连续失败时逐条 toast 会刷屏，但用单一全局开关又会让换了一类错误后完全不提示。
+ */
+const warnedMessages = new Set<string>()
 
 function warnStorageOnce(message: string) {
-  if (storageWarned) return
-  storageWarned = true
+  if (warnedMessages.has(message)) return
+  warnedMessages.add(message)
   useApp.getState().toast(message, 'error')
 }
 
@@ -206,12 +209,27 @@ function flushSave(): Promise<void> {
   return Promise.all(tasks).then(() => undefined)
 }
 
-/** 文档已被删除：丢弃它的待保存任务，否则定时器会把删掉的文档又写回来 */
-function dropPendingSave(id: ID) {
+/** 取出并清掉某个文档的待保存任务（返回最后一次改动，没有则 null） */
+function takePendingDoc(id: ID): Doc | null {
   const timer = saveTimers.get(id)
   if (timer) clearTimeout(timer)
   saveTimers.delete(id)
+  const doc = pendingSaves.get(id) ?? null
   pendingSaves.delete(id)
+  return doc
+}
+
+/** 新建 / 导入共用：落盘并同步索引；失败时提示并返回 false */
+async function persistNewDoc(doc: Doc, failMessage: string): Promise<boolean> {
+  let metas: DocMeta[]
+  try {
+    metas = await enqueueWrite(() => saveDoc(doc))
+  } catch {
+    useApp.getState().toast(failMessage, 'error')
+    return false
+  }
+  useApp.setState({ docMetas: metas })
+  return true
 }
 
 /** 停掉正在进行的流式生成（请求还挂着的话会继续读流、白烧 token） */
@@ -351,6 +369,12 @@ function activateTab(id: ID): void {
     ...tabRestorePatch(target),
     parkedTabs,
   })
+  // 刷新恢复出来的标签，上下文卡片是空的（parkedEntryOf 存的是空数组）。
+  // 切过去时按当前段落补一次自动上下文，否则直接点润色只会带目标段、不带前后文。
+  if (target.contextCards.length === 0 && target.activeParagraphId) {
+    const idx = target.doc.paragraphs.findIndex((p) => p.id === target.activeParagraphId)
+    if (idx >= 0) useApp.getState().rebuildAutoContext(idx)
+  }
   persistTabsSnapshot()
 }
 
@@ -397,14 +421,7 @@ export const useApp = create<AppState>((set, get) => ({
       createdAt: Date.now(),
       updatedAt: Date.now(),
     }
-    let metas: DocMeta[]
-    try {
-      metas = await enqueueWrite(() => saveDoc(doc))
-    } catch {
-      get().toast('新建文档失败：浏览器存储不可用', 'error')
-      return
-    }
-    set({ docMetas: metas })
+    if (!(await persistNewDoc(doc, '新建文档失败：浏览器存储不可用'))) return
     attachTab(doc)
   },
 
@@ -500,8 +517,9 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   deleteDoc: async (id) => {
-    // 先丢掉这个文档的待保存任务，否则删完之后定时器还会把它写回去
-    dropPendingSave(id)
+    // 先把待保存的改动摘出来：删除成功就丢掉，失败要放回去接着保存，
+    // 否则删除失败后这段防抖窗口内的编辑再也不会落盘。
+    const pending = takePendingDoc(id)
     // 墓碑：已经排进写队列的保存任务看到它就不会再写回这个文档
     deletedDocs.add(id)
     let metas: DocMeta[]
@@ -509,6 +527,7 @@ export const useApp = create<AppState>((set, get) => ({
       metas = await enqueueWrite(() => deleteDocData(id))
     } catch {
       deletedDocs.delete(id)
+      if (pending) scheduleSave(pending)
       get().toast('删除失败，请重试', 'error')
       return
     }
@@ -534,14 +553,7 @@ export const useApp = create<AppState>((set, get) => ({
       createdAt: Date.now(),
       updatedAt: Date.now(),
     }
-    let metas: DocMeta[]
-    try {
-      metas = await enqueueWrite(() => saveDoc(doc))
-    } catch {
-      get().toast('导入失败：浏览器存储不可用', 'error')
-      return
-    }
-    set({ docMetas: metas })
+    if (!(await persistNewDoc(doc, '导入失败：浏览器存储不可用'))) return
     attachTab(doc)
     get().toast(`已导入 ${paragraphs.length} 段`, 'success')
   },
@@ -733,6 +745,8 @@ export const useApp = create<AppState>((set, get) => ({
 
   deleteAction: (id) => {
     const list = get().settings.actions
+    // 动作不存在就别谎报成功，也别把「至少保留一个」的提示打到无关 id 上
+    if (!list.some((a) => a.id === id)) return
     if (list.length <= 1) {
       // 全删光的话动作面板和 dock 就空了，留最后一个更安全
       get().toast('至少要保留一个动作', 'error')

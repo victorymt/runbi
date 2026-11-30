@@ -80,8 +80,8 @@ mock 还支持 `apiKey=badkey` 模拟 401、`model=bad-model` 模拟模型名错
 
 **验证**
 - `npx tsc --noEmit` 0 error；`npm run build` 通过（JS 295KB / gzip 92KB）
-- **115 项自动化测试全绿**：`npm test`（74 项 lib 层纯逻辑 + 41 项组件/交互层）
-- `npm run verify:tests` 变异测试：把每个修复临时改回 bug，确认对应测试真的会红（13/13 捕获）
+- **118 项自动化测试全绿**：`npm test`（74 项 lib 层纯逻辑 + 44 项组件/交互层）
+- `npm run verify:tests` 变异测试：把每个修复临时改回 bug，确认对应测试真的会红（15/15 捕获）
 - lib 层：token 估算、分段、prompt 组装与裁剪、SSE 解析、错误分类、动作配置清洗
 - 组件层：动作编辑器的增删改、dock 渲染契约、结果卡标题、store 的持久化时序
   （防抖串行化、删除墓碑、并发新建）

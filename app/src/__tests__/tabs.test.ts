@@ -162,6 +162,30 @@ describe('多文档标签页', () => {
     expect(state().listOpen).toBe(true)
   })
 
+  it('切到刷新恢复出来的标签时，会自动补上上下文卡片', () => {
+    const a = docWith(['A1', 'A2'])
+    const b = docWith(['B1'])
+    // 模拟刷新恢复出来的后台标签：它有正文，但上下文卡片是空的
+    seedState({
+      doc: b,
+      activeParagraphId: b.paragraphs[0].id,
+      tabIds: [a.id, b.id],
+      parkedTabs: {
+        [a.id]: {
+          doc: a,
+          activeParagraphId: a.paragraphs[0].id,
+          contextCards: [],
+          autoExcluded: [],
+        },
+      },
+    })
+
+    state().switchTab(a.id)
+
+    // A 的第 2 段会作为「后文」自动进入上下文，否则直接点润色只会带目标段
+    expect(state().contextCards.some((c) => c.source === 'auto')).toBe(true)
+  })
+
   describe('跨刷新保留', () => {
     it('刷新后恢复上次打开的标签和激活项', async () => {
       const a = docWith(['A1'])
