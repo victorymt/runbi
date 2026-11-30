@@ -108,7 +108,7 @@ select {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 10px 8px 10px;
+  padding: 0 10px 4px 10px;
   border-bottom: 1px solid var(--line);
   background: var(--paper);
 }
@@ -119,7 +119,10 @@ select {
   display: flex;
   align-items: center;
   gap: 6px;
+  /* 高度按移动端最小触控热区（44）留，标签本体 36 居中，上下各 4px 给热区 */
+  height: 44px;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
@@ -134,8 +137,8 @@ select {
   align-items: center;
   gap: 2px;
   max-width: 46vw;
-  height: 30px;
-  padding: 0 2px 0 10px;
+  height: 36px;
+  padding: 0 2px 0 12px;
   border: 1px solid transparent;
   border-radius: 999px;
   background: var(--surface-2);
@@ -160,8 +163,9 @@ select {
 
 .tab-close {
   flex: none;
-  width: 30px;
-  height: 30px;
+  position: relative;
+  width: 36px;
+  height: 36px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -174,6 +178,13 @@ select {
   cursor: pointer;
 }
 
+/* 视觉 36px，热区补到 44px，指头不容易点空 */
+.tab-close::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
 .tab-close:hover,
 .tab-close:active {
   background: var(--line);
@@ -182,8 +193,8 @@ select {
 
 .tab-add {
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: 44px;
+  height: 44px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
