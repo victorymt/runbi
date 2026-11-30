@@ -16,8 +16,12 @@
 #   scripts/ocr-review.sh <commit>       # 审指定提交
 #   scripts/ocr-review.sh --from abc123  # 自定义范围（参数原样传给 ocr）
 #
-# 可用环境变量调参：OCR_EFFORT（默认 low）、OCR_TIMEOUT（默认 12 分钟）、
-# OCR_CONCURRENCY（默认 4）、OCR_ARGS（附加参数，按空白切分）。
+# 可用环境变量调参：
+#   OCR_EFFORT       审查力度，默认 low
+#   OCR_TIMEOUT      单次并发预算（分钟），默认 12
+#   OCR_CONCURRENCY  并发子任务数，默认 4
+#   OCR_ARGS         附加参数（按空白切分；不支持换行）
+#   OCR_LOG          报告路径，默认 <repo>/.ocr-review.log（并发时各自指定，避免互相覆盖）
 # ============================================================
 
 set -euo pipefail
@@ -63,6 +67,22 @@ fi
 if [ -f "${REAL_HOME}/.gitconfig" ]; then
   ln -sfn "${REAL_HOME}/.gitconfig" "$FAKE_HOME/.gitconfig"
 fi
+
+# 配置项内部以 ~/ 开头的路径会解析到假 HOME（如 core.excludesfile = ~/.gitignore_global），
+# 文件不存在时 git 静默忽略，diff 结果照样可能变。把这类真实目标也软链进来。
+# 已知残留：include.path 里的**相对**路径是相对配置文件位置解析的，这里覆盖不到。
+while IFS= read -r line; do
+  case "$line" in
+    *" ~/"*)
+      rel="${line#* ~/}"
+      target="${REAL_HOME}/${rel}"
+      if [ -e "$target" ]; then
+        mkdir -p "$(dirname "$FAKE_HOME/${rel}")"
+        ln -sfn "$target" "$FAKE_HOME/${rel}"
+      fi
+      ;;
+  esac
+done < <(HOME="$REAL_HOME" git config --global --get-regexp '^(core\.excludesfile|include\.path)$' 2>/dev/null || true)
 
 # 并发跑时用 OCR_LOG 各自指定，否则后跑的会覆盖前一份报告
 LOG="${OCR_LOG:-$REPO_ROOT/.ocr-review.log}"
