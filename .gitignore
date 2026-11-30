@@ -14,6 +14,9 @@ app/.npmrc
 
 # 日志与临时文件
 *.log
+# ocr review 的假 HOME（含 config 软链）与报告，本地临时产物
+.ocr-home/
+.ocr-review.log
 npm-debug.log*
 *.tmp
 *.bak
