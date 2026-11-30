@@ -93,6 +93,20 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/DocList.test.tsx'] },
   },
   {
+    name: '关闭标签后更新会话快照',
+    file: 'src/store.ts',
+    search: '      set({ tabIds, parkedTabs })\n      persistTabsSnapshot()\n      return',
+    replace: '      set({ tabIds, parkedTabs })\n      return',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/tabs.test.ts'] },
+  },
+  {
+    name: '恢复标签时校验激活项是否还存在',
+    file: 'src/store.ts',
+    search: '  const activeId = saved.activeId && loaded.has(saved.activeId) ? saved.activeId : tabIds[0]',
+    replace: '  const activeId = tabIds[0]',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/tabs.test.ts'] },
+  },
+  {
     name: '流内错误优先于已生成正文',
     file: 'src/lib/ai.ts',
     search: `  if (result.error) {

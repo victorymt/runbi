@@ -9,10 +9,10 @@
 // ============================================================
 
 import { clear } from 'idb-keyval'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useApp } from '../store'
 import { makeParagraph } from '../lib/paragraphs'
-import { saveDoc } from '../lib/storage'
+import { loadOpenTabs, saveDoc, saveOpenTabs } from '../lib/storage'
 import type { Doc } from '../types'
 import { makeDoc, makeRun, seedState } from './helpers'
 
@@ -160,5 +160,66 @@ describe('多文档标签页', () => {
     await state().deleteDoc(a.id)
     expect(state().tabIds).toEqual([])
     expect(state().listOpen).toBe(true)
+  })
+
+  describe('跨刷新保留', () => {
+    it('刷新后恢复上次打开的标签和激活项', async () => {
+      const a = docWith(['A1'])
+      const b = docWith(['B1'])
+      await saveDoc(a)
+      await saveDoc(b)
+      await saveOpenTabs({ tabIds: [a.id, b.id], activeId: b.id, listOpen: false })
+
+      // 模拟一次全新启动：store 先清空，再走 hydrate
+      seedState()
+      await state().hydrate()
+
+      expect(state().tabIds).toEqual([a.id, b.id])
+      expect(state().doc?.id).toBe(b.id)
+      expect(state().parkedTabs[a.id]?.doc.id).toBe(a.id)
+      expect(state().listOpen).toBe(false)
+    })
+
+    it('已被删除的文档不会被恢复，激活项失效时回退到第一个', async () => {
+      const a = docWith(['A1'])
+      await saveDoc(a)
+      await saveOpenTabs({ tabIds: [a.id, 'ghost-doc'], activeId: 'ghost-doc', listOpen: false })
+
+      seedState()
+      await state().hydrate()
+
+      expect(state().tabIds).toEqual([a.id])
+      expect(state().doc?.id).toBe(a.id)
+    })
+
+    it('关闭标签后快照立即更新，刷新不会把关掉的标签带回来', async () => {
+      const a = docWith(['A1'])
+      const b = docWith(['B1'])
+      await openFresh(a)
+      await openFresh(b)
+
+      state().closeTab(a.id)
+
+      await vi.waitFor(async () => {
+        const saved = await loadOpenTabs()
+        expect(saved?.tabIds).toEqual([b.id])
+        expect(saved?.activeId).toBe(b.id)
+      })
+    })
+
+    it('停在文档列表的状态也会被记住', async () => {
+      const a = docWith(['A1'])
+      await openFresh(a)
+      state().backToList()
+
+      await vi.waitFor(async () => {
+        expect((await loadOpenTabs())?.listOpen).toBe(true)
+      })
+
+      seedState()
+      await state().hydrate()
+      expect(state().listOpen).toBe(true)
+      expect(state().tabIds).toEqual([a.id])
+    })
   })
 })

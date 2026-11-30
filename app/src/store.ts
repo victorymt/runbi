@@ -23,8 +23,10 @@ import {
   deleteDocData,
   loadDoc,
   loadDocMetas,
+  loadOpenTabs,
   loadSettings,
   saveDoc,
+  saveOpenTabs,
   saveSettings,
 } from './lib/storage'
 
@@ -259,6 +261,70 @@ function attachTab(doc: Doc): void {
     const idx = doc.paragraphs.findIndex((p) => p.id === first)
     useApp.getState().rebuildAutoContext(idx)
   }
+  persistTabsSnapshot()
+}
+
+/** 把标签页会话状态写下来，刷新后好恢复 */
+function persistTabsSnapshot(): void {
+  const { tabIds, doc, listOpen } = useApp.getState()
+  void enqueueWrite(() => saveOpenTabs({ tabIds, activeId: doc?.id ?? null, listOpen })).catch(() => {
+    // 会话状态存不下来不致命：下次刷新回到文档列表，文档本身不受影响
+  })
+}
+
+/**
+ * 启动时把上次打开的标签恢复出来。
+ * 文档可能已经被删掉（或换了设备），所以要逐个校验：读不到的标签直接跳过。
+ */
+async function restoreTabs(): Promise<void> {
+  const saved = await loadOpenTabs()
+  if (!saved || saved.tabIds.length === 0) return
+
+  const existing = new Set(useApp.getState().docMetas.map((m) => m.id))
+  const ids = saved.tabIds.filter((id) => existing.has(id))
+  if (ids.length === 0) return
+
+  const loaded = new Map<ID, Doc>()
+  for (const id of ids) {
+    const doc = await loadDoc(id)
+    if (doc) loaded.set(id, doc)
+  }
+  const tabIds = ids.filter((id) => loaded.has(id))
+  if (tabIds.length === 0) return
+
+  const activeId = saved.activeId && loaded.has(saved.activeId) ? saved.activeId : tabIds[0]
+  const active = loaded.get(activeId)
+  if (!active) return
+
+  const parkedTabs: Record<ID, ParkedTab> = {}
+  for (const id of tabIds) {
+    if (id === activeId) continue
+    const doc = loaded.get(id)
+    if (!doc) continue
+    parkedTabs[id] = {
+      doc,
+      activeParagraphId: doc.paragraphs[0]?.id ?? null,
+      contextCards: [],
+      autoExcluded: [],
+    }
+  }
+
+  const first = active.paragraphs[0]?.id ?? null
+  useApp.setState({
+    doc: active,
+    tabIds,
+    parkedTabs,
+    activeParagraphId: first,
+    contextCards: [],
+    autoExcluded: [],
+    run: null,
+    sheet: null,
+    listOpen: saved.listOpen,
+  })
+  if (first) {
+    const idx = active.paragraphs.findIndex((p) => p.id === first)
+    useApp.getState().rebuildAutoContext(idx)
+  }
 }
 
 /**
@@ -289,6 +355,7 @@ function activateTab(id: ID): void {
     ...tabRestorePatch(target),
     parkedTabs,
   })
+  persistTabsSnapshot()
 }
 
 export const useApp = create<AppState>((set, get) => ({
@@ -311,7 +378,14 @@ export const useApp = create<AppState>((set, get) => ({
   hydrate: async () => {
     // loadSettings / loadDocMetas 内部已经各自兜底，不会 reject
     const [settings, docMetas] = await Promise.all([loadSettings(), loadDocMetas()])
-    set({ settings, docMetas, ready: true })
+    set({ settings, docMetas })
+    // 先恢复上次的标签页再放开渲染，避免列表闪一下
+    try {
+      await restoreTabs()
+    } catch {
+      // 恢复失败就当没开过标签，不影响正常使用
+    }
+    set({ ready: true })
   },
 
   // ---------------- documents ----------------
@@ -343,6 +417,7 @@ export const useApp = create<AppState>((set, get) => ({
     // 已经打开：直接切过去（也包括当前激活的那一篇）
     if (state.doc?.id === id) {
       set({ listOpen: false, sheet: null })
+      persistTabsSnapshot()
       return
     }
     if (state.parkedTabs[id]) {
@@ -376,6 +451,7 @@ export const useApp = create<AppState>((set, get) => ({
 
     if (!isActive) {
       set({ tabIds, parkedTabs })
+      persistTabsSnapshot()
       return
     }
 
@@ -393,6 +469,7 @@ export const useApp = create<AppState>((set, get) => ({
         tabIds,
         parkedTabs,
       })
+      persistTabsSnapshot()
       return
     }
     // 没有别的标签了：回列表
@@ -407,6 +484,7 @@ export const useApp = create<AppState>((set, get) => ({
       sheet: null,
       listOpen: true,
     })
+    persistTabsSnapshot()
   },
 
   backToList: () => {
@@ -414,6 +492,7 @@ export const useApp = create<AppState>((set, get) => ({
     // 白烧 token，用户还看不到任何进度
     stopStream()
     set({ listOpen: true, sheet: null, run: null })
+    persistTabsSnapshot()
   },
 
   renameDoc: (title) => {

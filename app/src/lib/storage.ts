@@ -1,8 +1,9 @@
 import { get, set, del } from 'idb-keyval'
-import type { AiSettings, Doc, DocMeta } from '../types'
+import type { AiSettings, Doc, DocMeta, ID } from '../types'
 import { DEFAULT_ACTIONS, normalizeActions } from './actions.ts'
 
 const K_SETTINGS = 'runbi:settings'
+const K_OPEN_TABS = 'runbi:open-tabs'
 const K_INDEX = 'runbi:docs:index'
 const docKey = (id: string) => `runbi:doc:${id}`
 
@@ -39,6 +40,35 @@ export async function loadSettings(): Promise<AiSettings> {
 
 export async function saveSettings(s: AiSettings): Promise<void> {
   await set(K_SETTINGS, s)
+}
+
+/** 刷新后要恢复的标签页会话状态 */
+export interface PersistedTabs {
+  /** 打开中的文档 id，按标签栏顺序 */
+  tabIds: ID[]
+  /** 激活的是哪一篇 */
+  activeId: ID | null
+  /** 刷新时是不是停在文档列表 */
+  listOpen: boolean
+}
+
+export async function loadOpenTabs(): Promise<PersistedTabs | null> {
+  try {
+    const saved = await get<PersistedTabs>(K_OPEN_TABS)
+    if (!saved || !Array.isArray(saved.tabIds)) return null
+    const tabIds = saved.tabIds.filter((id): id is ID => typeof id === 'string' && id.length > 0)
+    return {
+      tabIds,
+      activeId: typeof saved.activeId === 'string' ? saved.activeId : null,
+      listOpen: saved.listOpen === true,
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function saveOpenTabs(tabs: PersistedTabs): Promise<void> {
+  await set(K_OPEN_TABS, tabs)
 }
 
 export async function loadDocMetas(): Promise<DocMeta[]> {
