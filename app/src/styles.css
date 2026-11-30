@@ -22,6 +22,9 @@
   --radius: 16px;
   --radius-sm: 10px;
   --dock-h: 64px;
+  /* 移动端最小触控热区；标签本体比它矮，差值用来做透明热区 */
+  --tap: 44px;
+  --tab-h: 36px;
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
@@ -119,8 +122,8 @@ select {
   display: flex;
   align-items: center;
   gap: 6px;
-  /* 高度按移动端最小触控热区（44）留，标签本体 36 居中，上下各 4px 给热区 */
-  height: 44px;
+  /* 高度按触控热区留，标签本体比它矮，差值上下均分做透明热区 */
+  height: var(--tap);
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -137,7 +140,7 @@ select {
   align-items: center;
   gap: 2px;
   max-width: 46vw;
-  height: 36px;
+  height: var(--tab-h);
   padding: 0 2px 0 12px;
   border: 1px solid transparent;
   border-radius: 999px;
@@ -164,8 +167,8 @@ select {
 .tab-close {
   flex: none;
   position: relative;
-  width: 36px;
-  height: 36px;
+  width: var(--tab-h);
+  height: var(--tab-h);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -178,11 +181,14 @@ select {
   cursor: pointer;
 }
 
-/* 视觉 36px，热区补到 44px，指头不容易点空 */
+/* 视觉高度小于热区，上下右用透明伪元素补足；左侧不扩张——
+   标题与按钮之间只有 2px gap，往左扩会把标题末尾（省略号位置）变成关闭热区，
+   点标题右端就误关标签，与减少误触的目标相反 */
 .tab-close::after {
   content: '';
   position: absolute;
-  inset: -4px;
+  inset: calc((var(--tab-h) - var(--tap)) / 2) calc((var(--tab-h) - var(--tap)) / 2)
+    calc((var(--tab-h) - var(--tap)) / 2) 0;
 }
 
 .tab-close:hover,
@@ -193,8 +199,8 @@ select {
 
 .tab-add {
   flex: none;
-  width: 44px;
-  height: 44px;
+  width: var(--tap);
+  height: var(--tap);
   display: inline-flex;
   align-items: center;
   justify-content: center;
