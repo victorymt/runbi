@@ -51,15 +51,21 @@ mkdir -p "$FAKE_HOME/.opencodereview/sessions"
 ln -sfn "$REAL_CONFIG" "$FAKE_HOME/.opencodereview/config.json"
 
 # 覆盖 HOME 会让 git 看不到真实的全局配置（core.excludesfile / safe.directory /
-# diff.* 等），可能静默改变 diff 结果。把全局配置显式指回去。
-# git 的全局配置有两个位置：传统 ~/.gitconfig 和 XDG 的 ~/.config/git/config。
+# diff.* 等），可能静默改变 diff 结果。
+# git 会**同时**读 $XDG_CONFIG_HOME/git/config 和 ~/.gitconfig，所以不能二选一：
+# 直接把真实文件软链进假 HOME，比 GIT_CONFIG_GLOBAL 更靠谱（后者要 git ≥ 2.32，
+# 而且管不到默认全局忽略文件 $XDG_CONFIG_HOME/git/ignore）。
+# XDG_CONFIG_HOME 被自定义时 env 没变、git 仍读真实路径，这里就不用管。
+if [ -z "${XDG_CONFIG_HOME:-}" ] && [ -d "${REAL_HOME}/.config/git" ]; then
+  mkdir -p "$FAKE_HOME/.config"
+  ln -sfn "${REAL_HOME}/.config/git" "$FAKE_HOME/.config/git"
+fi
 if [ -f "${REAL_HOME}/.gitconfig" ]; then
-  export GIT_CONFIG_GLOBAL="${REAL_HOME}/.gitconfig"
-elif [ -f "${REAL_HOME}/.config/git/config" ]; then
-  export GIT_CONFIG_GLOBAL="${REAL_HOME}/.config/git/config"
+  ln -sfn "${REAL_HOME}/.gitconfig" "$FAKE_HOME/.gitconfig"
 fi
 
-LOG="$REPO_ROOT/.ocr-review.log"
+# 并发跑时用 OCR_LOG 各自指定，否则后跑的会覆盖前一份报告
+LOG="${OCR_LOG:-$REPO_ROOT/.ocr-review.log}"
 
 # 第一个参数不是选项时，当作要审的提交（校验一下，别把范围表达式塞进 --commit）
 if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
@@ -78,6 +84,11 @@ fi
 # read -a 只分词、不 glob。
 EXTRA_ARGS=()
 if [ -n "${OCR_ARGS:-}" ]; then
+  # read -a 读 here-string 时只取第一行，多行输入会静默丢参数，这里直接拒绝
+  if [[ "${OCR_ARGS}" == *$'\n'* ]]; then
+    echo "OCR_ARGS 不支持换行，多个参数请用空格分隔" >&2
+    exit 2
+  fi
   read -r -a EXTRA_ARGS <<< "${OCR_ARGS}"
 fi
 
