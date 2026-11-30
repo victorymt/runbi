@@ -247,21 +247,25 @@ function attachTab(doc: Doc): void {
   const tabIds = state.tabIds.includes(doc.id) ? state.tabIds : [...state.tabIds, doc.id]
   const first = doc.paragraphs[0]?.id ?? null
   useApp.setState({
-    doc,
+    ...tabRestorePatch(parkedEntryOf(doc)),
     tabIds,
     parkedTabs,
-    activeParagraphId: first,
-    contextCards: [],
-    autoExcluded: [],
-    run: null,
-    sheet: null,
-    listOpen: false,
   })
   if (first) {
     const idx = doc.paragraphs.findIndex((p) => p.id === first)
     useApp.getState().rebuildAutoContext(idx)
   }
   persistTabsSnapshot()
+}
+
+/** 构造一个后台标签条目：默认停在首段、上下文为空 */
+function parkedEntryOf(doc: Doc): ParkedTab {
+  return {
+    doc,
+    activeParagraphId: doc.paragraphs[0]?.id ?? null,
+    contextCards: [],
+    autoExcluded: [],
+  }
 }
 
 /** 把标签页会话状态写下来，刷新后好恢复 */
@@ -284,11 +288,14 @@ async function restoreTabs(): Promise<void> {
   const ids = saved.tabIds.filter((id) => existing.has(id))
   if (ids.length === 0) return
 
+  // 各篇互不依赖，并行读：restoreTabs 是在放开渲染之前 await 的，串行读会让首屏白等
+  const docs = await Promise.all(ids.map((id) => loadDoc(id)))
   const loaded = new Map<ID, Doc>()
-  for (const id of ids) {
-    const doc = await loadDoc(id)
+  ids.forEach((id, index) => {
+    const doc = docs[index]
     if (doc) loaded.set(id, doc)
-  }
+  })
+
   const tabIds = ids.filter((id) => loaded.has(id))
   if (tabIds.length === 0) return
 
@@ -298,29 +305,18 @@ async function restoreTabs(): Promise<void> {
 
   const parkedTabs: Record<ID, ParkedTab> = {}
   for (const id of tabIds) {
-    if (id === activeId) continue
     const doc = loaded.get(id)
-    if (!doc) continue
-    parkedTabs[id] = {
-      doc,
-      activeParagraphId: doc.paragraphs[0]?.id ?? null,
-      contextCards: [],
-      autoExcluded: [],
-    }
+    if (!doc || id === activeId) continue
+    parkedTabs[id] = parkedEntryOf(doc)
   }
 
-  const first = active.paragraphs[0]?.id ?? null
   useApp.setState({
-    doc: active,
+    ...tabRestorePatch(parkedEntryOf(active)),
     tabIds,
     parkedTabs,
-    activeParagraphId: first,
-    contextCards: [],
-    autoExcluded: [],
-    run: null,
-    sheet: null,
     listOpen: saved.listOpen,
   })
+  const first = active.paragraphs[0]?.id ?? null
   if (first) {
     const idx = active.paragraphs.findIndex((p) => p.id === first)
     useApp.getState().rebuildAutoContext(idx)

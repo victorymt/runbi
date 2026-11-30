@@ -56,7 +56,10 @@ export async function loadOpenTabs(): Promise<PersistedTabs | null> {
   try {
     const saved = await get<PersistedTabs>(K_OPEN_TABS)
     if (!saved || !Array.isArray(saved.tabIds)) return null
-    const tabIds = saved.tabIds.filter((id): id is ID => typeof id === 'string' && id.length > 0)
+    // 外部数据：去空、去重。重复 id 会让标签栏出现重复 key 和重复标签
+    const tabIds = [
+      ...new Set(saved.tabIds.filter((id): id is ID => typeof id === 'string' && id.length > 0)),
+    ]
     return {
       tabIds,
       activeId: typeof saved.activeId === 'string' ? saved.activeId : null,

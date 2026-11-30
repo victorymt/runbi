@@ -107,6 +107,15 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/tabs.test.ts'] },
   },
   {
+    name: '恢复标签时对持久化 id 去重',
+    file: 'src/lib/storage.ts',
+    search: `    const tabIds = [
+      ...new Set(saved.tabIds.filter((id): id is ID => typeof id === 'string' && id.length > 0)),
+    ]`,
+    replace: `    const tabIds = saved.tabIds.filter((id): id is ID => typeof id === 'string' && id.length > 0)`,
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/tabs.test.ts'] },
+  },
+  {
     name: '流内错误优先于已生成正文',
     file: 'src/lib/ai.ts',
     search: `  if (result.error) {

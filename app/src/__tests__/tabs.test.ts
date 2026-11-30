@@ -192,6 +192,17 @@ describe('多文档标签页', () => {
       expect(state().doc?.id).toBe(a.id)
     })
 
+    it('持久化里有重复的标签 id 时不会恢复出重复标签', async () => {
+      const a = docWith(['A1'])
+      await saveDoc(a)
+      await saveOpenTabs({ tabIds: [a.id, a.id], activeId: a.id, listOpen: false })
+
+      seedState()
+      await state().hydrate()
+
+      expect(state().tabIds).toEqual([a.id])
+    })
+
     it('关闭标签后快照立即更新，刷新不会把关掉的标签带回来', async () => {
       const a = docWith(['A1'])
       const b = docWith(['B1'])
