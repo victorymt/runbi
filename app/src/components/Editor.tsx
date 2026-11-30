@@ -4,6 +4,7 @@ import { useApp } from '../store'
 import { ParagraphBlock } from './ParagraphBlock'
 import { ResultCard } from './ResultCard'
 import { Dock } from './Dock'
+import { TabBar } from './TabBar'
 
 export function Editor(): JSX.Element {
   const doc = useApp((s) => s.doc)
@@ -11,7 +12,7 @@ export function Editor(): JSX.Element {
   // 只订阅结果卡应该挂在哪一段：流式 delta 不会让整个编辑器重渲染
   const resultTargetId = useApp((s) => (s.run ? s.run.targetParagraphId : null))
   const contextCards = useApp((s) => s.contextCards)
-  const closeDoc = useApp((s) => s.closeDoc)
+  const backToList = useApp((s) => s.backToList)
   const renameDoc = useApp((s) => s.renameDoc)
   const openSheet = useApp((s) => s.openSheet)
   const cancelRun = useApp((s) => s.cancelRun)
@@ -50,7 +51,7 @@ export function Editor(): JSX.Element {
   return (
     <div className="app">
       <header className="topbar">
-        <button className="icon-btn" type="button" aria-label="返回文档列表" onClick={closeDoc}>
+        <button className="icon-btn" type="button" aria-label="返回文档列表" onClick={backToList}>
           ←
         </button>
         <div className="topbar-title">{doc.title}</div>
@@ -83,6 +84,8 @@ export function Editor(): JSX.Element {
           </button>
         </div>
       </header>
+
+      <TabBar />
 
       {readOnly && (
         <div className="readonly-bar" role="status">

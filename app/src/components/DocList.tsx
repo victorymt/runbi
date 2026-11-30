@@ -19,6 +19,7 @@ function relTime(ts: number): string {
 /** 文档首页：未配置提示 + 文档列表 + 新建/导入。 */
 export function DocList() {
   const docMetas = useApp((s) => s.docMetas)
+  const openIds = useApp((s) => s.tabIds)
   const settings = useApp((s) => s.settings)
   const openDoc = useApp((s) => s.openDoc)
   const createDoc = useApp((s) => s.createDoc)
@@ -102,7 +103,14 @@ export function DocList() {
                       }}
                     >
                       <div className="list-item-main">
-                        <div className="list-item-title">{meta.title}</div>
+                        <div className="list-item-title">
+                          {meta.title}
+                          {openIds.includes(meta.id) && (
+                            <span className="badge" style={{ marginLeft: 8 }}>
+                              已打开
+                            </span>
+                          )}
+                        </div>
                         <div className="list-item-sub">
                           {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
                         </div>

@@ -12,6 +12,8 @@ import { ToastStack } from './components/ToastStack'
 export default function App() {
   const ready = useApp((s) => s.ready)
   const doc = useApp((s) => s.doc)
+  // 标签可以留在后台，所以「显示列表」和「有没有打开的文档」是两件事
+  const listOpen = useApp((s) => s.listOpen)
   const hydrate = useApp((s) => s.hydrate)
 
   useEffect(() => {
@@ -24,7 +26,7 @@ export default function App() {
 
   return (
     <>
-      {doc ? <Editor /> : <DocList />}
+      {listOpen || !doc ? <DocList /> : <Editor />}
       <ActionSheet />
       <ContextSheet />
       <SettingsSheet />

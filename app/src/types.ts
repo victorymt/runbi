@@ -20,6 +20,18 @@ export interface Doc {
   updatedAt: number
 }
 
+/**
+ * 后台标签的完整状态。
+ * 激活标签的内容仍然放在 store 顶层的 doc / activeParagraphId / contextCards / autoExcluded 上，
+ * 这里只存「没被激活的那些」，切换标签时两边交换，编辑逻辑不用感知标签的存在。
+ */
+export interface ParkedTab {
+  doc: Doc
+  activeParagraphId: ID | null
+  contextCards: ContextCard[]
+  autoExcluded: ID[]
+}
+
 /** 文档列表用的轻量元信息。 */
 export interface DocMeta {
   id: ID

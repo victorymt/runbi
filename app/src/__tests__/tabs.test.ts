@@ -1,0 +1,144 @@
+// ============================================================
+// 多文档标签页的 store 行为测试。
+//
+// 核心不变量：
+// 1. 同一篇文档最多一个标签；再次打开只是切过去
+// 2. 切换标签保留各自的 activeParagraphId / 上下文卡片
+// 3. 编辑只作用于激活文档，后台文档的内容不会被串改
+// 4. 关闭 / 删除文档时标签同步收敛，最后一个标签关掉就回列表
+// ============================================================
+
+import { clear } from 'idb-keyval'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { useApp } from '../store'
+import { makeParagraph } from '../lib/paragraphs'
+import { saveDoc } from '../lib/storage'
+import type { Doc } from '../types'
+import { makeDoc, seedState } from './helpers'
+
+function docWith(texts: string[]): Doc {
+  const base = makeDoc(texts[0] ?? '')
+  return { ...base, paragraphs: texts.map((t) => makeParagraph(t)) }
+}
+
+const state = () => useApp.getState()
+
+async function openFresh(doc: Doc): Promise<void> {
+  await saveDoc(doc)
+  await state().openDoc(doc.id)
+}
+
+describe('多文档标签页', () => {
+  beforeEach(async () => {
+    await clear()
+    seedState()
+  })
+
+  it('打开多篇文档各占一个标签，切换后各自的光标位置还在', async () => {
+    const a = docWith(['A1', 'A2'])
+    const b = docWith(['B1', 'B2'])
+    await openFresh(a)
+    expect(state().tabIds).toEqual([a.id])
+
+    // 把光标停在 A 的第 2 段
+    state().setActiveParagraph(a.paragraphs[1].id)
+    expect(state().activeParagraphId).toBe(a.paragraphs[1].id)
+
+    await openFresh(b)
+    expect(state().tabIds).toEqual([a.id, b.id])
+    expect(state().doc?.id).toBe(b.id)
+
+    // 切回 A：光标仍在第 2 段（不是回到第 1 段）
+    state().switchTab(a.id)
+    expect(state().doc?.id).toBe(a.id)
+    expect(state().activeParagraphId).toBe(a.paragraphs[1].id)
+  })
+
+  it('重复打开同一篇文档只是切过去，不会多出一个标签', async () => {
+    const a = docWith(['A1'])
+    const b = docWith(['B1'])
+    await openFresh(a)
+    await openFresh(b)
+    expect(state().tabIds).toHaveLength(2)
+
+    // b 是当前激活的，再从列表点 a（a 在后台）
+    await state().openDoc(a.id)
+    expect(state().tabIds).toEqual([a.id, b.id])
+    expect(state().doc?.id).toBe(a.id)
+
+    // 再点一次当前激活的那篇
+    await state().openDoc(a.id)
+    expect(state().tabIds).toEqual([a.id, b.id])
+  })
+
+  it('编辑只作用于激活文档，后台文档的内容不会被串改', async () => {
+    const a = docWith(['A1'])
+    const b = docWith(['B1'])
+    await openFresh(a)
+    await openFresh(b)
+
+    state().setParagraphText(b.paragraphs[0].id, 'B 改过了')
+    state().switchTab(a.id)
+
+    // 切到 A 后，A 的正文没有变化
+    expect(state().doc?.paragraphs[0].text).toBe('A1')
+    // 再切回 B，B 的改动还在
+    state().switchTab(b.id)
+    expect(state().doc?.paragraphs[0].text).toBe('B 改过了')
+  })
+
+  it('关闭激活标签自动切到另一个，标签不再残留', async () => {
+    const a = docWith(['A1'])
+    const b = docWith(['B1'])
+    await openFresh(a)
+    await openFresh(b)
+    state().switchTab(a.id)
+
+    state().closeTab(a.id)
+
+    expect(state().tabIds).toEqual([b.id])
+    expect(state().doc?.id).toBe(b.id)
+    expect(state().parkedTabs[a.id]).toBeUndefined()
+  })
+
+  it('关掉最后一个标签回到文档列表', async () => {
+    const a = docWith(['A1'])
+    await openFresh(a)
+
+    state().closeTab(a.id)
+
+    expect(state().tabIds).toEqual([])
+    expect(state().doc).toBeNull()
+    expect(state().listOpen).toBe(true)
+  })
+
+  it('回列表不关闭标签，再点同一篇只是切回编辑器', async () => {
+    const a = docWith(['A1'])
+    await openFresh(a)
+
+    state().backToList()
+    expect(state().listOpen).toBe(true)
+    expect(state().tabIds).toEqual([a.id])
+    expect(state().doc?.id).toBe(a.id)
+
+    await state().openDoc(a.id)
+    expect(state().listOpen).toBe(false)
+    expect(state().tabIds).toEqual([a.id])
+  })
+
+  it('删除文档会关掉它对应的标签（后台的也会）', async () => {
+    const a = docWith(['A1'])
+    const b = docWith(['B1'])
+    await openFresh(a)
+    await openFresh(b)
+    state().switchTab(a.id) // 激活 a，b 在后台
+
+    await state().deleteDoc(b.id)
+    expect(state().tabIds).toEqual([a.id])
+    expect(state().parkedTabs[b.id]).toBeUndefined()
+
+    await state().deleteDoc(a.id)
+    expect(state().tabIds).toEqual([])
+    expect(state().listOpen).toBe(true)
+  })
+})

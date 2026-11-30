@@ -54,6 +54,10 @@ export function seedState(patch: Partial<ReturnType<typeof useApp.getState>> = {
     sheet: null,
     toasts: [],
     readOnly: false,
+    // 标签页状态也要归零，否则用例之间会互相污染
+    tabIds: [],
+    parkedTabs: {},
+    listOpen: false,
     ...patch,
   })
 }

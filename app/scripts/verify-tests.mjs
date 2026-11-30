@@ -59,6 +59,20 @@ const MUTATIONS = [
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
+    name: '删除文档时同步关掉它的标签',
+    file: 'src/store.ts',
+    search: '    get().closeTab(id)\n  },\n\n  importText:',
+    replace: '    // 变异：故意不关标签\n  },\n\n  importText:',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/tabs.test.ts'] },
+  },
+  {
+    name: '切换标签时还原各自的段落光标',
+    file: 'src/store.ts',
+    search: '    activeParagraphId: target.activeParagraphId,',
+    replace: '    activeParagraphId: target.doc.paragraphs[0]?.id ?? null,',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/tabs.test.ts'] },
+  },
+  {
     name: '流内错误优先于已生成正文',
     file: 'src/lib/ai.ts',
     search: `  if (result.error) {

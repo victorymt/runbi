@@ -10,6 +10,7 @@ import type {
   DocMeta,
   ID,
   Paragraph,
+  ParkedTab,
   SheetKind,
   Toast,
 } from './types'
@@ -58,13 +59,28 @@ interface AppState {
   // ---- lifecycle ----
   hydrate: () => Promise<void>
 
+  // ---- 多文档标签页 ----
+  /** 打开中的标签（文档 id，按标签栏顺序），激活的那个也在里面 */
+  tabIds: ID[]
+  /** 非激活标签的完整状态；激活标签的内容在 doc / activeParagraphId / ... 上 */
+  parkedTabs: Record<ID, ParkedTab>
+  /** 是否正在显示文档列表（标签仍然保留在后台） */
+  listOpen: boolean
+
   // ---- documents ----
   createDoc: (title?: string) => Promise<void>
   openDoc: (id: ID) => Promise<void>
-  closeDoc: () => void
   renameDoc: (title: string) => void
   deleteDoc: (id: ID) => Promise<void>
   importText: (raw: string, title?: string) => Promise<void>
+
+  // ---- tabs ----
+  /** 切到另一个已打开的标签 */
+  switchTab: (id: ID) => void
+  /** 关闭某个标签；关掉的是激活标签时自动切到左邻（没有则右邻），都没了就回列表 */
+  closeTab: (id: ID) => void
+  /** 回到文档列表，标签保留在后台 */
+  backToList: () => void
 
   // ---- editing ----
   setParagraphText: (pid: ID, text: string) => void
@@ -210,6 +226,61 @@ function isConfigured(s: AiSettings): boolean {
   return Boolean(s.baseUrl.trim() && s.apiKey.trim() && s.model.trim())
 }
 
+/** 把当前激活文档收进 parkedTabs（没有激活文档时原样返回副本） */
+function parkActiveTab(): Record<ID, ParkedTab> {
+  const { doc, activeParagraphId, contextCards, autoExcluded, parkedTabs } = useApp.getState()
+  const next = { ...parkedTabs }
+  if (doc) {
+    next[doc.id] = { doc, activeParagraphId, contextCards, autoExcluded }
+  }
+  return next
+}
+
+/** 把一篇文档作为新标签打开；当前文档自动转入后台（内容仍在内存里，不会丢） */
+function attachTab(doc: Doc): void {
+  const state = useApp.getState()
+  stopStream()
+  const parkedTabs = parkActiveTab()
+  delete parkedTabs[doc.id]
+  const tabIds = state.tabIds.includes(doc.id) ? state.tabIds : [...state.tabIds, doc.id]
+  const first = doc.paragraphs[0]?.id ?? null
+  useApp.setState({
+    doc,
+    tabIds,
+    parkedTabs,
+    activeParagraphId: first,
+    contextCards: [],
+    autoExcluded: [],
+    run: null,
+    sheet: null,
+    listOpen: false,
+  })
+  if (first) {
+    const idx = doc.paragraphs.findIndex((p) => p.id === first)
+    useApp.getState().rebuildAutoContext(idx)
+  }
+}
+
+/** 切到某个后台标签：当前标签转入后台，目标标签的状态还原到顶层 */
+function activateTab(id: ID): void {
+  const state = useApp.getState()
+  const target = state.parkedTabs[id]
+  if (!target) return
+  stopStream()
+  const parkedTabs = parkActiveTab()
+  delete parkedTabs[id]
+  useApp.setState({
+    doc: target.doc,
+    parkedTabs,
+    activeParagraphId: target.activeParagraphId,
+    contextCards: target.contextCards,
+    autoExcluded: target.autoExcluded,
+    run: null,
+    sheet: null,
+    listOpen: false,
+  })
+}
+
 export const useApp = create<AppState>((set, get) => ({
   ready: false,
   docMetas: [],
@@ -222,6 +293,9 @@ export const useApp = create<AppState>((set, get) => ({
   sheet: null,
   toasts: [],
   readOnly: false,
+  tabIds: [],
+  parkedTabs: {},
+  listOpen: false,
 
   // ---------------- lifecycle ----------------
   hydrate: async () => {
@@ -250,48 +324,87 @@ export const useApp = create<AppState>((set, get) => ({
       get().toast('新建文档失败：浏览器存储不可用', 'error')
       return
     }
-    set({
-      doc,
-      docMetas: metas,
-      activeParagraphId: p.id,
-      contextCards: [],
-      autoExcluded: [],
-      run: null,
-      sheet: null,
-    })
+    set({ docMetas: metas })
+    attachTab(doc)
   },
 
   openDoc: async (id) => {
-    // 切文档前先保存当前文档，并停掉进行中的生成
-    await flushSave()
-    stopStream()
-    // loadDoc 内部已兜底，读不到时返回 null
+    const state = get()
+    // 已经打开：直接切过去（也包括当前激活的那一篇）
+    if (state.doc?.id === id) {
+      set({ listOpen: false, sheet: null })
+      return
+    }
+    if (state.parkedTabs[id]) {
+      activateTab(id)
+      return
+    }
+    // 没打开过：读出来当新标签打开。切走不会丢改动——旧文档仍留在内存里，
+    // 它的防抖保存照常会落盘。
     const doc = await loadDoc(id)
     if (!doc) {
       get().toast('文档读取失败', 'error')
       return
     }
-    const first = doc.paragraphs[0]?.id ?? null
+    attachTab(doc)
+  },
+
+  switchTab: (id) => {
+    const state = get()
+    if (state.doc?.id === id) return
+    if (!state.parkedTabs[id]) return
+    activateTab(id)
+  },
+
+  closeTab: (id) => {
+    const state = get()
+    if (!state.tabIds.includes(id)) return
+    const isActive = state.doc?.id === id
+    const tabIds = state.tabIds.filter((t) => t !== id)
+    const parkedTabs = { ...state.parkedTabs }
+    delete parkedTabs[id]
+
+    if (!isActive) {
+      set({ tabIds, parkedTabs })
+      return
+    }
+
+    // 关的是当前标签：先把改动落盘，再挑下一个（左邻优先）
+    void flushSave()
+    stopStream()
+    const index = state.tabIds.indexOf(id)
+    const candidates = [...state.tabIds.slice(0, index).reverse(), ...state.tabIds.slice(index + 1)]
+    const nextId = candidates.find((t) => parkedTabs[t]) ?? null
+    if (nextId) {
+      const next = parkedTabs[nextId]
+      delete parkedTabs[nextId]
+      set({
+        doc: next.doc,
+        tabIds,
+        parkedTabs,
+        activeParagraphId: next.activeParagraphId,
+        contextCards: next.contextCards,
+        autoExcluded: next.autoExcluded,
+        run: null,
+        sheet: null,
+      })
+      return
+    }
+    // 没有别的标签了：回列表
     set({
-      doc,
-      activeParagraphId: first,
+      doc: null,
+      tabIds,
+      parkedTabs,
+      activeParagraphId: null,
       contextCards: [],
       autoExcluded: [],
       run: null,
       sheet: null,
+      listOpen: true,
     })
-    if (first) {
-      const idx = doc.paragraphs.findIndex((p) => p.id === first)
-      get().rebuildAutoContext(idx)
-    }
   },
 
-  closeDoc: () => {
-    // 同步接口没法 await，写入已经在串行队列里，顺序有保证
-    void flushSave()
-    stopStream()
-    set({ doc: null, activeParagraphId: null, contextCards: [], autoExcluded: [], run: null, sheet: null })
-  },
+  backToList: () => set({ listOpen: true, sheet: null }),
 
   renameDoc: (title) => {
     const doc = get().doc
@@ -314,9 +427,9 @@ export const useApp = create<AppState>((set, get) => ({
       get().toast('删除失败，请重试', 'error')
       return
     }
-    const { doc } = get()
     set({ docMetas: metas })
-    if (doc?.id === id) get().closeDoc()
+    // 文档被删了，它的标签也要关掉（激活的或后台的都适用）
+    get().closeTab(id)
   },
 
   importText: async (raw, title) => {
@@ -343,16 +456,8 @@ export const useApp = create<AppState>((set, get) => ({
       get().toast('导入失败：浏览器存储不可用', 'error')
       return
     }
-    set({
-      doc,
-      docMetas: metas,
-      activeParagraphId: paragraphs[0].id,
-      contextCards: [],
-      autoExcluded: [],
-      run: null,
-      sheet: null,
-    })
-    get().rebuildAutoContext(0)
+    set({ docMetas: metas })
+    attachTab(doc)
     get().toast(`已导入 ${paragraphs.length} 段`, 'success')
   },
 
