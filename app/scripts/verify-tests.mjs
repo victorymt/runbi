@@ -251,13 +251,6 @@ const MUTATIONS = [
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
-    name: 'FIM 的 max_tokens 裁到端点上限',
-    file: 'src/lib/ai.ts',
-    search: '    max_tokens: Math.min(maxTokensOf(settings), FIM_MAX_TOKENS),',
-    replace: '    max_tokens: maxTokensOf(settings),',
-    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
-  },
-  {
     name: 'FIM 端点地址去掉误粘贴的 /chat/completions',
     file: 'src/lib/ai.ts',
     search: "    const path = url.pathname.replace(/\\/+$/, '').replace(/\\/chat\\/completions$/i, '')",
@@ -669,6 +662,28 @@ const MUTATIONS = [
     file: 'src/lib/limits.ts',
     search: '  if (!Number.isFinite(n) || n <= 0) return MAX_TOKENS_DEFAULT',
     replace: '  if (!Number.isFinite(n) || n <= 0) return 0',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'FIM 输出上限沉到 fim.ts（请求体与预算共用）',
+    file: 'src/lib/fim.ts',
+    search: '  return Math.min(effectiveMaxTokens(settings?.maxTokens), FIM_MAX_TOKENS)',
+    replace: '  return effectiveMaxTokens(settings?.maxTokens)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'FIM 请求体 max_tokens 用 fimReserveOf',
+    file: 'src/lib/ai.ts',
+    search: '    max_tokens: fimReserveOf(settings),',
+    replace: '    max_tokens: maxTokensOf(settings),',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'estimateBudget 对 FIM 动作按 FIM 预留口径',
+    file: 'src/lib/context.ts',
+    search:
+      '  const { usable: total } = budgetOf(input.settings, fim ? fimReserveOf(input.settings) : undefined)',
+    replace: '  const { usable: total } = budgetOf(input.settings)',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {

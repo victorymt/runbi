@@ -15,7 +15,7 @@ import {
   TEMPERATURE_MIN,
 } from './limits.ts'
 import type { AiErrorInfo, AiSettings, FimStreamOptions, StreamOptions } from '../types'
-import { DEEPSEEK_FIM_ENDPOINT, FIM_MAX_TOKENS, fimModelOf, isFimActive } from './fim.ts'
+import { DEEPSEEK_FIM_ENDPOINT, fimModelOf, fimReserveOf, isFimActive } from './fim.ts'
 
 /** 「测试连接」的超时：厂商/中转不响应时不能让设置页一直转圈 */
 const TEST_TIMEOUT_MS = 15000
@@ -337,7 +337,7 @@ function fimRequestBody(
     stream,
     temperature: temperatureOf(settings),
     // FIM 端点（DeepSeek 等）单次输出上限比聊天低，超出会直接 400，这里统一裁到上限
-    max_tokens: Math.min(maxTokensOf(settings), FIM_MAX_TOKENS),
+    max_tokens: fimReserveOf(settings),
   }
   if (suffix) body.suffix = suffix
   return body

@@ -11,11 +11,20 @@
 // ============================================================
 
 import type { ActionMeta, AiSettings, FimSettings } from '../types.ts'
+import { effectiveMaxTokens } from './limits.ts'
 
 /** 端点地址的长度上限：超长基本是误粘贴，存下来只会让设置页和请求都变得难用 */
 export const FIM_ENDPOINT_MAX = 500
 /** FIM 专用模型名的长度上限（和主模型名同一量级） */
 export const FIM_MODEL_MAX = 200
+
+/**
+ * FIM 请求体真正发出的 max_tokens：FIM 端点单次输出上限比聊天低（4096）。
+ * 请求体和预算预留共用这一份，避免只改一头出现「预算按大值预留、实际只发 4096」。
+ */
+export function fimReserveOf(settings: AiSettings): number {
+  return Math.min(effectiveMaxTokens(settings?.maxTokens), FIM_MAX_TOKENS)
+}
 
 /** 按「字符」（码点）截断，而不是按 UTF-16 码元：emoji / 生僻字不会被切成孤立代理项 */
 function truncateCodePoints(text: string, max: number): string {

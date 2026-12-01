@@ -16,7 +16,7 @@ import type {
 } from '../types'
 import { CUSTOM_ACTION, actionMeta } from './actions.ts'
 import { defaultLabelOf } from './context-cards.ts'
-import { FIM_MAX_TOKENS } from './fim.ts'
+import { fimReserveOf, shouldUseFim } from './fim.ts'
 import {
   CONTEXT_WINDOW_DEFAULT,
   CONTEXT_WINDOW_MAX,
@@ -253,14 +253,6 @@ function previewOf(system: string, user: string): string {
   return `【System】\n${system}\n\n【User】\n${user}`
 }
 
-/**
- * FIM 请求体真正发出的 max_tokens：FIM 端点单次输出上限比聊天低（4096），
- * 预算预留也要按这个值算，否则用户的 maxTokens 配得大时 FIM prompt 会被过度裁剪。
- */
-export function fimReserveOf(settings: AiSettings): number {
-  return Math.min(effectiveMaxTokens(settings?.maxTokens), FIM_MAX_TOKENS)
-}
-
 /** 预算：模型窗口 - 预留输出 maxTokens（导出给测试，避免测试自己重算一份口径） */
 export function budgetOf(
   settings: AiSettings,
@@ -370,7 +362,9 @@ export function estimateBudget(input: BuildPromptInput): {
   const used = promptTokensOf(system, user)
   // total 用「可用 prompt 预算」（窗口 - 预留输出），与真实裁剪阈值一致；
   // 否则 UI 判超预算会比实际裁剪更宽松，用户会看到「没超」但生成时却被裁。
-  const { usable: total } = budgetOf(input.settings)
+  // FIM 动作实际按 4096 预留输出，估算也要用同一口径，否则预算条会误报超预算。
+  const fim = shouldUseFim(actionMeta(input.actionId), input.settings)
+  const { usable: total } = budgetOf(input.settings, fim ? fimReserveOf(input.settings) : undefined)
   const context = prepared.cards.reduce((n, c) => n + c.tokens, 0)
   // target 段 = 「除上下文卡之外的全部开销」：任务指令、目标段落、后文、系统提示词、
   // 段落标签与消息开销。用 used 减去 context 得到，保证两段之和恒等于 used，
