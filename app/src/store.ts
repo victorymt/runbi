@@ -44,8 +44,10 @@ import {
 import {
   AUTO_NEXT_DEFAULT,
   AUTO_NEXT_MAX,
+  AUTO_NEXT_MIN,
   AUTO_PREV_DEFAULT,
   AUTO_PREV_MAX,
+  AUTO_PREV_MIN,
 } from './lib/limits'
 import {
   DEFAULT_SETTINGS,
@@ -879,10 +881,10 @@ export const useApp = create<AppState>((set, get) => ({
     // 上界也要夹：updateSettings 不负责清洗，别的入口（导入设置等）写进越界值时
     // 不能把过量段落塞进预算
     const prevCount = Number.isInteger(settings.autoPrev)
-      ? Math.min(AUTO_PREV_MAX, Math.max(0, settings.autoPrev))
+      ? Math.min(AUTO_PREV_MAX, Math.max(AUTO_PREV_MIN, settings.autoPrev))
       : AUTO_PREV_DEFAULT
     const nextCount = Number.isInteger(settings.autoNext)
-      ? Math.min(AUTO_NEXT_MAX, Math.max(0, settings.autoNext))
+      ? Math.min(AUTO_NEXT_MAX, Math.max(AUTO_NEXT_MIN, settings.autoNext))
       : AUTO_NEXT_DEFAULT
     const auto: ContextCard[] = []
     const push = (i: number, role: string) => {

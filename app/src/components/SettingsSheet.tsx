@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { useApp } from '../store'
 import {
   AUTO_NEXT_MAX,
+  AUTO_NEXT_MIN,
   AUTO_PREV_MAX,
+  AUTO_PREV_MIN,
   CONTEXT_WINDOW_MAX,
   CONTEXT_WINDOW_MIN,
   MAX_TOKENS_MAX,
@@ -489,7 +491,7 @@ export function SettingsSheet() {
               id="st-autoprev"
               label="自动带上前几段"
               value={settings.autoPrev}
-              min={0}
+              min={AUTO_PREV_MIN}
               max={AUTO_PREV_MAX}
               onChange={(value) => updateSettings({ autoPrev: value })}
             />
@@ -501,7 +503,7 @@ export function SettingsSheet() {
               id="st-autonext"
               label="自动带上后几段"
               value={settings.autoNext}
-              min={0}
+              min={AUTO_NEXT_MIN}
               max={AUTO_NEXT_MAX}
               onChange={(value) => updateSettings({ autoNext: value })}
             />

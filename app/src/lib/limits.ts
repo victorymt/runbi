@@ -18,7 +18,9 @@ export const CONTEXT_WINDOW_DEFAULT = 32000
 export const CONTEXT_WINDOW_MIN = 1000
 export const CONTEXT_WINDOW_MAX = 2000000
 
+export const AUTO_PREV_MIN = 0
 export const AUTO_PREV_DEFAULT = 3
 export const AUTO_PREV_MAX = 9
+export const AUTO_NEXT_MIN = 0
 export const AUTO_NEXT_DEFAULT = 1
 export const AUTO_NEXT_MAX = 5

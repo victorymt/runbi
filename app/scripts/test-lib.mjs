@@ -18,6 +18,7 @@ import {
   FOLLOW_MAX_CHARS,
   FOLLOW_MAX_PARAS,
   MIN_USABLE_TOKENS,
+  budgetOf,
   buildFimPrompt,
   buildPrompt,
   estimateBudget,
@@ -35,6 +36,7 @@ import {
 import {
   MAX_TOKENS_DEFAULT,
   MAX_TOKENS_MAX,
+  MAX_TOKENS_MIN,
   TEMPERATURE_MAX,
   TEMPERATURE_MIN,
 } from '../src/lib/limits.ts'
@@ -528,6 +530,17 @@ test('context: estimateBudget 两个分段之和等于总用量', () => {
   eq(budget.segments.context + budget.segments.target, budget.used)
 })
 
+test('context: 预算预留的 maxTokens 与请求体使用同一套边界', () => {
+  // 上限：窗口 128000、maxTokens 64000 时，实际只发 32768，预算不该按 64000 预留
+  const big = budgetOf(settings({ contextWindow: 128000, maxTokens: 64000 }))
+  eq(big.usable, 128000 - MAX_TOKENS_MAX)
+  // 下限：maxTokens 10 实际会发 64，预算也要按 64 预留
+  const tiny = budgetOf(settings({ contextWindow: 4000, maxTokens: 10 }))
+  eq(tiny.usable, 4000 - MAX_TOKENS_MIN)
+  // 脏值 / 非正数：与请求侧一致，按 0 预留
+  eq(budgetOf(settings({ contextWindow: 4000, maxTokens: 0 })).usable, 4000)
+})
+
 test('context: maxTokens 大于窗口时可用预算不会超过窗口', () => {
   // window 1000、maxTokens 5000：total - reserve 是负数，不能被 MIN_USABLE 抬到超过窗口
   const budget = estimateBudget(
@@ -701,8 +714,9 @@ test('ai: streamChat SSE 流式成功，请求头只有 Content-Type 和 Authori
 })
 
 test('ai: 请求体 temperature / max_tokens 按共享边界夹取', async () => {
-  // 设置页和读回清洗都允许 9 / 999999 这种越界值（只有面板会夹），请求侧必须再夹一次，
-  // 否则某些厂商会直接 400。这里锁住「第二道夹取」用的是同一份边界常量。
+  // 绕过设置面板和读回清洗的入口（导入设置、直接 setState、旧版本数据）可能留下
+  // 9 / 999999 这种越界值，请求侧必须再夹一次，否则某些厂商会直接 400。
+  // 这里锁住「第二道夹取」用的是同一份边界常量。
   const calls = stubFetch(() => sseResponse(['data: [DONE]\n\n']))
   try {
     await runStream({ settings: settings({ temperature: 9, maxTokens: 999999 }) })
@@ -714,6 +728,11 @@ test('ai: 请求体 temperature / max_tokens 按共享边界夹取', async () =>
     const body2 = JSON.parse(calls[1].init.body)
     eq(body2.temperature, TEMPERATURE_MIN)
     eq(body2.max_tokens, MAX_TOKENS_DEFAULT)
+
+    // 正数但小于下界：请求侧要抬到 MIN（旧实现会原样发 10，和预算口径不一致）
+    await runStream({ settings: settings({ maxTokens: 10 }) })
+    const body3 = JSON.parse(calls[2].init.body)
+    eq(body3.max_tokens, MAX_TOKENS_MIN)
   } finally {
     restoreFetch()
   }

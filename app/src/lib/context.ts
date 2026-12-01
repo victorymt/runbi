@@ -16,14 +16,18 @@ import type {
 } from '../types'
 import { CUSTOM_ACTION, actionMeta } from './actions.ts'
 import { defaultLabelOf } from './context-cards.ts'
-import { CONTEXT_WINDOW_DEFAULT, CONTEXT_WINDOW_MAX } from './limits.ts'
+import {
+  CONTEXT_WINDOW_DEFAULT,
+  CONTEXT_WINDOW_MAX,
+  MAX_TOKENS_MAX,
+  MAX_TOKENS_MIN,
+} from './limits.ts'
 import { MESSAGE_OVERHEAD_TOKENS, estimateTokens } from './token.ts'
 
 /** 续写/改写时，最多带几段「后文」供衔接（导出给测试引用，避免两边各抄一份） */
 export const FOLLOW_MAX_PARAS = 2
 /** 「后文」最多带多少字符（防止目标在文档中间时把后半篇全塞进去）；导出给测试引用 */
 export const FOLLOW_MAX_CHARS = 800
-/** contextWindow 没填时的兜底值 */
 /** 至少给 prompt 留多少 token 空间（防止 maxTokens 比窗口还大）；导出给测试引用 */
 export const MIN_USABLE_TOKENS = 256
 
@@ -249,8 +253,8 @@ function previewOf(system: string, user: string): string {
   return `【System】\n${system}\n\n【User】\n${user}`
 }
 
-/** 预算：模型窗口 - 预留输出 maxTokens */
-function budgetOf(settings: AiSettings): { total: number; usable: number } {
+/** 预算：模型窗口 - 预留输出 maxTokens（导出给测试，避免测试自己重算一份口径） */
+export function budgetOf(settings: AiSettings): { total: number; usable: number } {
   const rawTotal = Number(settings?.contextWindow)
   // 不夹下界：小窗口是预算计算的合法输入（测试与极端场景都靠它验证裁剪行为），
   // 下界只属于设置面板/读回清洗那一层
@@ -259,7 +263,12 @@ function budgetOf(settings: AiSettings): { total: number; usable: number } {
       ? Math.min(CONTEXT_WINDOW_MAX, Math.floor(rawTotal))
       : CONTEXT_WINDOW_DEFAULT
   const rawMax = Number(settings?.maxTokens)
-  const reserve = Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : 0
+  // 预留输出必须和请求体真正发出的 max_tokens 用同一套边界：
+  // 否则上下文窗口大、maxTokens 也大时 prompt 会被过度裁剪；maxTokens 很小时又会超窗口
+  const reserve =
+    Number.isFinite(rawMax) && rawMax > 0
+      ? Math.min(MAX_TOKENS_MAX, Math.max(MAX_TOKENS_MIN, Math.floor(rawMax)))
+      : 0
   // 用 total 再兜一次底：maxTokens 配得比窗口还大时，total - reserve 会变成负数，
   // 光靠 MIN_USABLE_TOKENS 会把可用预算抬到超过真实窗口，裁剪阈值就失真了。
   const usable = Math.min(total, Math.max(MIN_USABLE_TOKENS, total - reserve))

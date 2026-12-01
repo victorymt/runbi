@@ -595,7 +595,7 @@ const MUTATIONS = [
     name: '自动上下文窗口使用设置值（前文）',
     file: 'src/store.ts',
     search:
-      '    const prevCount = Number.isInteger(settings.autoPrev)\n      ? Math.min(AUTO_PREV_MAX, Math.max(0, settings.autoPrev))\n      : AUTO_PREV_DEFAULT',
+      '    const prevCount = Number.isInteger(settings.autoPrev)\n      ? Math.min(AUTO_PREV_MAX, Math.max(AUTO_PREV_MIN, settings.autoPrev))\n      : AUTO_PREV_DEFAULT',
     replace: '    const prevCount = AUTO_PREV_DEFAULT',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
   },
@@ -630,8 +630,8 @@ const MUTATIONS = [
   {
     name: '重建自动上下文时也夹住窗口上界（后文）',
     file: 'src/store.ts',
-    search: '      ? Math.min(AUTO_NEXT_MAX, Math.max(0, settings.autoNext))',
-    replace: '      ? Math.max(0, settings.autoNext)',
+    search: '      ? Math.min(AUTO_NEXT_MAX, Math.max(AUTO_NEXT_MIN, settings.autoNext))',
+    replace: '      ? Math.max(AUTO_NEXT_MIN, settings.autoNext)',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
   },
   {
@@ -648,6 +648,14 @@ const MUTATIONS = [
     search:
       '  return Math.min(TEMPERATURE_MAX, Math.max(TEMPERATURE_MIN, rawTemp))',
     replace: '  return rawTemp',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '预算预留的 maxTokens 与请求体使用同一套边界',
+    file: 'src/lib/context.ts',
+    search:
+      '      ? Math.min(MAX_TOKENS_MAX, Math.max(MAX_TOKENS_MIN, Math.floor(rawMax)))',
+    replace: '      ? Math.floor(rawMax)',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -675,8 +683,8 @@ const MUTATIONS = [
   {
     name: '重建自动上下文时也夹住窗口上界',
     file: 'src/store.ts',
-    search: '      ? Math.min(AUTO_PREV_MAX, Math.max(0, settings.autoPrev))',
-    replace: '      ? Math.max(0, settings.autoPrev)',
+    search: '      ? Math.min(AUTO_PREV_MAX, Math.max(AUTO_PREV_MIN, settings.autoPrev))',
+    replace: '      ? Math.max(AUTO_PREV_MIN, settings.autoPrev)',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
   },
   {
@@ -719,14 +727,14 @@ const MUTATIONS = [
     name: '自动上下文窗口使用设置值（后文）',
     file: 'src/store.ts',
     search:
-      '    const nextCount = Number.isInteger(settings.autoNext)\n      ? Math.min(AUTO_NEXT_MAX, Math.max(0, settings.autoNext))\n      : AUTO_NEXT_DEFAULT',
+      '    const nextCount = Number.isInteger(settings.autoNext)\n      ? Math.min(AUTO_NEXT_MAX, Math.max(AUTO_NEXT_MIN, settings.autoNext))\n      : AUTO_NEXT_DEFAULT',
     replace: '    const nextCount = AUTO_NEXT_DEFAULT',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
   },
   {
     name: '自动窗口设置越界时夹到范围内',
     file: 'src/lib/storage.ts',
-    search: '    autoPrev: pickRange(r.autoPrev, d.autoPrev, 0, AUTO_PREV_MAX),',
+    search: '    autoPrev: pickRange(r.autoPrev, d.autoPrev, AUTO_PREV_MIN, AUTO_PREV_MAX),',
     replace: '    autoPrev: r.autoPrev as number,',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
   },

@@ -5,8 +5,10 @@ import { normalizeStoredContext } from './context-cards.ts'
 import {
   AUTO_NEXT_DEFAULT,
   AUTO_NEXT_MAX,
+  AUTO_NEXT_MIN,
   AUTO_PREV_DEFAULT,
   AUTO_PREV_MAX,
+  AUTO_PREV_MIN,
   CONTEXT_WINDOW_DEFAULT,
   CONTEXT_WINDOW_MAX,
   CONTEXT_WINDOW_MIN,
@@ -94,8 +96,8 @@ function sanitizeSettings(raw: unknown): AiSettings {
     maxTokens: pickBoundedInt(r.maxTokens, d.maxTokens, MAX_TOKENS_MIN, MAX_TOKENS_MAX),
     contextWindow: pickBoundedInt(r.contextWindow, d.contextWindow, CONTEXT_WINDOW_MIN, CONTEXT_WINDOW_MAX),
     // 自动上下文窗口允许 0（=不自动带），但不能是负数/小数；上限防止把整篇文档塞进预算
-    autoPrev: pickRange(r.autoPrev, d.autoPrev, 0, AUTO_PREV_MAX),
-    autoNext: pickRange(r.autoNext, d.autoNext, 0, AUTO_NEXT_MAX),
+    autoPrev: pickRange(r.autoPrev, d.autoPrev, AUTO_PREV_MIN, AUTO_PREV_MAX),
+    autoNext: pickRange(r.autoNext, d.autoNext, AUTO_NEXT_MIN, AUTO_NEXT_MAX),
     systemPrompt: typeof r.systemPrompt === 'string' ? r.systemPrompt : d.systemPrompt,
     // actions / fim 有各自的清洗函数（老版本没有这些字段时回退默认）
     actions: normalizeActions(r.actions),
