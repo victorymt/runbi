@@ -24,3 +24,14 @@ export const AUTO_PREV_MAX = 9
 export const AUTO_NEXT_MIN = 0
 export const AUTO_NEXT_DEFAULT = 1
 export const AUTO_NEXT_MAX = 5
+
+/**
+ * 真正发出去的 max_tokens（含无效值回退默认值）。
+ * 请求体（ai.ts）和预算预留（context.ts）必须共用这一份：各写一份会出现
+ * 「预算按 0 预留、实际却发了 2000」这种口径差。
+ */
+export function effectiveMaxTokens(raw: unknown): number {
+  const n = Number(raw)
+  if (!Number.isFinite(n) || n <= 0) return MAX_TOKENS_DEFAULT
+  return Math.min(MAX_TOKENS_MAX, Math.max(MAX_TOKENS_MIN, Math.floor(n)))
+}

@@ -9,9 +9,7 @@
 // ============================================================
 
 import {
-  MAX_TOKENS_DEFAULT,
-  MAX_TOKENS_MAX,
-  MAX_TOKENS_MIN,
+  effectiveMaxTokens,
   TEMPERATURE_DEFAULT,
   TEMPERATURE_MAX,
   TEMPERATURE_MIN,
@@ -309,9 +307,7 @@ function temperatureOf(settings: AiSettings): number {
 }
 
 function maxTokensOf(settings: AiSettings): number {
-  const rawMax = Number(settings.maxTokens)
-  if (!Number.isFinite(rawMax) || rawMax <= 0) return MAX_TOKENS_DEFAULT
-  return Math.min(MAX_TOKENS_MAX, Math.max(MAX_TOKENS_MIN, Math.floor(rawMax)))
+  return effectiveMaxTokens(settings.maxTokens)
 }
 
 function requestBody(settings: AiSettings, messages: StreamOptions['messages'], stream: boolean): Record<string, unknown> {

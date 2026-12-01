@@ -653,17 +653,29 @@ const MUTATIONS = [
   {
     name: '预算预留的 maxTokens 与请求体使用同一套边界',
     file: 'src/lib/context.ts',
-    search:
-      '      ? Math.min(MAX_TOKENS_MAX, Math.max(MAX_TOKENS_MIN, Math.floor(rawMax)))',
-    replace: '      ? Math.floor(rawMax)',
+    search: '  const reserve = reserveOverride ?? effectiveMaxTokens(settings?.maxTokens)',
+    replace: '  const reserve = Number(settings?.maxTokens) || 0',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
     name: '请求体 max_tokens 用共享边界夹取',
-    file: 'src/lib/ai.ts',
-    search:
-      '  return Math.min(MAX_TOKENS_MAX, Math.max(MAX_TOKENS_MIN, Math.floor(rawMax)))',
-    replace: '  return Math.floor(rawMax)',
+    file: 'src/lib/limits.ts',
+    search: '  return Math.min(MAX_TOKENS_MAX, Math.max(MAX_TOKENS_MIN, Math.floor(n)))',
+    replace: '  return Math.floor(n)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '无效 maxTokens 回退默认值（请求与预算同口径）',
+    file: 'src/lib/limits.ts',
+    search: '  if (!Number.isFinite(n) || n <= 0) return MAX_TOKENS_DEFAULT',
+    replace: '  if (!Number.isFinite(n) || n <= 0) return 0',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'FIM 预算预留按 FIM 的 4096 上限算',
+    file: 'src/lib/context.ts',
+    search: '  const { usable } = budgetOf(input.settings, fimReserveOf(input.settings))',
+    replace: '  const { usable } = budgetOf(input.settings)',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {

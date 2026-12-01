@@ -20,6 +20,7 @@ import {
   MIN_USABLE_TOKENS,
   budgetOf,
   buildFimPrompt,
+  fimReserveOf,
   buildPrompt,
   estimateBudget,
 } from '../src/lib/context.ts'
@@ -62,6 +63,7 @@ import {
 import {
   EMPTY_FIM,
   FIM_ENDPOINT_MAX,
+  FIM_MAX_TOKENS,
   fimModelOf,
   isFimActive,
   normalizeFim,
@@ -537,8 +539,25 @@ test('context: 预算预留的 maxTokens 与请求体使用同一套边界', () 
   // 下限：maxTokens 10 实际会发 64，预算也要按 64 预留
   const tiny = budgetOf(settings({ contextWindow: 4000, maxTokens: 10 }))
   eq(tiny.usable, 4000 - MAX_TOKENS_MIN)
-  // 脏值 / 非正数：与请求侧一致，按 0 预留
-  eq(budgetOf(settings({ contextWindow: 4000, maxTokens: 0 })).usable, 4000)
+  // 脏值 / 非正数：请求侧会回退成 DEFAULT（2000），预算也按同一默认值预留
+  eq(budgetOf(settings({ contextWindow: 4000, maxTokens: 0 })).usable, 4000 - MAX_TOKENS_DEFAULT)
+})
+
+test('context: 普通对话的预算预留用 maxTokens，不套用 FIM 的 4096 上限', () => {
+  const long = '字'.repeat(2000) // ≈1780 token
+  const paragraphs = [para('p1', long), para('p2', '目标段落。')]
+  const built = buildPrompt({
+    actionId: 'polish',
+    target: paragraphs[1],
+    targetIndex: 1,
+    paragraphs,
+    contextCards: [card({ id: 'c1', label: '前文 · 第 1 段', paragraphIds: ['p1'] })],
+    settings: settings({ contextWindow: 12000, maxTokens: 32000 }),
+  })
+  // 按 maxTokens 32000 预留 → usable 只剩 MIN_USABLE(256)，长上下文必须被裁；
+  // 若误把 FIM 的 4096 预留套进来 → usable 7904，2000 字会整段塞进 prompt
+  ok(built.trimmed.some((t) => t.includes('已省略')))
+  excludes(built.promptPreview, '字字字')
 })
 
 test('context: maxTokens 大于窗口时可用预算不会超过窗口', () => {
@@ -1288,6 +1307,29 @@ function fimPromptInput(over = {}) {
     ...over,
   }
 }
+
+test('fim: 预算预留按 FIM 的 4096 上限算，不按用户的 maxTokens 过度裁剪', () => {
+  eq(fimReserveOf(settings({ maxTokens: 32000 })), FIM_MAX_TOKENS)
+  eq(fimReserveOf(settings({ maxTokens: 10 })), MAX_TOKENS_MIN)
+  eq(fimReserveOf(settings({ maxTokens: 0 })), MAX_TOKENS_DEFAULT)
+
+  // 窗口 6000、用户 maxTokens 32000：FIM 实际只发 4096，可用预算约 1904；
+  // 若误按 32000 预留，可用预算会被压到 MIN_USABLE(256)，前文就会被裁掉
+  const long = '字'.repeat(500) // ≈445 token，落在 256 和 1904 之间
+  const paragraphs = [para('p1', '开头。'), para('p2', long), para('p3', '目标，接着写。')]
+  const built = buildFimPrompt(
+    fimPromptInput({
+      paragraphs,
+      target: paragraphs[2],
+      targetIndex: 2,
+      // FIM 的前文只收「紧邻且被上下文覆盖」的段落，长段落要放在卡片里才会进 prefix
+      contextCards: [card({ id: 'c-p2', label: '前文 · 第 2 段', paragraphIds: ['p2'] })],
+      settings: settings({ contextWindow: 6000, maxTokens: 32000 }),
+    }),
+  )
+  eq(built.trimmed, [])
+  includes(built.prompt, '字字字')
+})
 
 test('fim: 前文 = 紧邻段落 + 目标段，后文进 suffix，不拼【任务】', () => {
   const built = buildFimPrompt(fimPromptInput())
