@@ -37,6 +37,14 @@ import {
 const AUTO_PREV = 3
 const AUTO_NEXT = 1
 
+/**
+ * 本次实际要发的 prompt。用可辨识联合而不是几个「先声明、再在两个分支里赋值」的变量：
+ * 配置校验、mode、发送方式都从同一次判断推出，不会再出现「看起来走 FIM、实际发 chat」的错位。
+ */
+type PromptPlan =
+  | { kind: 'fim'; prompt: string; suffix: string; promptTokens: number; promptPreview: string; trimmed: string[] }
+  | { kind: 'chat'; messages: ChatMessage[]; promptTokens: number; promptPreview: string; trimmed: string[] }
+
 interface AppState {
   // ---- data ----
   ready: boolean
@@ -792,13 +800,7 @@ export const useApp = create<AppState>((set, get) => ({
     // 用户显式提供了 FIM 端点时，声明了 useFim 的续写类动作改走 FIM：只发前文和后文。
     // 空文档第一段没有前文，FIM 无从补起（prompt 为空），退回普通对话接口并告知用户。
     const fimCandidate = shouldUseFim(meta, settings) ? buildFimPrompt(promptInput) : null
-    /**
-     * 本次实际要发的 prompt。用可辨识联合而不是几个「先声明、再在两个分支里赋值」的变量：
-     * 配置校验、mode、发送方式都从同一次判断推出，不会再出现「看起来走 FIM、实际发 chat」的错位。
-     */
-    type PromptPlan =
-      | { kind: 'fim'; prompt: string; suffix: string; promptTokens: number; promptPreview: string; trimmed: string[] }
-      | { kind: 'chat'; messages: ChatMessage[]; promptTokens: number; promptPreview: string; trimmed: string[] }
+    // plan 由同一次判断推出，后面校验/落点/发送都只看 plan.kind
     let plan: PromptPlan
     if (fimCandidate && fimCandidate.prompt.trim()) {
       plan = {

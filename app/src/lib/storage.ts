@@ -34,13 +34,48 @@ function defaultSettings(): AiSettings {
   return { ...DEFAULT_SETTINGS, actions: normalizeActions(undefined), fim: normalizeFim(undefined) }
 }
 
+function pickString(v: unknown, fallback: string): string {
+  return typeof v === 'string' ? v : fallback
+}
+
+function pickNumber(v: unknown, fallback: number): number {
+  const n = Number(v)
+  return Number.isFinite(n) ? n : fallback
+}
+
+/** token 数必须是正整数：负数 / 0 / 小数都会让请求参数非法，直接回退默认值 */
+function pickPositiveInt(v: unknown, fallback: number): number {
+  const n = Number(v)
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback
+}
+
+/**
+ * 把 IndexedDB 里读出来的设置洗干净。
+ * 不能直接 `{...默认, ...s}`：`s` 是任意值（可能被手改、可能是老版本结构、甚至被写成字符串），
+ * `null` / 数字 / 负数这类脏字段会盖掉默认值，而设置页会直接 `settings.baseUrl.trim()`、
+ * `value={settings.model}` —— 一崩就是白屏。逐字段做类型校验，未知字段一律丢弃。
+ */
+function sanitizeSettings(raw: unknown): AiSettings {
+  const d = defaultSettings()
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return d
+  const r = raw as Record<string, unknown>
+  return {
+    baseUrl: pickString(r.baseUrl, d.baseUrl),
+    apiKey: pickString(r.apiKey, d.apiKey),
+    model: pickString(r.model, d.model),
+    temperature: Math.min(2, Math.max(0, pickNumber(r.temperature, d.temperature))),
+    maxTokens: pickPositiveInt(r.maxTokens, d.maxTokens),
+    contextWindow: pickPositiveInt(r.contextWindow, d.contextWindow),
+    systemPrompt: typeof r.systemPrompt === 'string' ? r.systemPrompt : d.systemPrompt,
+    // actions / fim 有各自的清洗函数（老版本没有这些字段时回退默认）
+    actions: normalizeActions(r.actions),
+    fim: normalizeFim(r.fim),
+  }
+}
+
 export async function loadSettings(): Promise<AiSettings> {
   try {
-    const s = await get<AiSettings>(K_SETTINGS)
-    // actions 可能是老版本存下的（没有提示词字段）或被手改坏的，统一过一遍校验；
-    // fim 是老版本完全没有的字段，也必须补默认值，否则设置页读到 undefined 直接崩。
-    if (!s) return defaultSettings()
-    return { ...defaultSettings(), ...s, actions: normalizeActions(s.actions), fim: normalizeFim(s.fim) }
+    return sanitizeSettings(await get<unknown>(K_SETTINGS))
   } catch {
     return defaultSettings()
   }

@@ -124,7 +124,8 @@ export function normalizeActions(raw: unknown): ActionMeta[] {
       allowEmptyTarget:
         typeof a.allowEmptyTarget === 'boolean' ? a.allowEmptyTarget : builtin?.allowEmptyTarget === true,
       useFollowing: typeof a.useFollowing === 'boolean' ? a.useFollowing : builtin?.useFollowing === true,
-      useFim: typeof a.useFim === 'boolean' ? a.useFim : builtin?.useFim === true,
+      // 「替换本段」没有中间可填，FIM 永远不生效：清洗时就归零，别让脏数据绕过 UI
+      useFim: defaultMode === 'append' && (typeof a.useFim === 'boolean' ? a.useFim : builtin?.useFim === true),
     })
   }
   // 空数组 / 条目全是脏数据：回退默认值。否则 dock 一个动作都没有，

@@ -178,7 +178,7 @@ function classifyHttpError(status: number, bodyText: string): AiErrorInfo {
     }
   }
   if (status === 400 || status === 422) {
-    if (isModelNameError(lower)) {
+    if (isModelNameError(detail)) {
       return {
         kind: 'model',
         message: '模型名不对（400）。请检查模型名是否与厂商提供的完全一致（大小写、版本号），或换一个模型。',
@@ -205,15 +205,18 @@ function classifyHttpError(status: number, bodyText: string): AiErrorInfo {
  * 但真问题是接口不支持该参数。有结构化字段（code / param / type）时先看它们，
  * 没有才退回整串启发式。
  */
-function isModelNameError(lowerBody: string): boolean {
-  const marker = lowerBody.match(/"(?:code|param|type)"\s*:\s*"([^"]*)"/g)
-  const structured = marker ? marker.join(' ').toLowerCase() : ''
+function isModelNameError(bodyText: string): boolean {
+  // 明确「不支持这个参数」的结构化标记优先于 model 字样（suffix/prompt/temperature 都是参数）
+  const structured = (bodyText.match(/"(?:code|param|type)"\s*:\s*"([^"]*)"/g) ?? []).join(' ').toLowerCase()
   if (structured) {
-    // 明确的「不支持这个参数」优先于 model 字样
-    if (/unsupported_parameter|suffix|prompt/.test(structured)) return false
+    if (/unsupported_parameter|unsupported_value|invalid_value|suffix|prompt/.test(structured)) return false
     if (/model_not_found|model_name|invalid_model|unknown_model/.test(structured)) return true
   }
-  return /model/.test(lowerBody)
+  // 只在「描述性字段」里找 model：整串匹配会被回显的请求参数
+  // （如 {"error":"unsupported parameter: suffix","request":{"model":"xxx"}}）带偏
+  const described = (bodyText.match(/"(?:message|detail|error)"\s*:\s*"[^"]*"/g) ?? []).join(' ')
+  if (described) return /model/i.test(described)
+  return /model/.test(bodyText.toLowerCase())
 }
 
 /**
@@ -261,7 +264,7 @@ function classifyFimHttpError(status: number, bodyText: string): AiErrorInfo {
     }
   }
   if (status === 400 || status === 422) {
-    if (isModelNameError(lower)) {
+    if (isModelNameError(detail)) {
       return {
         kind: 'model',
         message: 'FIM 模型名不对（400）。检查「FIM 模型名」是否与厂商文档一致；留空则沿用上面的模型名。',

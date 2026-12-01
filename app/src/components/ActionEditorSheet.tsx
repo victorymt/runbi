@@ -48,9 +48,8 @@ export function ActionEditorSheet() {
       toast('提示词不能为空', 'error')
       return
     }
-    // 「替换本段」的动作没有中间可填，FIM 永远不生效；保存时归一化，
-    // 免得存储里留一个 true，等用户以后改回「插入新段」时 FIM 悄悄自动打开。
-    saveAction({ ...draft, label, instruction, useFim: draft.defaultMode === 'append' && draft.useFim === true })
+    // useFim 与 defaultMode 的一致性由 saveAction → normalizeActions 统一保证
+    saveAction({ ...draft, label, instruction })
     setDraft(null)
     toast(isNew ? '已新增动作' : '已保存动作', 'success')
   }

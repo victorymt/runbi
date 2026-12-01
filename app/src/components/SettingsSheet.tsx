@@ -80,7 +80,8 @@ export function SettingsSheet() {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       opts.setTestResult({ ok: false, message: `测试失败：${message}`, advice: opts.adviceOf?.('unknown') })
-      toast(`${opts.failPrefix}`, 'error')
+      // toast 是用户第一眼看到、还会自动消失的提示：只写「连接失败」不够，带上具体原因
+      toast(`${opts.failPrefix}：${message}`, 'error')
     } finally {
       opts.setBusy(false)
     }

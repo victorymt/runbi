@@ -191,6 +191,30 @@ describe('FIM 补全链路', () => {
     expect(loaded.actions.length).toBeGreaterThan(0)
   })
 
+  it('存储里的脏设置（null / 数字 / 负值）逐字段回退默认，不把设置页带崩', async () => {
+    await set('runbi:settings', {
+      baseUrl: null,
+      apiKey: 123,
+      model: { x: 1 },
+      temperature: 'hot',
+      maxTokens: -5,
+      contextWindow: 0,
+      systemPrompt: 42,
+      actions: 'bad',
+      fim: 'bad',
+    })
+    const loaded = await loadSettings()
+    expect(loaded.baseUrl).toBe('')
+    expect(loaded.apiKey).toBe('')
+    expect(loaded.model).toBe('')
+    expect(loaded.temperature).toBe(0.8)
+    expect(loaded.maxTokens).toBe(2000)
+    expect(loaded.contextWindow).toBe(32000)
+    expect(loaded.systemPrompt).toBe('')
+    expect(loaded.fim).toEqual({ enabled: false, endpoint: '', model: '' })
+    expect(loaded.actions.length).toBeGreaterThan(0)
+  })
+
   it('没启用 FIM 时，续写仍走 chat 接口并带 messages', async () => {
     const { doc, cards } = makeFimDoc()
     seedState({

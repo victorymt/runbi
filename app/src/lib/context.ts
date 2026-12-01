@@ -19,8 +19,8 @@ import { MESSAGE_OVERHEAD_TOKENS, estimateTokens } from './token.ts'
 
 /** 续写/改写时，最多带几段「后文」供衔接（导出给测试引用，避免两边各抄一份） */
 export const FOLLOW_MAX_PARAS = 2
-/** 「后文」最多带多少字符（防止目标在文档中间时把后半篇全塞进去） */
-const FOLLOW_MAX_CHARS = 800
+/** 「后文」最多带多少字符（防止目标在文档中间时把后半篇全塞进去）；导出给测试引用 */
+export const FOLLOW_MAX_CHARS = 800
 /** contextWindow 没填时的兜底值 */
 const DEFAULT_CONTEXT_WINDOW = 32000
 /** 至少给 prompt 留多少 token 空间（防止 maxTokens 比窗口还大）；导出给测试引用 */

@@ -4,12 +4,19 @@
 // 地址没填时不能让人误以为已经启用。
 // ============================================================
 
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SettingsSheet } from '../components/SettingsSheet'
+import { testFimConnection } from '../lib/ai'
 import { useApp } from '../store'
 import { seedState } from './helpers'
+
+// 只替换 FIM 测试函数：其它用例仍然用真实实现/真实 fetch
+vi.mock('../lib/ai', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/ai')>()
+  return { ...actual, testFimConnection: vi.fn() }
+})
 
 function openSettings(): void {
   seedState({ sheet: 'settings' })
@@ -57,6 +64,21 @@ describe('SettingsSheet · FIM', () => {
     expect(screen.getByText(/留空时仍走普通对话接口/)).toBeTruthy()
     const testButton = screen.getByRole('button', { name: '测试 FIM' }) as HTMLButtonElement
     expect(testButton.disabled).toBe(true)
+  })
+
+  it('测试 FIM 抛异常时，toast 带上具体原因（不是只说「失败」）', async () => {
+    const user = userEvent.setup()
+    vi.mocked(testFimConnection).mockRejectedValueOnce(new Error('boom'))
+    render(<SettingsSheet />)
+
+    await user.click(screen.getByRole('button', { name: '启用 FIM 补全' }))
+    await user.type(screen.getByLabelText('FIM 接口地址'), 'http://127.0.0.1:5301/beta/completions')
+    await user.click(screen.getByRole('button', { name: '测试 FIM' }))
+
+    await waitFor(() => {
+      expect(useApp.getState().toasts.some((t) => t.text.includes('FIM 连接失败：boom'))).toBe(true)
+    })
+    expect(screen.getByText('测试失败：boom')).toBeTruthy()
   })
 
   it('手动改地址会写进 settings（不是只改界面）', async () => {

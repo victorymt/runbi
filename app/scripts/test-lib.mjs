@@ -15,6 +15,7 @@ import {
   splitIntoParagraphs,
 } from '../src/lib/paragraphs.ts'
 import {
+  FOLLOW_MAX_CHARS,
   FOLLOW_MAX_PARAS,
   MIN_USABLE_TOKENS,
   buildFimPrompt,
@@ -1392,8 +1393,8 @@ test('fim: 窗口内但被 800 字上限挤掉的段落，要按「已省略」�
     para('p1', '第一段正文。'),
     para('p2', '第二段正文，紧挨目标。'),
     para('p3', '目标段落，接着这里写。'),
-    // 第一段后文就写满 800 字上限，窗口里第二段后文实际没进 suffix
-    para('p4', '后文四：' + '占满后文预算的文字。'.repeat(80)),
+    // 第一段后文就写满 FOLLOW_MAX_CHARS 上限，窗口里第二段后文实际没进 suffix
+    para('p4', '后文四：' + '后'.repeat(FOLLOW_MAX_CHARS + 50)),
     para('p5', '后文五：这段实际没发给模型。'),
   ]
   const built = buildFimPrompt(
@@ -1613,6 +1614,45 @@ test('fim: 结构化错误里带 model 字样但真因是 suffix 不支持时，
   }
 })
 
+test('fim: 400 回显请求体里的 model 时不能误判模型名', async () => {
+  // 网关把请求参数原样回显：error 是字符串、request 里有 model，但真因是不支持 suffix
+  stubFetch(() =>
+    jsonResponse(
+      { error: 'unsupported parameter: suffix', request: { model: 'deepseek-chat', prompt: '前文', suffix: '后文' } },
+      400,
+    ),
+  )
+  try {
+    const events = await runFim()
+    eq(events.errors[0].kind, 'unknown')
+    includes(events.errors[0].message, 'prompt + suffix')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('fim: 结构化参数错误（unsupported_value / param=temperature）不误判模型名', async () => {
+  stubFetch(() =>
+    jsonResponse(
+      {
+        error: {
+          message: "Unsupported value: '3' is not supported with this model.",
+          type: 'invalid_request_error',
+          param: 'temperature',
+          code: 'unsupported_value',
+        },
+      },
+      400,
+    ),
+  )
+  try {
+    const events = await runFim()
+    eq(events.errors[0].kind, 'unknown')
+  } finally {
+    restoreFetch()
+  }
+})
+
 test('fim: 400 且提到 model 时提示 FIM 模型名', async () => {
   stubFetch(() => jsonResponse({ error: { message: 'Model Not Exist: deepseek-chat' } }, 400))
   try {
@@ -1701,7 +1741,8 @@ test('fim: testFimConnection 配置缺失时不发请求', async () => {
 // ============================================================
 
 test('actions: useFim 随动作一起保存，老数据回退到内置默认', () => {
-  const migrated = normalizeActions([{ id: 'continue', label: '续写' }])
+  // 老数据里已有 defaultMode，只是没有 useFim：回退到内置「续写」的默认（true）
+  const migrated = normalizeActions([{ id: 'continue', label: '续写', defaultMode: 'append' }])
   eq(migrated[0].useFim, true)
   const custom = normalizeActions([{ id: 'x1', label: '自定义', instruction: '改写' }])
   eq(custom[0].useFim, false)
@@ -1709,6 +1750,15 @@ test('actions: useFim 随动作一起保存，老数据回退到内置默认', (
   eq(off[0].useFim, false)
   eq(createAction({ useFim: true }).useFim, true)
   eq(createAction().useFim, false)
+})
+
+test('actions: 清洗数据时「替换本段」的 useFim 一律归零（不依赖 UI 保存路径）', () => {
+  const replace = normalizeActions([
+    { id: 'x1', label: 'X', instruction: 'y', defaultMode: 'replace', useFim: true },
+  ])
+  eq(replace[0].useFim, false)
+  const append = normalizeActions([{ id: 'x2', label: 'Y', instruction: 'z', defaultMode: 'append', useFim: true }])
+  eq(append[0].useFim, true)
 })
 
 // ---------------- 执行 ----------------

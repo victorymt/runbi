@@ -148,6 +148,28 @@ const MUTATIONS = [
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
+    name: '结构化参数错误（unsupported_value）不误判模型名',
+    file: 'src/lib/ai.ts',
+    search:
+      '    if (/unsupported_parameter|unsupported_value|invalid_value|suffix|prompt/.test(structured)) return false',
+    replace: '    if (/unsupported_parameter|suffix|prompt/.test(structured)) return false',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '脏设置逐字段校验（baseUrl 为 null 时回退默认）',
+    file: 'src/lib/storage.ts',
+    search: '    baseUrl: pickString(r.baseUrl, d.baseUrl),',
+    replace: '    baseUrl: r.baseUrl as string,',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/fim.test.ts'] },
+  },
+  {
+    name: '测试异常时 toast 带上具体原因',
+    file: 'src/components/SettingsSheet.tsx',
+    search: '      toast(`${opts.failPrefix}：${message}`, \'error\')',
+    replace: '      toast(`${opts.failPrefix}`, \'error\')',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/SettingsSheet.test.tsx'] },
+  },
+  {
     name: '丢掉后文、前文恢复全长时不误报「前文过长」',
     file: 'src/lib/context.ts',
     search: "  if (prefixTruncated) trimmed.push('前文过长，已省略开头部分（超出模型上下文预算）')",
@@ -182,18 +204,18 @@ const MUTATIONS = [
     name: 'FIM 400 先看结构化字段，不误报模型名',
     file: 'src/lib/ai.ts',
     search:
-      "  if (status === 400 || status === 422) {\n    if (isModelNameError(lower)) {\n      return {\n        kind: 'model',\n        message: 'FIM 模型名不对（400）。",
+      "  if (status === 400 || status === 422) {\n    if (isModelNameError(detail)) {\n      return {\n        kind: 'model',\n        message: 'FIM 模型名不对（400）。",
     replace:
-      "  if (status === 400 || status === 422) {\n    if (/model/.test(lower)) {\n      return {\n        kind: 'model',\n        message: 'FIM 模型名不对（400）。",
+      "  if (status === 400 || status === 422) {\n    if (/model/.test(detail)) {\n      return {\n        kind: 'model',\n        message: 'FIM 模型名不对（400）。",
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
-    name: '替换类动作保存时清掉 useFim',
-    file: 'src/components/ActionEditorSheet.tsx',
+    name: '替换类动作的 useFim 在数据清洗时归零',
+    file: 'src/lib/actions.ts',
     search:
-      "    saveAction({ ...draft, label, instruction, useFim: draft.defaultMode === 'append' && draft.useFim === true })",
-    replace: '    saveAction({ ...draft, label, instruction, useFim: draft.useFim })',
-    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ActionEditorSheet.test.tsx'] },
+      "      useFim: defaultMode === 'append' && (typeof a.useFim === 'boolean' ? a.useFim : builtin?.useFim === true),",
+    replace: "      useFim: typeof a.useFim === 'boolean' ? a.useFim : builtin?.useFim === true,",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
     name: 'FIM 的 max_tokens 裁到端点上限',
@@ -303,8 +325,8 @@ const MUTATIONS = [
   {
     name: '老版本设置没有 fim 字段时补默认值',
     file: 'src/lib/storage.ts',
-    search: 'actions: normalizeActions(s.actions), fim: normalizeFim(s.fim)',
-    replace: 'actions: normalizeActions(s.actions), fim: s.fim',
+    search: '    fim: normalizeFim(r.fim),',
+    replace: "    fim: r.fim as AiSettings['fim'],",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/fim.test.ts'] },
   },
   {
@@ -313,13 +335,6 @@ const MUTATIONS = [
     search: '        {run.fim === true && (',
     replace: '        {true && (',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/ResultCard.test.tsx'] },
-  },
-  {
-    name: '动作的 useFim 标记随数据保存/迁移',
-    file: 'src/lib/actions.ts',
-    search: "      useFim: typeof a.useFim === 'boolean' ? a.useFim : builtin?.useFim === true,",
-    replace: '      useFim: builtin?.useFim === true,',
-    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
 ]
 

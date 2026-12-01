@@ -114,7 +114,12 @@ const server = createServer((req, res) => {
   // chat 和 FIM 都以 /completions 结尾，靠 chat 前缀区分。
   // 先取 pathname 再判断：真实端点常带查询串（Azure / vLLM 的 ?api-version=…）或尾斜杠，
   // 直接对原始 url 用 $ 锚定会把它们误判成 404。
-  const pathname = new URL(url, `http://127.0.0.1:${PORT}`).pathname
+  let pathname = ''
+  try {
+    pathname = new URL(url, `http://127.0.0.1:${PORT}`).pathname
+  } catch {
+    // 畸形请求目标（如协议相对形式）：按 404 处理，别让解析异常把 mock 进程带崩
+  }
   const isChat = /\/chat\/completions\/?$/.test(pathname)
   const isFim = /\/completions\/?$/.test(pathname) && !isChat
 
