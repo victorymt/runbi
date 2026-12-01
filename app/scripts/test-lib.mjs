@@ -2022,6 +2022,13 @@ test('context-cards: 排除列表有自己的上限，不会因跨段落累积�
   const normalized = normalizeStoredContext({ cards: [], autoExcluded: excluded })
   eq(normalized.autoExcluded.length, 60)
   eq(normalized.autoExcluded[59], 'p59')
+
+  // 独立上限本身：501 条截到 500，且保留「最近排除的」（store 是向后追加的）
+  const many = Array.from({ length: 501 }, (_, i) => `q${i}`)
+  const capped = normalizeStoredContext({ cards: [], autoExcluded: many }).autoExcluded
+  eq(capped.length, 500)
+  eq(capped[0], 'q1')
+  eq(capped[capped.length - 1], 'q500')
 })
 
 test('context-cards: 持久化只取手动卡', () => {

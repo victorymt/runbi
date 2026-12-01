@@ -672,11 +672,15 @@ select {
   line-height: 1;
 }
 
-.card-tool:hover {
-  opacity: 0.9;
+/* 只对可用按钮给反馈：hover 规则也会命中 disabled 的原生按钮，
+   一旦规则顺序变化就会让禁用按钮在悬停时变亮 */
+@media (hover: hover) {
+  .card-tool:not(:disabled):hover {
+    opacity: 0.9;
+  }
 }
 
-.card-tool:active {
+.card-tool:not(:disabled):active {
   opacity: 1;
 }
 

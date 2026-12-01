@@ -101,6 +101,22 @@ describe('SettingsSheet · FIM', () => {
     expect(useApp.getState().settings.autoNext).toBe(5)
   })
 
+  it('温度输入的小数按精度提交，不会被取整', () => {
+    render(<SettingsSheet />)
+    const temp = screen.getByLabelText('温度 temperature') as HTMLInputElement
+
+    // jsdom 的 number input 会把 "0." 规范化成 "0"，这里直接模拟最终输入值：
+    // 提交时必须保留 1 位小数，不能被 Math.round 成 1
+    fireEvent.change(temp, { target: { value: '0.5' } })
+    expect(temp.value).toBe('0.5')
+    fireEvent.blur(temp)
+    expect(useApp.getState().settings.temperature).toBe(0.5)
+
+    fireEvent.change(temp, { target: { value: '9' } })
+    fireEvent.blur(temp)
+    expect(useApp.getState().settings.temperature).toBe(2) // 夹到上限
+  })
+
   it('手动改地址会写进 settings（不是只改界面）', async () => {
     const user = userEvent.setup()
     render(<SettingsSheet />)

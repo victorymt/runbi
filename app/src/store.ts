@@ -24,7 +24,14 @@ import { makeParagraph, newId, paragraphsFromText, docTitleFromText } from './li
 import { buildFimPrompt, buildPrompt } from './lib/context'
 import { chatConfigError, fimConfigError, streamChat, streamFim } from './lib/ai'
 import { shouldUseFim } from './lib/fim'
-import { CARD_LABEL_MAX, CARD_TEXT_MAX, moveUserCard, pruneStoredContext, userCardsOf } from './lib/context-cards'
+import {
+  CARD_LABEL_MAX,
+  CARD_TEXT_MAX,
+  defaultLabelOf,
+  moveUserCard,
+  pruneStoredContext,
+  userCardsOf,
+} from './lib/context-cards'
 import {
   emptyHistory,
   pushSnapshot,
@@ -35,15 +42,17 @@ import {
   type CaptureMeta,
 } from './lib/history'
 import {
+  AUTO_NEXT_DEFAULT,
+  AUTO_NEXT_MAX,
+  AUTO_PREV_DEFAULT,
+  AUTO_PREV_MAX,
   DEFAULT_SETTINGS,
   deleteDocData,
   loadDoc,
+  loadDocContext,
   loadDocMetas,
   loadOpenTabs,
   loadSettings,
-  AUTO_NEXT_DEFAULT,
-  AUTO_PREV_DEFAULT,
-  loadDocContext,
   saveDoc,
   saveDocContext,
   saveOpenTabs,
@@ -865,11 +874,13 @@ export const useApp = create<AppState>((set, get) => ({
     const excluded = new Set(get().autoExcluded)
     // 自动上下文窗口是可配置的（设置 → 上下文窗口）；脏值/老数据回退到内置默认
     const settings = get().settings
+    // 上界也要夹：updateSettings 不负责清洗，别的入口（导入设置等）写进越界值时
+    // 不能把过量段落塞进预算
     const prevCount = Number.isInteger(settings.autoPrev)
-      ? Math.max(0, settings.autoPrev)
+      ? Math.min(AUTO_PREV_MAX, Math.max(0, settings.autoPrev))
       : AUTO_PREV_DEFAULT
     const nextCount = Number.isInteger(settings.autoNext)
-      ? Math.max(0, settings.autoNext)
+      ? Math.min(AUTO_NEXT_MAX, Math.max(0, settings.autoNext))
       : AUTO_NEXT_DEFAULT
     const auto: ContextCard[] = []
     const push = (i: number, role: string) => {
@@ -922,9 +933,11 @@ export const useApp = create<AppState>((set, get) => ({
 
   addNoteToContext: (text, label) => {
     // 入口就按卡片上限截断：读回时 normalizeStoredContext 也会截断，
-    // 写入口不截会让「超长内容刷新后变短」看起来像丢数据
-    const t = text.trim().slice(0, CARD_TEXT_MAX)
+    // 写入口不截会让「超长内容刷新后变短」看起来像丢数据；截断了要说一声
+    const raw = text.trim()
+    const t = raw.slice(0, CARD_TEXT_MAX)
     if (!t) return
+    if (raw.length > CARD_TEXT_MAX) get().toast('备注太长，已截断到 20000 字', 'info')
     set({
       contextCards: [
         ...get().contextCards,
@@ -947,7 +960,7 @@ export const useApp = create<AppState>((set, get) => ({
     if (!card || card.source !== 'user') return
     let label = card.label
     if (typeof patch.label === 'string') {
-      label = patch.label.trim().slice(0, CARD_LABEL_MAX) || (card.kind === 'note' ? '备注' : '上下文')
+      label = patch.label.trim().slice(0, CARD_LABEL_MAX) || defaultLabelOf(card.kind)
     }
     let text = card.text
     if (card.kind === 'note' && typeof patch.text === 'string') {

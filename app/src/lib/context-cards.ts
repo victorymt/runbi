@@ -21,10 +21,24 @@ export const CARD_TEXT_MAX = 20000
  */
 export const AUTO_EXCLUDED_MAX = 500
 
+/** 卡片标题的默认值：清空标题（内存态）与读回清洗共用同一套规则，避免两处文案漂移 */
+export function defaultLabelOf(kind: ContextKind): string {
+  return kind === 'note' ? '备注' : '上下文'
+}
+
 const KINDS: ContextKind[] = ['paragraphs', 'document', 'note']
 
 export function emptyStoredContext(): StoredContext {
   return { version: 1, cards: [], autoExcluded: [] }
+}
+
+/**
+ * 排除列表保留「最近的」limit 条：store 是向后追加的，最早排除的在头部。
+ * 丢头部才对（丢尾部会把用户刚删掉的段又放回来）。
+ */
+function cleanExcludedIds(raw: unknown): ID[] {
+  const ids = cleanIds(raw, Number.POSITIVE_INFINITY)
+  return ids.length > AUTO_EXCLUDED_MAX ? ids.slice(-AUTO_EXCLUDED_MAX) : ids
 }
 
 function cleanIds(raw: unknown, limit: number): ID[] {
@@ -53,11 +67,18 @@ function normalizeCard(raw: unknown): ContextCard | null {
   const paragraphIds = cleanIds(r.paragraphIds, CARD_PARAGRAPHS_MAX)
   if (kind === 'note') {
     if (!text.trim()) return null
-    return { id, kind, label: label || '备注', text, source: 'user', enabled: r.enabled !== false }
+    return { id, kind, label: label || defaultLabelOf(kind), text, source: 'user', enabled: r.enabled !== false }
   }
   // 段落类卡片没有段落引用就是一张永远发不出内容的空卡
   if (paragraphIds.length === 0) return null
-  return { id, kind, label: label || '上下文', paragraphIds, source: 'user', enabled: r.enabled !== false }
+  return {
+    id,
+    kind,
+    label: label || defaultLabelOf(kind),
+    paragraphIds,
+    source: 'user',
+    enabled: r.enabled !== false,
+  }
 }
 
 /**
@@ -75,7 +96,7 @@ export function normalizeStoredContext(raw: unknown): StoredContext {
     seen.add(card.id)
     cards.push(card)
   }
-  return { version: 1, cards, autoExcluded: cleanIds(r.autoExcluded, AUTO_EXCLUDED_MAX) }
+  return { version: 1, cards, autoExcluded: cleanExcludedIds(r.autoExcluded) }
 }
 
 /**

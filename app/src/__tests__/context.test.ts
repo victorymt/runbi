@@ -249,6 +249,29 @@ describe('上下文可修改性', () => {
     expect(autos.map((c) => c.paragraphIds?.[0])).toEqual([doc.paragraphs[1].id, doc.paragraphs[2].id])
   })
 
+  it('设置里被写入越界窗口时，重建也按上限夹取', async () => {
+    const doc = docWith(Array.from({ length: 20 }, (_, i) => `第 ${i + 1} 段`))
+    await saveDoc(doc)
+    await state().openDoc(doc.id)
+    // 绕过 updateSettings 的清洗（模拟导入设置 / 别的入口写脏值）
+    useApp.setState({ settings: { ...DEFAULT_SETTINGS, autoPrev: 99, autoNext: 99 } })
+    state().setActiveParagraph(doc.paragraphs[15].id)
+
+    const autos = state().contextCards.filter((c) => c.source === 'auto')
+    const prevAutos = autos.filter((c) => c.label.startsWith('前文'))
+    const nextAutos = autos.filter((c) => c.label.startsWith('后文'))
+    expect(prevAutos).toHaveLength(9) // AUTO_PREV_MAX
+    expect(nextAutos).toHaveLength(4) // 后面只剩 4 段（AUTO_NEXT_MAX=5 但不够）
+  })
+
+  it('超长备注被截断时会给出提示', async () => {
+    const doc = docWith(['A'])
+    await saveDoc(doc)
+    await state().openDoc(doc.id)
+    state().addNoteToContext('长'.repeat(30000), '长备注')
+    expect(state().toasts.some((t) => t.text.includes('已截断'))).toBe(true)
+  })
+
   it('自动上下文窗口可配置（前 2 后 0）', async () => {
     // 目标段放在第 5 段：前 2 段 = 第 3、4 段，和默认前 3（第 2、3、4 段）能区分开
     const doc = docWith(['A', 'B', 'C', 'D', 'E', 'F'])

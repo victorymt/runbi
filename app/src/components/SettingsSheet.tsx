@@ -35,6 +35,10 @@ interface NumberFieldProps {
   value: number
   min: number
   max: number
+  step?: number
+  /** 提交时保留的小数位；不传表示整数 */
+  precision?: number
+  inputMode?: 'numeric' | 'decimal'
   onChange: (value: number) => void
 }
 
@@ -43,7 +47,17 @@ interface NumberFieldProps {
  * 受控 value 会把「清空」立刻回填成旧值，于是「3 改成 0」会变成 30 → 被夹成 9，
  * 输入 12 也会在中途被改成 9。这里只在失焦 / 回车时提交夹取后的结果。
  */
-function NumberField({ id, label, value, min, max, onChange }: NumberFieldProps) {
+function NumberField({
+  id,
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  precision,
+  inputMode = 'numeric',
+  onChange,
+}: NumberFieldProps) {
   const [draft, setDraft] = useState(String(value))
   // 外部（比如恢复设置、调用 updateSettings 夹取后）改了值：同步草稿
   useEffect(() => {
@@ -56,7 +70,9 @@ function NumberField({ id, label, value, min, max, onChange }: NumberFieldProps)
       setDraft(String(value))
       return
     }
-    const clamped = Math.min(max, Math.max(min, Math.round(n)))
+    // 小数字段按精度四舍五入；整数字段直接取整
+    const rounded = precision === undefined ? Math.round(n) : Number(n.toFixed(precision))
+    const clamped = Math.min(max, Math.max(min, rounded))
     setDraft(String(clamped))
     if (clamped !== value) onChange(clamped)
   }
@@ -66,10 +82,10 @@ function NumberField({ id, label, value, min, max, onChange }: NumberFieldProps)
       id={id}
       className="input input--num"
       type="number"
-      inputMode="numeric"
+      inputMode={inputMode}
       min={min}
       max={max}
-      step={1}
+      step={step}
       aria-label={label}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
@@ -168,15 +184,6 @@ export function SettingsSheet() {
       okToast: 'FIM 接口连接成功',
       failPrefix: 'FIM 连接失败',
     })
-  }
-
-  function setNumber(patch: 'temperature' | 'maxTokens' | 'contextWindow', raw: string) {
-    if (raw.trim() === '') return
-    const n = Number(raw)
-    if (!Number.isFinite(n)) return
-    if (patch === 'temperature') updateSettings({ temperature: n })
-    else if (patch === 'maxTokens') updateSettings({ maxTokens: n })
-    else updateSettings({ contextWindow: n })
   }
 
   return (
@@ -412,20 +419,16 @@ export function SettingsSheet() {
           <label className="field-label" htmlFor="st-temp">
             温度 temperature（0–2）
           </label>
-          <input
+          <NumberField
             id="st-temp"
-            className="input"
-            type="number"
-            inputMode="decimal"
+            label="温度 temperature"
+            value={settings.temperature}
             min={0}
             max={2}
             step={0.1}
-            value={settings.temperature}
-            onChange={(e) => setNumber('temperature', e.target.value)}
-            onBlur={(e) => {
-              const n = Number(e.target.value)
-              updateSettings({ temperature: Number.isFinite(n) ? Math.min(2, Math.max(0, n)) : 0.8 })
-            }}
+            precision={2}
+            inputMode="decimal"
+            onChange={(value) => updateSettings({ temperature: value })}
           />
           <div className="field-hint">越低越稳，越高越发散。润色建议 0.6–0.9。</div>
         </div>
@@ -434,19 +437,14 @@ export function SettingsSheet() {
           <label className="field-label" htmlFor="st-maxtok">
             单次最大输出 maxTokens
           </label>
-          <input
+          <NumberField
             id="st-maxtok"
-            className="input"
-            type="number"
-            inputMode="numeric"
-            min={64}
-            step={100}
+            label="单次最大输出 maxTokens"
             value={settings.maxTokens}
-            onChange={(e) => setNumber('maxTokens', e.target.value)}
-            onBlur={(e) => {
-              const n = Number(e.target.value)
-              updateSettings({ maxTokens: Number.isFinite(n) ? Math.min(32768, Math.max(64, Math.round(n))) : 2000 })
-            }}
+            min={64}
+            max={32768}
+            step={100}
+            onChange={(value) => updateSettings({ maxTokens: value })}
           />
         </div>
 
@@ -454,21 +452,14 @@ export function SettingsSheet() {
           <label className="field-label" htmlFor="st-window">
             上下文窗口 contextWindow
           </label>
-          <input
+          <NumberField
             id="st-window"
-            className="input"
-            type="number"
-            inputMode="numeric"
-            min={1000}
-            step={1000}
+            label="上下文窗口 contextWindow"
             value={settings.contextWindow}
-            onChange={(e) => setNumber('contextWindow', e.target.value)}
-            onBlur={(e) => {
-              const n = Number(e.target.value)
-              updateSettings({
-                contextWindow: Number.isFinite(n) ? Math.min(2000000, Math.max(1000, Math.round(n))) : 32000,
-              })
-            }}
+            min={1000}
+            max={2000000}
+            step={1000}
+            onChange={(value) => updateSettings({ contextWindow: value })}
           />
           <div className="field-hint">用来算上下文预算条。不确定就按厂商文档填，8k / 32k / 128k。</div>
         </div>
