@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { useApp } from '../store'
 import type { ID } from '../types'
 
@@ -15,6 +16,13 @@ export function TabBar() {
   const switchTab = useApp((s) => s.switchTab)
   const closeTab = useApp((s) => s.closeTab)
   const backToList = useApp((s) => s.backToList)
+  const activeTabRef = useRef<HTMLDivElement | null>(null)
+
+  // 标签多到溢出时，当前标签可能在视区外：挂载/切换后把它滚进来。
+  // jsdom 没有实现 scrollIntoView，测试里用可选调用兜底。
+  useEffect(() => {
+    activeTabRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [activeDocId, tabIds.length])
 
   if (tabIds.length < 2) return null
 
@@ -33,6 +41,7 @@ export function TabBar() {
           return (
             <div
               key={id}
+              ref={active ? activeTabRef : undefined}
               className={active ? 'tab tab--active' : 'tab'}
               role="tab"
               aria-selected={active}

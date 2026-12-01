@@ -254,7 +254,7 @@ export function Editor(): JSX.Element {
           />
           <div className="doc-meta">
             {chars} 字 · {doc.paragraphs.length} 段
-            {readOnly && <span className="badge" style={{ marginLeft: 8 }}>只读</span>}
+            {readOnly && <span className="badge doc-meta-badge">只读</span>}
           </div>
           <div className="paras">
             {doc.paragraphs.map((p, i) => (

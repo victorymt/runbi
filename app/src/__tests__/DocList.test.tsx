@@ -36,6 +36,12 @@ describe('DocList', () => {
     expect(badge.closest('.doc-row-title')).toBeNull()
     // 不靠内联样式
     expect(badge.getAttribute('style')).toBeNull()
+    // 可访问名只由标题构成，字数额外走 aria-describedby，读屏不会把元信息读进标题
+    const openBtn = badge.closest('.doc-row')?.querySelector('.doc-row-open') as HTMLButtonElement
+    expect(openBtn.getAttribute('aria-label')).toBeNull()
+    const describedBy = openBtn.getAttribute('aria-describedby')
+    expect(describedBy).toBeTruthy()
+    expect(document.getElementById(describedBy!)?.textContent).toContain('字')
   })
 
   it('没有打开的文档时不显示徽标', () => {

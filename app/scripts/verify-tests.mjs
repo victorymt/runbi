@@ -82,20 +82,20 @@ const MUTATIONS = [
   {
     name: '「已打开」徽标与可省略的标题分开',
     file: 'src/components/DocList.tsx',
-    search: `                      <span className="doc-row-title">{meta.title}</span>
-                      <span className="doc-row-meta">
-                        {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
-                      </span>
-                    </button>
-                    {openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}`,
-    replace: `                      <span className="doc-row-title">
-                        {meta.title}
-                        {openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}
-                      </span>
-                      <span className="doc-row-meta">
-                        {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
-                      </span>
-                    </button>`,
+    search: `                        <span className="doc-row-title">{meta.title}</span>
+                        <span className="doc-row-meta" id={metaId}>
+                          {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
+                        </span>
+                      </button>
+                      {openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}`,
+    replace: `                        <span className="doc-row-title">
+                          {meta.title}
+                          {openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}
+                        </span>
+                        <span className="doc-row-meta" id={metaId}>
+                          {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
+                        </span>
+                      </button>`,
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/DocList.test.tsx'] },
   },
   {
@@ -516,6 +516,13 @@ const MUTATIONS = [
     search: '      if (!menuRef.current?.contains(document.activeElement)) return',
     replace: '      // 变异：无条件抢方向键',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/EditorHistory.test.tsx'] },
+  },
+  {
+    name: '标签溢出时当前标签滚进视区',
+    file: 'src/components/TabBar.tsx',
+    search: "    activeTabRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })",
+    replace: '    // 变异：不滚动当前标签',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/TabBar.test.tsx'] },
   },
   {
     name: '⋯ 菜单打开后聚焦第一项',

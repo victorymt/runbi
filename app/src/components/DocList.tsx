@@ -98,29 +98,33 @@ export function DocList() {
                 <p className="kicker">{docMetas.length} 篇</p>
               </div>
               <ul className="doc-rows">
-                {docMetas.map((meta) => (
-                  <li key={meta.id} className="doc-row">
-                    <button
-                      type="button"
-                      className="doc-row-open"
-                      onClick={() => handleOpen(meta)}
-                    >
-                      <span className="doc-row-title">{meta.title}</span>
-                      <span className="doc-row-meta">
-                        {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
-                      </span>
-                    </button>
-                    {openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}
-                    <button
-                      type="button"
-                      className="doc-row-delete"
-                      aria-label={`删除《${meta.title}》`}
-                      onClick={() => void handleDelete(meta)}
-                    >
-                      删除
-                    </button>
-                  </li>
-                ))}
+                {docMetas.map((meta) => {
+                  const metaId = `doc-meta-${meta.id}`
+                  return (
+                    <li key={meta.id} className="doc-row">
+                      <button
+                        type="button"
+                        className="doc-row-open"
+                        aria-describedby={metaId}
+                        onClick={() => handleOpen(meta)}
+                      >
+                        <span className="doc-row-title">{meta.title}</span>
+                        <span className="doc-row-meta" id={metaId}>
+                          {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
+                        </span>
+                      </button>
+                      {openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}
+                      <button
+                        type="button"
+                        className="doc-row-delete"
+                        aria-label={`删除《${meta.title}》`}
+                        onClick={() => void handleDelete(meta)}
+                      >
+                        删除
+                      </button>
+                    </li>
+                  )
+                })}
               </ul>
             </section>
           )}

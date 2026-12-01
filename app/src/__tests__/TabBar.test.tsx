@@ -4,7 +4,7 @@
 
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabBar } from '../components/TabBar'
 import { useApp } from '../store'
 import type { Doc } from '../types'
@@ -35,6 +35,25 @@ function seedTabs(docs: Doc[]): void {
 describe('TabBar', () => {
   beforeEach(() => {
     seedState()
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('标签溢出时把当前标签滚进视区', async () => {
+    const scrollIntoView = vi.fn()
+    // jsdom 没实现 scrollIntoView，这里补一个 spy 断言真的调用了
+    Element.prototype.scrollIntoView = scrollIntoView
+    const user = userEvent.setup()
+    const docs = [docTitle('甲'), docTitle('乙'), docTitle('丙')]
+    seedTabs(docs)
+    render(<TabBar />)
+    expect(scrollIntoView).toHaveBeenCalled()
+
+    scrollIntoView.mockClear()
+    // 切到另一个标签也应当把它滚进视区
+    await user.click(screen.getByRole('tab', { name: /乙/ }))
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
   })
 
   it('只开了一篇时不显示标签栏（顶部标题已经够用）', () => {

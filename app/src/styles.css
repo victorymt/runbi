@@ -130,6 +130,7 @@ select {
   height: var(--tap);
   overflow-x: auto;
   overflow-y: hidden;
+  scroll-padding-inline: 12px;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
@@ -305,6 +306,10 @@ select {
   letter-spacing: -0.01em;
   padding: 22px 0 8px;
   outline: none;
+}
+
+.doc-meta-badge {
+  margin-left: 8px;
 }
 
 .doc-meta {
@@ -829,7 +834,8 @@ select {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 14px 20px 8px;
+  padding: 14px 20px 10px;
+  border-bottom: 1px solid var(--line);
 }
 
 .sheet-title {
@@ -1602,4 +1608,17 @@ select {
   font: 400 11px/1.7 var(--mono);
   letter-spacing: 0.04em;
   color: var(--muted);
+}
+
+
+/* ---------------- 焦点可见性 ---------------- */
+/* 键盘用户的焦点环统一成 1px 强调色，不再用浏览器默认的黑色粗框 */
+:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tab:focus-visible,
+.menu-item:focus-visible {
+  outline-offset: -2px;
 }
