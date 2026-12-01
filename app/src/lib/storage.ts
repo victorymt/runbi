@@ -39,14 +39,13 @@ function pickString(v: unknown, fallback: string): string {
 }
 
 function pickNumber(v: unknown, fallback: number): number {
-  const n = Number(v)
-  return Number.isFinite(n) ? n : fallback
+  // 不用 Number(v)：null / '' / false / [] 都会被转成 0，温度和预算会静默变成 0
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback
 }
 
-/** token 数必须是正整数：负数 / 0 / 小数都会让请求参数非法，直接回退默认值 */
+/** token 数必须是正整数：非 number / 负数 / 0 都会让请求参数非法，直接回退默认值 */
 function pickPositiveInt(v: unknown, fallback: number): number {
-  const n = Number(v)
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback
+  return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : fallback
 }
 
 /**

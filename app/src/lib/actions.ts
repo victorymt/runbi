@@ -113,7 +113,12 @@ export function normalizeActions(raw: unknown): ActionMeta[] {
       typeof a.instruction === 'string' ? a.instruction.trim().slice(0, INSTRUCTION_MAX) : (builtin?.instruction ?? '')
     const systemExtra =
       typeof a.systemExtra === 'string' ? a.systemExtra.trim().slice(0, SYSTEM_EXTRA_MAX) : (builtin?.systemExtra ?? '')
-    const defaultMode: ApplyMode = a.defaultMode === 'append' ? 'append' : 'replace'
+    // 老版本数据可能没有 defaultMode：内置动作要回退到自己的默认，不能一律当 replace，
+    // 否则「续写」会变成「替换本段」，FIM 也会被 useFim 的 append 门控静默关掉。
+    const defaultMode: ApplyMode =
+      a.defaultMode === 'append' || (a.defaultMode === undefined && builtin?.defaultMode === 'append')
+        ? 'append'
+        : 'replace'
     out.push({
       id,
       label,

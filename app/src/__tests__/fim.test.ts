@@ -196,8 +196,9 @@ describe('FIM 补全链路', () => {
       baseUrl: null,
       apiKey: 123,
       model: { x: 1 },
-      temperature: 'hot',
-      maxTokens: -5,
+      // null 不能被 Number() 转成 0（否则温度静默变成确定性采样）
+      temperature: null,
+      maxTokens: '5000',
       contextWindow: 0,
       systemPrompt: 42,
       actions: 'bad',

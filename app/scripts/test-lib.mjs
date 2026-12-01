@@ -1653,6 +1653,28 @@ test('fim: 结构化参数错误（unsupported_value / param=temperature）不�
   }
 })
 
+test('fim: 结构化错误里 param 就是 model（code=invalid_value）时仍按模型名错误处理', async () => {
+  stubFetch(() =>
+    jsonResponse(
+      {
+        error: {
+          message: 'Invalid value for parameter model',
+          code: 'invalid_value',
+          param: 'model',
+          type: 'invalid_request_error',
+        },
+      },
+      400,
+    ),
+  )
+  try {
+    const events = await runFim()
+    eq(events.errors[0].kind, 'model')
+  } finally {
+    restoreFetch()
+  }
+})
+
 test('fim: 400 且提到 model 时提示 FIM 模型名', async () => {
   stubFetch(() => jsonResponse({ error: { message: 'Model Not Exist: deepseek-chat' } }, 400))
   try {
@@ -1741,8 +1763,10 @@ test('fim: testFimConnection 配置缺失时不发请求', async () => {
 // ============================================================
 
 test('actions: useFim 随动作一起保存，老数据回退到内置默认', () => {
-  // 老数据里已有 defaultMode，只是没有 useFim：回退到内置「续写」的默认（true）
-  const migrated = normalizeActions([{ id: 'continue', label: '续写', defaultMode: 'append' }])
+  // 老版本存下的内置动作可能连 defaultMode 都没有：要回退到内置默认（续写=append），
+  // 否则它会被当成 replace，模式变了、useFim 也被静默归零。
+  const migrated = normalizeActions([{ id: 'continue', label: '续写' }])
+  eq(migrated[0].defaultMode, 'append')
   eq(migrated[0].useFim, true)
   const custom = normalizeActions([{ id: 'x1', label: '自定义', instruction: '改写' }])
   eq(custom[0].useFim, false)

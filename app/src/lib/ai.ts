@@ -140,7 +140,6 @@ function streamBrokenError(e: unknown): AiErrorInfo {
 /** 把 HTTP 状态码 + 响应体翻译成用户能照着操作的提示 */
 function classifyHttpError(status: number, bodyText: string): AiErrorInfo {
   const detail = (bodyText || `HTTP ${status}`).slice(0, 800)
-  const lower = detail.toLowerCase()
 
   if (status === 401 || status === 403) {
     return {
@@ -206,9 +205,11 @@ function classifyHttpError(status: number, bodyText: string): AiErrorInfo {
  * 没有才退回整串启发式。
  */
 function isModelNameError(bodyText: string): boolean {
-  // 明确「不支持这个参数」的结构化标记优先于 model 字样（suffix/prompt/temperature 都是参数）
+  // 明确「不支持这个参数」的结构化标记优先于 model 字样（suffix/prompt/temperature 都是参数）。
+  // 但 param 本身就是 model 时，哪怕 code 是 invalid_value，也确实是模型名的问题。
   const structured = (bodyText.match(/"(?:code|param|type)"\s*:\s*"([^"]*)"/g) ?? []).join(' ').toLowerCase()
   if (structured) {
+    if (/param"\s*:\s*"model"/.test(structured)) return true
     if (/unsupported_parameter|unsupported_value|invalid_value|suffix|prompt/.test(structured)) return false
     if (/model_not_found|model_name|invalid_model|unknown_model/.test(structured)) return true
   }
@@ -226,7 +227,6 @@ function isModelNameError(bodyText: string): boolean {
  */
 function classifyFimHttpError(status: number, bodyText: string): AiErrorInfo {
   const detail = (bodyText || `HTTP ${status}`).slice(0, 800)
-  const lower = detail.toLowerCase()
 
   if (status === 401 || status === 403) {
     return {

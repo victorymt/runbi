@@ -148,6 +148,37 @@ const MUTATIONS = [
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
+    name: 'param=model 时优先按模型名错误处理',
+    file: 'src/lib/ai.ts',
+    search: '    if (/param"\\s*:\\s*"model"/.test(structured)) return true',
+    replace: '    // 变异：忽略 param=model',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '老数据缺 defaultMode 时继承内置动作的默认模式',
+    file: 'src/lib/actions.ts',
+    search:
+      "      a.defaultMode === 'append' || (a.defaultMode === undefined && builtin?.defaultMode === 'append')",
+    replace: "      a.defaultMode === 'append'",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '内置动作的 useFim 默认值能迁移到老数据',
+    file: 'src/lib/actions.ts',
+    search:
+      "      useFim: defaultMode === 'append' && (typeof a.useFim === 'boolean' ? a.useFim : builtin?.useFim === true),",
+    replace:
+      "      useFim: defaultMode === 'append' && typeof a.useFim === 'boolean' && a.useFim,",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'temperature 只接受真正的 number（null 不能变 0）',
+    file: 'src/lib/storage.ts',
+    search: "  return typeof v === 'number' && Number.isFinite(v) ? v : fallback",
+    replace: '  const n = Number(v)\n  return Number.isFinite(n) ? n : fallback',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/fim.test.ts'] },
+  },
+  {
     name: '结构化参数错误（unsupported_value）不误判模型名',
     file: 'src/lib/ai.ts',
     search:
@@ -206,7 +237,7 @@ const MUTATIONS = [
     search:
       "  if (status === 400 || status === 422) {\n    if (isModelNameError(detail)) {\n      return {\n        kind: 'model',\n        message: 'FIM 模型名不对（400）。",
     replace:
-      "  if (status === 400 || status === 422) {\n    if (/model/.test(detail)) {\n      return {\n        kind: 'model',\n        message: 'FIM 模型名不对（400）。",
+      "  if (status === 400 || status === 422) {\n    if (/model/i.test(detail)) {\n      return {\n        kind: 'model',\n        message: 'FIM 模型名不对（400）。",
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
