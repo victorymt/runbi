@@ -15,6 +15,7 @@ import type {
   Paragraph,
 } from '../types'
 import { CUSTOM_ACTION, actionMeta } from './actions.ts'
+import { defaultLabelOf } from './context-cards.ts'
 import { MESSAGE_OVERHEAD_TOKENS, estimateTokens } from './token.ts'
 
 /** 续写/改写时，最多带几段「后文」供衔接（导出给测试引用，避免两边各抄一份） */
@@ -183,7 +184,7 @@ function prepare(input: BuildPromptInput): Prepared {
     }
     const content = cardText(card, byId)
     if (!content) continue
-    const label = (card.label ?? '').trim() || (card.kind === 'note' ? '备注' : '上下文')
+    const label = (card.label ?? '').trim() || defaultLabelOf(card.kind)
     cards.push({
       card,
       label,
@@ -420,7 +421,7 @@ export function buildFimPrompt(input: BuildPromptInput): BuiltFimPrompt {
   const looseLabels: string[] = []
   for (const card of input.contextCards ?? []) {
     if (card.enabled === false) continue
-    const label = (card.label ?? '').trim() || (card.kind === 'note' ? '备注' : '上下文')
+    const label = (card.label ?? '').trim() || defaultLabelOf(card.kind)
     const ownIds = card.paragraphIds ?? []
     const ids = ownIds.filter((id) => id !== input.target?.id)
     // 只覆盖目标段落的卡片：目标段落本来就是前文尾部，已经发送，不能报「已省略」
@@ -457,7 +458,7 @@ export function buildFimPrompt(input: BuildPromptInput): BuiltFimPrompt {
   // 被省略的段落类上下文：既不在紧邻前文里，也不在后文里
   for (const [id, card] of covered) {
     if (usedIds.has(id) || suffixIds.has(id)) continue
-    const label = (card.label ?? '').trim() || '上下文'
+    const label = (card.label ?? '').trim() || defaultLabelOf(card.kind)
     if (!looseLabels.includes(label)) looseLabels.push(label)
   }
   if (noteLabels.length > 0) {

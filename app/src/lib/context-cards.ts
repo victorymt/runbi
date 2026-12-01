@@ -37,8 +37,10 @@ export function emptyStoredContext(): StoredContext {
  * 丢头部才对（丢尾部会把用户刚删掉的段又放回来）。
  */
 function cleanExcludedIds(raw: unknown): ID[] {
-  const ids = cleanIds(raw, Number.POSITIVE_INFINITY)
-  return ids.length > AUTO_EXCLUDED_MAX ? ids.slice(-AUTO_EXCLUDED_MAX) : ids
+  if (!Array.isArray(raw)) return []
+  // 倒序去重 + 截断再翻回来：cleanIds 保留「首次出现」，倒序才能留下最近排除的条目。
+  // 直接正序去重 + slice(-N) 会先保留头部老记录、再把它剪掉，最近排除的段反而回来了。
+  return cleanIds(raw.slice().reverse(), AUTO_EXCLUDED_MAX).reverse()
 }
 
 function cleanIds(raw: unknown, limit: number): ID[] {

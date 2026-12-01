@@ -235,6 +235,18 @@ describe('上下文可修改性', () => {
     // 非整数 / 字符串类型不当真，回退默认值（3 / 1）
     expect(loaded2.autoPrev).toBe(3)
     expect(loaded2.autoNext).toBe(1)
+
+    // 其余数值设置读回时也要夹：越界值不能原样进入请求参数
+    await set('runbi:settings', {
+      ...DEFAULT_SETTINGS,
+      temperature: 9,
+      maxTokens: 99999999,
+      contextWindow: 5,
+    })
+    const loaded3 = await loadSettings()
+    expect(loaded3.temperature).toBe(2)
+    expect(loaded3.maxTokens).toBe(32768)
+    expect(loaded3.contextWindow).toBe(1000)
   })
 
   it('改自动窗口设置后当前段落的自动卡立即按新窗口重建', async () => {
@@ -249,8 +261,9 @@ describe('上下文可修改性', () => {
     expect(autos.map((c) => c.paragraphIds?.[0])).toEqual([doc.paragraphs[1].id, doc.paragraphs[2].id])
   })
 
-  it('设置里被写入越界窗口时，重建也按上限夹取', async () => {
-    const doc = docWith(Array.from({ length: 20 }, (_, i) => `第 ${i + 1} 段`))
+  it('设置里被写入越界窗口时，重建也按上限夹取（前后两侧）', async () => {
+    // 30 段、目标在第 16 段：前后都足够长，能真正测到上界夹取
+    const doc = docWith(Array.from({ length: 30 }, (_, i) => `第 ${i + 1} 段`))
     await saveDoc(doc)
     await state().openDoc(doc.id)
     // 绕过 updateSettings 的清洗（模拟导入设置 / 别的入口写脏值）
@@ -261,7 +274,7 @@ describe('上下文可修改性', () => {
     const prevAutos = autos.filter((c) => c.label.startsWith('前文'))
     const nextAutos = autos.filter((c) => c.label.startsWith('后文'))
     expect(prevAutos).toHaveLength(9) // AUTO_PREV_MAX
-    expect(nextAutos).toHaveLength(4) // 后面只剩 4 段（AUTO_NEXT_MAX=5 但不够）
+    expect(nextAutos).toHaveLength(5) // AUTO_NEXT_MAX
   })
 
   it('超长备注被截断时会给出提示', async () => {

@@ -19,6 +19,14 @@ export const AUTO_PREV_MAX = 9
 export const AUTO_NEXT_DEFAULT = 1
 export const AUTO_NEXT_MAX = 5
 
+/** 其余数值设置的边界：设置面板与读回清洗共用，避免「输入框允许填、保存时被夹回」的不一致 */
+export const TEMPERATURE_MIN = 0
+export const TEMPERATURE_MAX = 2
+export const MAX_TOKENS_MIN = 64
+export const MAX_TOKENS_MAX = 32768
+export const CONTEXT_WINDOW_MIN = 1000
+export const CONTEXT_WINDOW_MAX = 2000000
+
 export const DEFAULT_SETTINGS: AiSettings = {
   baseUrl: '',
   apiKey: '',
@@ -51,14 +59,16 @@ function pickString(v: unknown, fallback: string): string {
   return typeof v === 'string' ? v : fallback
 }
 
-function pickNumber(v: unknown, fallback: number): number {
-  // 不用 Number(v)：null / '' / false / [] 都会被转成 0，温度和预算会静默变成 0
-  return typeof v === 'number' && Number.isFinite(v) ? v : fallback
+/** 浮点区间配置（温度）：非 number 回退默认值，越界夹到区间内 */
+function pickFloatRange(v: unknown, fallback: number, min: number, max: number): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback
+  return Math.min(max, Math.max(min, v))
 }
 
-/** token 数必须是正整数：非 number / 负数 / 0 都会让请求参数非法，直接回退默认值 */
-function pickPositiveInt(v: unknown, fallback: number): number {
-  return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : fallback
+/** token 类整数：0 / 负数 / 非整数（含字符串）一律回退默认值；合法值夹到区间内 */
+function pickBoundedInt(v: unknown, fallback: number, min: number, max: number): number {
+  if (typeof v !== 'number' || !Number.isInteger(v) || v <= 0) return fallback
+  return Math.min(max, Math.max(min, v))
 }
 
 /** 0 也合法的整数配置（自动上下文窗口）：越界夹到区间内，脏类型回退默认值 */
@@ -81,9 +91,10 @@ function sanitizeSettings(raw: unknown): AiSettings {
     baseUrl: pickString(r.baseUrl, d.baseUrl),
     apiKey: pickString(r.apiKey, d.apiKey),
     model: pickString(r.model, d.model),
-    temperature: Math.min(2, Math.max(0, pickNumber(r.temperature, d.temperature))),
-    maxTokens: pickPositiveInt(r.maxTokens, d.maxTokens),
-    contextWindow: pickPositiveInt(r.contextWindow, d.contextWindow),
+    temperature: pickFloatRange(r.temperature, d.temperature, TEMPERATURE_MIN, TEMPERATURE_MAX),
+    // 读回时也夹一次上下界：导入 / 手改过的越界值不能原样进入后续请求
+    maxTokens: pickBoundedInt(r.maxTokens, d.maxTokens, MAX_TOKENS_MIN, MAX_TOKENS_MAX),
+    contextWindow: pickBoundedInt(r.contextWindow, d.contextWindow, CONTEXT_WINDOW_MIN, CONTEXT_WINDOW_MAX),
     // 自动上下文窗口允许 0（=不自动带），但不能是负数/小数；上限防止把整篇文档塞进预算
     autoPrev: pickRange(r.autoPrev, d.autoPrev, 0, AUTO_PREV_MAX),
     autoNext: pickRange(r.autoNext, d.autoNext, 0, AUTO_NEXT_MAX),

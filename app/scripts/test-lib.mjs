@@ -33,6 +33,7 @@ import {
   testFimConnection,
 } from '../src/lib/ai.ts'
 import {
+  AUTO_EXCLUDED_MAX,
   CARD_LABEL_MAX,
   emptyStoredContext,
   moveUserCard,
@@ -2023,12 +2024,20 @@ test('context-cards: 排除列表有自己的上限，不会因跨段落累积�
   eq(normalized.autoExcluded.length, 60)
   eq(normalized.autoExcluded[59], 'p59')
 
-  // 独立上限本身：501 条截到 500，且保留「最近排除的」（store 是向后追加的）
-  const many = Array.from({ length: 501 }, (_, i) => `q${i}`)
+  // 独立上限本身：超出 1 条应截到上限，且保留「最近排除的」（store 是向后追加的）
+  const many = Array.from({ length: AUTO_EXCLUDED_MAX + 1 }, (_, i) => `q${i}`)
   const capped = normalizeStoredContext({ cards: [], autoExcluded: many }).autoExcluded
-  eq(capped.length, 500)
+  eq(capped.length, AUTO_EXCLUDED_MAX)
   eq(capped[0], 'q1')
-  eq(capped[capped.length - 1], 'q500')
+  eq(capped[capped.length - 1], `q${AUTO_EXCLUDED_MAX}`)
+})
+
+test('context-cards: 排除列表里重复 id 保留最近一次（去重方向不能反）', () => {
+  // 同一个 id 出现在头部（老记录）和尾部（最近一次排除）：应保留尾部这次
+  const excluded = ['dup', ...Array.from({ length: AUTO_EXCLUDED_MAX - 2 }, (_, i) => `a${i}`), 'dup']
+  const normalized = normalizeStoredContext({ cards: [], autoExcluded: excluded })
+  eq(normalized.autoExcluded.length, AUTO_EXCLUDED_MAX - 1)
+  eq(normalized.autoExcluded[normalized.autoExcluded.length - 1], 'dup')
 })
 
 test('context-cards: 持久化只取手动卡', () => {

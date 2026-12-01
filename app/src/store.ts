@@ -937,7 +937,7 @@ export const useApp = create<AppState>((set, get) => ({
     const raw = text.trim()
     const t = raw.slice(0, CARD_TEXT_MAX)
     if (!t) return
-    if (raw.length > CARD_TEXT_MAX) get().toast('备注太长，已截断到 20000 字', 'info')
+    if (raw.length > CARD_TEXT_MAX) get().toast(`备注太长，已截断到 ${CARD_TEXT_MAX} 字`, 'info')
     set({
       contextCards: [
         ...get().contextCards,

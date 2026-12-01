@@ -174,8 +174,10 @@ const MUTATIONS = [
   {
     name: 'temperature 只接受真正的 number（null 不能变 0）',
     file: 'src/lib/storage.ts',
-    search: "  return typeof v === 'number' && Number.isFinite(v) ? v : fallback",
-    replace: '  const n = Number(v)\n  return Number.isFinite(n) ? n : fallback',
+    search:
+      '  if (typeof v !== \'number\' || !Number.isFinite(v)) return fallback\n  return Math.min(max, Math.max(min, v))',
+    replace:
+      '  const n = Number(v)\n  if (!Number.isFinite(n)) return fallback\n  return Math.min(max, Math.max(min, n))',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/fim.test.ts'] },
   },
   {
@@ -619,11 +621,25 @@ const MUTATIONS = [
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
-    name: '排除列表超上限时保留「最近」的条目',
+    name: '排除列表去重也保留最近一次（倒序去重）',
     file: 'src/lib/context-cards.ts',
-    search: '  return ids.length > AUTO_EXCLUDED_MAX ? ids.slice(-AUTO_EXCLUDED_MAX) : ids',
-    replace: '  return ids.length > AUTO_EXCLUDED_MAX ? ids.slice(0, AUTO_EXCLUDED_MAX) : ids',
+    search: '  return cleanIds(raw.slice().reverse(), AUTO_EXCLUDED_MAX).reverse()',
+    replace: '  return cleanIds(raw, AUTO_EXCLUDED_MAX)',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '重建自动上下文时也夹住窗口上界（后文）',
+    file: 'src/store.ts',
+    search: '      ? Math.min(AUTO_NEXT_MAX, Math.max(0, settings.autoNext))',
+    replace: '      ? Math.max(0, settings.autoNext)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
+  },
+  {
+    name: '读回设置时夹住 maxTokens / contextWindow 边界',
+    file: 'src/lib/storage.ts',
+    search: '    maxTokens: pickBoundedInt(r.maxTokens, d.maxTokens, MAX_TOKENS_MIN, MAX_TOKENS_MAX),',
+    replace: '    maxTokens: r.maxTokens as number,',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
   },
   {
     name: '卡片默认标题按类型区分',
@@ -642,7 +658,8 @@ const MUTATIONS = [
   {
     name: '超长备注被截断时提示用户',
     file: 'src/store.ts',
-    search: "    if (raw.length > CARD_TEXT_MAX) get().toast('备注太长，已截断到 20000 字', 'info')",
+    search:
+      "    if (raw.length > CARD_TEXT_MAX) get().toast(`备注太长，已截断到 ${CARD_TEXT_MAX} 字`, 'info')",
     replace: '    // 变异：截断但不提示',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
   },

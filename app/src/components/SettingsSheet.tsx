@@ -1,6 +1,16 @@
 import { useEffect, useState } from 'react'
 import { useApp } from '../store'
-import { AUTO_NEXT_MAX, AUTO_PREV_MAX, PROVIDER_PRESETS } from '../lib/storage'
+import {
+  AUTO_NEXT_MAX,
+  AUTO_PREV_MAX,
+  CONTEXT_WINDOW_MAX,
+  CONTEXT_WINDOW_MIN,
+  MAX_TOKENS_MAX,
+  MAX_TOKENS_MIN,
+  PROVIDER_PRESETS,
+  TEMPERATURE_MAX,
+  TEMPERATURE_MIN,
+} from '../lib/storage'
 import { testConnection, testFimConnection } from '../lib/ai'
 import { DEEPSEEK_FIM_ENDPOINT, DEEPSEEK_FIM_MODEL, fimModelOf, isFimActive } from '../lib/fim'
 import { DEFAULT_SYSTEM_PROMPT } from '../lib/context'
@@ -39,6 +49,8 @@ interface NumberFieldProps {
   /** 提交时保留的小数位；不传表示整数 */
   precision?: number
   inputMode?: 'numeric' | 'decimal'
+  /** 大数值（maxTokens / contextWindow）需要更宽的输入框，否则数字会被裁切 */
+  wide?: boolean
   onChange: (value: number) => void
 }
 
@@ -56,6 +68,7 @@ function NumberField({
   step = 1,
   precision,
   inputMode = 'numeric',
+  wide = false,
   onChange,
 }: NumberFieldProps) {
   const [draft, setDraft] = useState(String(value))
@@ -80,7 +93,7 @@ function NumberField({
   return (
     <input
       id={id}
-      className="input input--num"
+      className={wide ? 'input input--num-wide' : 'input input--num'}
       type="number"
       inputMode={inputMode}
       min={min}
@@ -423,10 +436,10 @@ export function SettingsSheet() {
             id="st-temp"
             label="温度 temperature"
             value={settings.temperature}
-            min={0}
-            max={2}
+            min={TEMPERATURE_MIN}
+            max={TEMPERATURE_MAX}
             step={0.1}
-            precision={2}
+            precision={1}
             inputMode="decimal"
             onChange={(value) => updateSettings({ temperature: value })}
           />
@@ -441,9 +454,10 @@ export function SettingsSheet() {
             id="st-maxtok"
             label="单次最大输出 maxTokens"
             value={settings.maxTokens}
-            min={64}
-            max={32768}
+            min={MAX_TOKENS_MIN}
+            max={MAX_TOKENS_MAX}
             step={100}
+            wide
             onChange={(value) => updateSettings({ maxTokens: value })}
           />
         </div>
@@ -456,9 +470,10 @@ export function SettingsSheet() {
             id="st-window"
             label="上下文窗口 contextWindow"
             value={settings.contextWindow}
-            min={1000}
-            max={2000000}
+            min={CONTEXT_WINDOW_MIN}
+            max={CONTEXT_WINDOW_MAX}
             step={1000}
+            wide
             onChange={(value) => updateSettings({ contextWindow: value })}
           />
           <div className="field-hint">用来算上下文预算条。不确定就按厂商文档填，8k / 32k / 128k。</div>

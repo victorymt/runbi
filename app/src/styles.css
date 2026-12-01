@@ -654,6 +654,11 @@ select {
   width: 80px;
 }
 
+/* contextWindow 最大 7 位数：80px 放不下，单独给一个宽变体 */
+.input--num-wide {
+  width: 140px;
+}
+
 .card-tools {
   display: flex;
   align-items: center;
