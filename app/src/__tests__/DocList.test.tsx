@@ -41,7 +41,10 @@ describe('DocList', () => {
     expect(openBtn.getAttribute('aria-label')).toBeNull()
     const describedBy = openBtn.getAttribute('aria-describedby')
     expect(describedBy).toBeTruthy()
-    expect(document.getElementById(describedBy!)?.textContent).toContain('字')
+    const metaEl = document.getElementById(describedBy!)
+    expect(metaEl?.textContent).toContain('字')
+    // 描述节点必须对名称计算隐藏，否则读屏会把字数重复读进标题
+    expect(metaEl?.getAttribute('aria-hidden')).toBe('true')
   })
 
   it('没有打开的文档时不显示徽标', () => {

@@ -80,10 +80,18 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/TabBar.test.tsx'] },
   },
   {
+    name: '文档行元信息对可访问名隐藏（避免重复朗读）',
+    file: 'src/components/DocList.tsx',
+    search: 'id={metaId} aria-hidden="true"',
+    replace: 'id={metaId}',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/DocList.test.tsx'] },
+  },
+  {
     name: '「已打开」徽标与可省略的标题分开',
     file: 'src/components/DocList.tsx',
     search: `                        <span className="doc-row-title">{meta.title}</span>
-                        <span className="doc-row-meta" id={metaId}>
+                        {/* 描述节点对名称计算隐藏：aria-describedby 仍会读它，但不会重复进标题 */}
+                        <span className="doc-row-meta" id={metaId} aria-hidden="true">
                           {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
                         </span>
                       </button>
@@ -92,7 +100,7 @@ const MUTATIONS = [
                           {meta.title}
                           {openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}
                         </span>
-                        <span className="doc-row-meta" id={metaId}>
+                        <span className="doc-row-meta" id={metaId} aria-hidden="true">
                           {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
                         </span>
                       </button>`,

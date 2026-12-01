@@ -1613,7 +1613,8 @@ select {
 
 /* ---------------- 焦点可见性 ---------------- */
 /* 键盘用户的焦点环统一成 1px 强调色，不再用浏览器默认的黑色粗框 */
-:focus-visible {
+/* 用 :where() 把特异性降到 0：输入框等组件自己写的 outline: none 仍然生效 */
+:where(:focus-visible) {
   outline: 1px solid var(--accent);
   outline-offset: 2px;
 }

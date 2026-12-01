@@ -109,7 +109,8 @@ export function DocList() {
                         onClick={() => handleOpen(meta)}
                       >
                         <span className="doc-row-title">{meta.title}</span>
-                        <span className="doc-row-meta" id={metaId}>
+                        {/* 描述节点对名称计算隐藏：aria-describedby 仍会读它，但不会重复进标题 */}
+                        <span className="doc-row-meta" id={metaId} aria-hidden="true">
                           {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
                         </span>
                       </button>
