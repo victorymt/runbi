@@ -7,10 +7,10 @@ import {
   CONTEXT_WINDOW_MIN,
   MAX_TOKENS_MAX,
   MAX_TOKENS_MIN,
-  PROVIDER_PRESETS,
   TEMPERATURE_MAX,
   TEMPERATURE_MIN,
-} from '../lib/storage'
+} from '../lib/limits'
+import { PROVIDER_PRESETS } from '../lib/storage'
 import { testConnection, testFimConnection } from '../lib/ai'
 import { DEEPSEEK_FIM_ENDPOINT, DEEPSEEK_FIM_MODEL, fimModelOf, isFimActive } from '../lib/fim'
 import { DEFAULT_SYSTEM_PROMPT } from '../lib/context'

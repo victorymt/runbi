@@ -635,7 +635,31 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
   },
   {
-    name: '读回设置时夹住 maxTokens / contextWindow 边界',
+    name: '读回设置时夹住 contextWindow 边界',
+    file: 'src/lib/storage.ts',
+    search:
+      '    contextWindow: pickBoundedInt(r.contextWindow, d.contextWindow, CONTEXT_WINDOW_MIN, CONTEXT_WINDOW_MAX),',
+    replace: '    contextWindow: r.contextWindow as number,',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
+  },
+  {
+    name: '请求体 temperature 用共享边界夹取',
+    file: 'src/lib/ai.ts',
+    search:
+      '  return Math.min(TEMPERATURE_MAX, Math.max(TEMPERATURE_MIN, rawTemp))',
+    replace: '  return rawTemp',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '请求体 max_tokens 用共享边界夹取',
+    file: 'src/lib/ai.ts',
+    search:
+      '  return Math.min(MAX_TOKENS_MAX, Math.max(MAX_TOKENS_MIN, Math.floor(rawMax)))',
+    replace: '  return Math.floor(rawMax)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '读回设置时夹住 maxTokens 边界',
     file: 'src/lib/storage.ts',
     search: '    maxTokens: pickBoundedInt(r.maxTokens, d.maxTokens, MAX_TOKENS_MIN, MAX_TOKENS_MAX),',
     replace: '    maxTokens: r.maxTokens as number,',

@@ -8,11 +8,17 @@
 // 错误必须分类到可操作的中文提示（CORS / Key / 地址 / 模型 / 限流 / 服务端）。
 // ============================================================
 
+import {
+  MAX_TOKENS_DEFAULT,
+  MAX_TOKENS_MAX,
+  MAX_TOKENS_MIN,
+  TEMPERATURE_DEFAULT,
+  TEMPERATURE_MAX,
+  TEMPERATURE_MIN,
+} from './limits.ts'
 import type { AiErrorInfo, AiSettings, FimStreamOptions, StreamOptions } from '../types'
 import { DEEPSEEK_FIM_ENDPOINT, FIM_MAX_TOKENS, fimModelOf, isFimActive } from './fim.ts'
 
-const DEFAULT_MAX_TOKENS = 2000
-const DEFAULT_TEMPERATURE = 0.8
 /** 「测试连接」的超时：厂商/中转不响应时不能让设置页一直转圈 */
 const TEST_TIMEOUT_MS = 15000
 
@@ -298,12 +304,14 @@ function headersOf(apiKey: string): Record<string, string> {
 /** temperature 和 max_tokens 的清洗两套请求共用，避免 FIM 和 chat 的取值规则各走各的 */
 function temperatureOf(settings: AiSettings): number {
   const rawTemp = Number(settings.temperature)
-  return Number.isFinite(rawTemp) ? Math.min(2, Math.max(0, rawTemp)) : DEFAULT_TEMPERATURE
+  if (!Number.isFinite(rawTemp)) return TEMPERATURE_DEFAULT
+  return Math.min(TEMPERATURE_MAX, Math.max(TEMPERATURE_MIN, rawTemp))
 }
 
 function maxTokensOf(settings: AiSettings): number {
   const rawMax = Number(settings.maxTokens)
-  return Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : DEFAULT_MAX_TOKENS
+  if (!Number.isFinite(rawMax) || rawMax <= 0) return MAX_TOKENS_DEFAULT
+  return Math.min(MAX_TOKENS_MAX, Math.max(MAX_TOKENS_MIN, Math.floor(rawMax)))
 }
 
 function requestBody(settings: AiSettings, messages: StreamOptions['messages'], stream: boolean): Record<string, unknown> {

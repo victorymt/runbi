@@ -2,6 +2,21 @@ import { get, set, del } from 'idb-keyval'
 import type { AiSettings, Doc, DocMeta, ID, StoredContext } from '../types'
 import { DEFAULT_ACTIONS, normalizeActions } from './actions.ts'
 import { normalizeStoredContext } from './context-cards.ts'
+import {
+  AUTO_NEXT_DEFAULT,
+  AUTO_NEXT_MAX,
+  AUTO_PREV_DEFAULT,
+  AUTO_PREV_MAX,
+  CONTEXT_WINDOW_DEFAULT,
+  CONTEXT_WINDOW_MAX,
+  CONTEXT_WINDOW_MIN,
+  MAX_TOKENS_DEFAULT,
+  MAX_TOKENS_MAX,
+  MAX_TOKENS_MIN,
+  TEMPERATURE_DEFAULT,
+  TEMPERATURE_MAX,
+  TEMPERATURE_MIN,
+} from './limits.ts'
 import { EMPTY_FIM, normalizeFim } from './fim.ts'
 
 const K_SETTINGS = 'runbi:settings'
@@ -10,30 +25,13 @@ const K_INDEX = 'runbi:docs:index'
 const docKey = (id: string) => `runbi:doc:${id}`
 const ctxKey = (id: string) => `runbi:doc-context:${id}`
 
-/**
- * 自动上下文窗口的默认值与上限：设置清洗、store 重建、设置面板三处共用这一份，
- * 避免「输入框允许填、保存时被夹回」的不一致。
- */
-export const AUTO_PREV_DEFAULT = 3
-export const AUTO_PREV_MAX = 9
-export const AUTO_NEXT_DEFAULT = 1
-export const AUTO_NEXT_MAX = 5
-
-/** 其余数值设置的边界：设置面板与读回清洗共用，避免「输入框允许填、保存时被夹回」的不一致 */
-export const TEMPERATURE_MIN = 0
-export const TEMPERATURE_MAX = 2
-export const MAX_TOKENS_MIN = 64
-export const MAX_TOKENS_MAX = 32768
-export const CONTEXT_WINDOW_MIN = 1000
-export const CONTEXT_WINDOW_MAX = 2000000
-
 export const DEFAULT_SETTINGS: AiSettings = {
   baseUrl: '',
   apiKey: '',
   model: '',
-  temperature: 0.8,
-  maxTokens: 2000,
-  contextWindow: 32000,
+  temperature: TEMPERATURE_DEFAULT,
+  maxTokens: MAX_TOKENS_DEFAULT,
+  contextWindow: CONTEXT_WINDOW_DEFAULT,
   autoPrev: AUTO_PREV_DEFAULT,
   autoNext: AUTO_NEXT_DEFAULT,
   systemPrompt: '',

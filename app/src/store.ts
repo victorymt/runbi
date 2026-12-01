@@ -46,6 +46,8 @@ import {
   AUTO_NEXT_MAX,
   AUTO_PREV_DEFAULT,
   AUTO_PREV_MAX,
+} from './lib/limits'
+import {
   DEFAULT_SETTINGS,
   deleteDocData,
   loadDoc,

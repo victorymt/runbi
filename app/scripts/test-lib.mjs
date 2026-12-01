@@ -33,6 +33,12 @@ import {
   testFimConnection,
 } from '../src/lib/ai.ts'
 import {
+  MAX_TOKENS_DEFAULT,
+  MAX_TOKENS_MAX,
+  TEMPERATURE_MAX,
+  TEMPERATURE_MIN,
+} from '../src/lib/limits.ts'
+import {
   AUTO_EXCLUDED_MAX,
   CARD_LABEL_MAX,
   emptyStoredContext,
@@ -689,6 +695,25 @@ test('ai: streamChat SSE 流式成功，请求头只有 Content-Type 和 Authori
     eq(body.temperature, 0.8)
     eq(body.max_tokens, 2000)
     eq(body.messages.length, 2)
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('ai: 请求体 temperature / max_tokens 按共享边界夹取', async () => {
+  // 设置页和读回清洗都允许 9 / 999999 这种越界值（只有面板会夹），请求侧必须再夹一次，
+  // 否则某些厂商会直接 400。这里锁住「第二道夹取」用的是同一份边界常量。
+  const calls = stubFetch(() => sseResponse(['data: [DONE]\n\n']))
+  try {
+    await runStream({ settings: settings({ temperature: 9, maxTokens: 999999 }) })
+    const body = JSON.parse(calls[0].init.body)
+    eq(body.temperature, TEMPERATURE_MAX)
+    eq(body.max_tokens, MAX_TOKENS_MAX)
+
+    await runStream({ settings: settings({ temperature: -5, maxTokens: 0 }) })
+    const body2 = JSON.parse(calls[1].init.body)
+    eq(body2.temperature, TEMPERATURE_MIN)
+    eq(body2.max_tokens, MAX_TOKENS_DEFAULT)
   } finally {
     restoreFetch()
   }

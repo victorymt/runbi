@@ -89,6 +89,7 @@ src/
     paragraphs.ts   文本 → 段落切分
     context.ts      prompt 组装 + token 预算裁剪（含 FIM 的前文/后文组装）
     context-cards.ts 上下文卡片：持久化数据清洗、悬空段落引用裁剪、手动卡排序（纯函数）
+    limits.ts       数值设置的默认值与上下限（设置面板 / 读回清洗 / 请求侧共用）
     fim.ts          FIM 补全的配置清洗与启用判定
     history.ts      撤销/重做：文档快照、连续输入合并、栈推进（纯函数）
     ai.ts           流式客户端（裸 fetch + SSE）+ 错误分类 + 连接测试
@@ -125,7 +126,7 @@ scripts/
 ## 测试
 
 ```bash
-npm test            # 全部：127 项 lib 层 + 110 项组件层
+npm test            # 全部：128 项 lib 层 + 110 项组件层
 npm run test:lib    # 只跑 lib 层（Node 直跑 .ts，零依赖，1 秒内）
 npm run test:ui     # 只跑组件层（vitest + jsdom）
 npm run verify:tests  # 变异测试：确认这些测试真的能挡住它们保护的 bug
