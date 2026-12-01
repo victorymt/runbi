@@ -277,7 +277,8 @@ export function ParagraphBlock({ para, index, active, inContext }: ParagraphBloc
       const seam = prev.text.length
       // 合并是原子操作（改上一段 + 删本段 = 一步撤销）；
       // 并完立刻把焦点放回上一段的接缝处：本段一旦卸载焦点会掉到 body，手机键盘会跟着收起
-      if (s.mergeParagraphUp(para.id)) focusParagraph(prev.id, seam)
+      // 把 DOM 里的实时文本一起递进去：非受控 textarea 可能比 store 新，直接用 store 文本会丢字
+      if (s.mergeParagraphUp(para.id, el.value)) focusParagraph(prev.id, seam)
       return
     }
   }
@@ -313,6 +314,8 @@ export function ParagraphBlock({ para, index, active, inContext }: ParagraphBloc
         ref={attachRef}
         className={readOnly ? 'para-textarea para-textarea--readonly' : 'para-textarea'}
         aria-label={`第 ${index + 1} 段正文`}
+        // 语义标记：Editor 的全局快捷键靠它判断「这是段落正文，撤销要走 store 历史」
+        data-para-editor=""
         aria-readonly={readOnly || undefined}
         defaultValue={para.text}
         placeholder={readOnly ? '' : '写点什么…'}

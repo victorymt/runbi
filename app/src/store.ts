@@ -80,8 +80,8 @@ interface AppState {
   redo: () => void
   /** 把一段按给定内容切分：parts[0] 留在本段，其余依序成为新段落（回车/多行粘贴共用，一步撤销） */
   splitParagraph: (pid: ID, parts: string[]) => ID | null
-  /** 把本段并进上一段（段首退格），整件事算一步撤销 */
-  mergeParagraphUp: (pid: ID) => boolean
+  /** 把本段并进上一段（段首退格），整件事算一步撤销；currentText 用于带上 DOM 里还没同步进 store 的实时文本 */
+  mergeParagraphUp: (pid: ID, currentText?: string) => boolean
 
   // ---- ai ----
   run: AiRun | null
@@ -465,7 +465,8 @@ function tabRestorePatch(tab: ParkedTab) {
     activeParagraphId: tab.activeParagraphId,
     contextCards: tab.contextCards,
     autoExcluded: tab.autoExcluded,
-    history: tab.history,
+    // 旧结构 / 外部构造的 ParkedTab 可能没有 history：补默认值，别让切过去后一编辑就抛 TypeError
+    history: tab.history ?? emptyHistory(),
     historyMeta: null,
     run: null,
     sheet: null,
@@ -741,6 +742,9 @@ export const useApp = create<AppState>((set, get) => ({
     if (parts.length === 0) return null
     const idx = doc.paragraphs.findIndex((p) => p.id === pid)
     if (idx < 0) return null
+    // 切分后其实什么都没变（只有一段且文字相同）：不记历史、不新建对象，
+    // 否则用户第一次按撤销会看到「没反应」。
+    if (parts.length === 1 && doc.paragraphs[idx].text === parts[0]) return pid
     captureHistory('structural', 'structure')
     const paragraphs = doc.paragraphs.slice()
     paragraphs[idx] = { ...paragraphs[idx], text: parts[0] }
@@ -759,7 +763,7 @@ export const useApp = create<AppState>((set, get) => ({
    * 段首退格：把本段并进上一段。同样是一个原子操作 ——
    * 「改上一段文字 + 删本段」必须是同一步撤销，否则撤一半会丢掉本段全文。
    */
-  mergeParagraphUp: (pid) => {
+  mergeParagraphUp: (pid, currentText) => {
     const doc = get().doc
     if (!doc || get().readOnly) return false
     const idx = doc.paragraphs.findIndex((p) => p.id === pid)
@@ -767,9 +771,12 @@ export const useApp = create<AppState>((set, get) => ({
     if (idx <= 0) return false
     const cur = doc.paragraphs[idx]
     const prev = doc.paragraphs[idx - 1]
+    // textarea 是非受控的：DOM 可能比 store 新（输入法上屏 / 移动端没派发 change）。
+    // 合并必须用调用方递进来的实时文本，否则这几个字会被直接丢掉且撤销不回来。
+    const curText = typeof currentText === 'string' ? currentText : cur.text
     captureHistory('structural', 'structure')
     const paragraphs = doc.paragraphs.slice()
-    paragraphs[idx - 1] = { ...prev, text: prev.text + cur.text }
+    paragraphs[idx - 1] = { ...prev, text: prev.text + curText }
     paragraphs.splice(idx, 1)
     const next = touch({ ...doc, paragraphs })
     set({ doc: next, activeParagraphId: prev.id })

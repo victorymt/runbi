@@ -368,6 +368,41 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/ResultCard.test.tsx'] },
   },
   {
+    name: '重做时撤销栈超限丢最老的一条（方向不能反）',
+    file: 'src/lib/history.ts',
+    search: '  const future = capFuture([current, ...history.future])',
+    replace: '  const future = capPast([current, ...history.future])',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '切分结果没变化时不记历史',
+    file: 'src/store.ts',
+    search: '    if (parts.length === 1 && doc.paragraphs[idx].text === parts[0]) return pid',
+    replace: '    // 变异：无论如何都记一步历史',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
+  },
+  {
+    name: '段首合并带上 DOM 里未同步的实时文本',
+    file: 'src/store.ts',
+    search: '    paragraphs[idx - 1] = { ...prev, text: prev.text + curText }',
+    replace: '    paragraphs[idx - 1] = { ...prev, text: prev.text + cur.text }',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
+  },
+  {
+    name: '旧结构 ParkedTab 缺 history 时兜底',
+    file: 'src/store.ts',
+    search: '    history: tab.history ?? emptyHistory(),',
+    replace: '    history: tab.history,',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
+  },
+  {
+    name: '快捷键按语义属性识别段落正文',
+    file: 'src/components/Editor.tsx',
+    search: "      if (tag === 'TEXTAREA' && !target?.hasAttribute('data-para-editor')) return",
+    replace: "      if (tag === 'TEXTAREA') return",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/EditorHistory.test.tsx'] },
+  },
+  {
     name: '连续输入合并要求时间差非负（时钟回拨保护）',
     file: 'src/lib/history.ts',
     search: '  return next.at >= prev.at && next.at - prev.at < HISTORY_COALESCE_MS',
@@ -414,8 +449,8 @@ const MUTATIONS = [
   {
     name: '新操作清空重做栈',
     file: 'src/lib/history.ts',
-    search: '  return { past, future: [] }',
-    replace: '  return { past, future: history.future }',
+    search: '  return { past: capPast([...history.past, snap]), future: [] }',
+    replace: '  return { past: capPast([...history.past, snap]), future: history.future }',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -428,9 +463,8 @@ const MUTATIONS = [
   {
     name: '历史超过上限丢最老的一条',
     file: 'src/lib/history.ts',
-    search:
-      '  const past = [...history.past, snap]\n  if (past.length > HISTORY_LIMIT) past.splice(0, past.length - HISTORY_LIMIT)\n  return { past, future: [] }',
-    replace: '  const past = [...history.past, snap]\n  return { past, future: [] }',
+    search: '  return { past: capPast([...history.past, snap]), future: [] }',
+    replace: '  return { past: [...history.past, snap], future: [] }',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -445,8 +479,8 @@ const MUTATIONS = [
     name: '段首退格合并是一步撤销（原子操作）',
     file: 'src/store.ts',
     search:
-      "    captureHistory('structural', 'structure')\n    const paragraphs = doc.paragraphs.slice()\n    paragraphs[idx - 1] = { ...prev, text: prev.text + cur.text }",
-    replace: '    const paragraphs = doc.paragraphs.slice()\n    paragraphs[idx - 1] = { ...prev, text: prev.text + cur.text }',
+      "    captureHistory('structural', 'structure')\n    const paragraphs = doc.paragraphs.slice()\n    paragraphs[idx - 1] = { ...prev, text: prev.text + curText }",
+    replace: '    const paragraphs = doc.paragraphs.slice()\n    paragraphs[idx - 1] = { ...prev, text: prev.text + curText }',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
   },
   {
@@ -461,14 +495,14 @@ const MUTATIONS = [
   {
     name: '切标签时还原各自的撤销历史',
     file: 'src/store.ts',
-    search: '    history: tab.history,',
+    search: '    history: tab.history ?? emptyHistory(),',
     replace: '    history: emptyHistory(),',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
   },
   {
     name: '没有历史时撤销按钮禁用',
     file: 'src/components/Editor.tsx',
-    search: 'disabled={!canUndo || readOnly}',
+    search: 'disabled={!action.enabled || readOnly}',
     replace: 'disabled={readOnly}',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/EditorHistory.test.tsx'] },
   },

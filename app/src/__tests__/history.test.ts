@@ -10,7 +10,7 @@ import { HISTORY_COALESCE_MS } from '../lib/history'
 import { makeParagraph } from '../lib/paragraphs'
 import { saveDoc } from '../lib/storage'
 import { useApp } from '../store'
-import type { Doc } from '../types'
+import type { Doc, ParkedTab } from '../types'
 import { makeDoc, makeRun, seedState } from './helpers'
 
 function docWith(texts: string[], title = '测试文档'): Doc {
@@ -284,6 +284,52 @@ describe('撤销 / 重做', () => {
     state().undo()
     expect(state().doc?.paragraphs).toHaveLength(1)
     expect(state().contextCards.some((c) => c.paragraphIds?.includes(added) ?? false)).toBe(false)
+  })
+
+  it('切分结果没有变化时不留历史，第一次撤销不会「没反应」', () => {
+    const doc = docWith(['原文'])
+    seedDoc(doc)
+    const pid = doc.paragraphs[0].id
+
+    expect(state().splitParagraph(pid, ['原文'])).toBe(pid)
+    expect(state().history.past).toHaveLength(0)
+    expect(state().doc?.paragraphs).toHaveLength(1)
+  })
+
+  it('段首合并会带上 DOM 里还没同步进 store 的实时文本', () => {
+    const doc = docWith(['上一段', '下一段'])
+    seedDoc(doc)
+    const second = doc.paragraphs[1].id
+
+    // 模拟非受控 textarea 里 DOM 比 store 新（输入法上屏 / 移动端没派发 change）
+    expect(state().mergeParagraphUp(second, '下一段里刚打的新字')).toBe(true)
+    expect(textAt()).toBe('上一段下一段里刚打的新字')
+  })
+
+  it('后台标签缺 history 字段（旧结构）时切过去也能正常编辑和撤销', () => {
+    const a = docWith(['A'], '文档 A')
+    seedDoc(a)
+    const b = docWith(['B'], '文档 B')
+    // 模拟旧版本恢复出来的 ParkedTab：没有 history 字段
+    useApp.setState({
+      tabIds: [a.id, b.id],
+      parkedTabs: {
+        [b.id]: {
+          doc: b,
+          activeParagraphId: b.paragraphs[0].id,
+          contextCards: [],
+          autoExcluded: [],
+        } as unknown as ParkedTab,
+      },
+    })
+
+    state().switchTab(b.id)
+    expect(state().doc?.id).toBe(b.id)
+    // 兜底为空历史后，第一次编辑不能抛 TypeError
+    state().setParagraphText(b.paragraphs[0].id, 'B 改过')
+    expect(state().history.past).toHaveLength(1)
+    state().undo()
+    expect(state().doc?.paragraphs[0].text).toBe('B')
   })
 
   it('只读模式下撤销 / 重做不生效', () => {

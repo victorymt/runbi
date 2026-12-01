@@ -50,7 +50,8 @@ export function Editor(): JSX.Element {
       const target = e.target as HTMLElement | null
       const tag = target?.tagName
       if (tag === 'INPUT') return
-      if (tag === 'TEXTAREA' && !target?.classList.contains('para-textarea')) return
+      // 段落正文带 data-para-editor 语义标记（不靠 CSS 类名，样式改名不会让拦截静默失效）
+      if (tag === 'TEXTAREA' && !target?.hasAttribute('data-para-editor')) return
       e.preventDefault()
       if (key === 'y' || e.shiftKey) state.redo()
       else state.undo()
@@ -58,6 +59,12 @@ export function Editor(): JSX.Element {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
+
+  // 撤销/重做两个按钮只有图标和回调不同，统一成配置渲染，加 aria-keyshortcuts / 新动作时不用改两处
+  const historyActions = [
+    { label: '撤销', icon: '↶', hint: '撤销（Ctrl+Z / ⌘Z）', enabled: canUndo, run: undo },
+    { label: '重做', icon: '↷', hint: '重做（Ctrl+Shift+Z / Ctrl+Y）', enabled: canRedo, run: redo },
+  ]
 
   const chars = useMemo(
     () => doc?.paragraphs.reduce((n, p) => n + p.text.length, 0) ?? 0,
@@ -89,26 +96,19 @@ export function Editor(): JSX.Element {
         </button>
         <div className="topbar-title">{doc.title}</div>
         <div className="topbar-actions">
-          <button
-            className="icon-btn"
-            type="button"
-            aria-label="撤销"
-            title="撤销（Ctrl+Z / ⌘Z）"
-            disabled={!canUndo || readOnly}
-            onClick={undo}
-          >
-            ↶
-          </button>
-          <button
-            className="icon-btn"
-            type="button"
-            aria-label="重做"
-            title="重做（Ctrl+Shift+Z / Ctrl+Y）"
-            disabled={!canRedo || readOnly}
-            onClick={redo}
-          >
-            ↷
-          </button>
+          {historyActions.map((action) => (
+            <button
+              key={action.label}
+              className="icon-btn"
+              type="button"
+              aria-label={action.label}
+              title={action.hint}
+              disabled={!action.enabled || readOnly}
+              onClick={action.run}
+            >
+              {action.icon}
+            </button>
+          ))}
           <button
             className={readOnly ? 'icon-btn icon-btn--active' : 'icon-btn'}
             type="button"

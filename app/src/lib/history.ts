@@ -10,7 +10,7 @@
 // - 历史只存在内存里，刷新页面后从零开始（持久化收益低、隐私风险高，见 README 已知限制）。
 // ============================================================
 
-import type { Doc, DocSnapshot, EditHistory, ID } from '../types.ts'
+import type { Doc, DocSnapshot, EditHistory, ID } from '../types'
 
 /** 最多保留多少步。快照共享未修改的段落对象，真正的内存增量只有改动的文本。 */
 export const HISTORY_LIMIT = 100
@@ -26,6 +26,20 @@ export function emptyHistory(): EditHistory {
 }
 
 /**
+ * 栈深裁剪的两个方向。两个栈的「老」不在同一端：
+ * - past 栈顶在末尾，超限要从开头丢（丢最老的一步撤销）；
+ * - future 栈顶在开头，超限要从末尾丢（丢最老的一步重做）。
+ * 方向搞反会先丢掉栈顶，撤销/重做直接错位（本轮测试抓到过）。
+ */
+function capPast<T>(list: T[]): T[] {
+  return list.length > HISTORY_LIMIT ? list.slice(list.length - HISTORY_LIMIT) : list
+}
+
+function capFuture<T>(list: T[]): T[] {
+  return list.length > HISTORY_LIMIT ? list.slice(0, HISTORY_LIMIT) : list
+}
+
+/**
  * 当前状态的快照。
  * 段落数组必须复制一份（之后整个数组会被替换），段落对象直接共享：
  * 更新逻辑都是「替换段落对象」而不是原地改，所以快照不会被后续编辑污染。
@@ -36,9 +50,7 @@ export function snapshotOf(doc: Doc, activeParagraphId: ID | null): DocSnapshot 
 
 /** 记一步历史。新操作会清空重做栈；超过上限丢掉最老的一条。 */
 export function pushSnapshot(history: EditHistory, snap: DocSnapshot): EditHistory {
-  const past = [...history.past, snap]
-  if (past.length > HISTORY_LIMIT) past.splice(0, past.length - HISTORY_LIMIT)
-  return { past, future: [] }
+  return { past: capPast([...history.past, snap]), future: [] }
 }
 
 /** 最近一次历史操作的合并键（存在 store 里，便于切换文档时复位） */
@@ -71,8 +83,7 @@ export function undoStep(
   if (history.past.length === 0) return null
   const past = history.past.slice()
   const applied = past.pop() as DocSnapshot
-  const future = [current, ...history.future]
-  if (future.length > HISTORY_LIMIT) future.length = HISTORY_LIMIT
+  const future = capFuture([current, ...history.future])
   return { applied, history: { past, future } }
 }
 
@@ -83,7 +94,5 @@ export function redoStep(
 ): { applied: DocSnapshot; history: EditHistory } | null {
   if (history.future.length === 0) return null
   const [applied, ...rest] = history.future
-  const past = [...history.past, current]
-  if (past.length > HISTORY_LIMIT) past.splice(0, past.length - HISTORY_LIMIT)
-  return { applied, history: { past, future: rest } }
+  return { applied, history: { past: capPast([...history.past, current]), future: rest } }
 }

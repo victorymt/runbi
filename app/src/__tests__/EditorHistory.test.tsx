@@ -51,7 +51,10 @@ describe('Editor 的撤销 / 重做', () => {
 
     act(() => state().setParagraphText(pid, '改过'))
 
-    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    // 真实使用场景：焦点在段落 textarea 里按 Ctrl+Z，必须走 store 历史而不是原生 undo
+    const textarea = screen.getByLabelText('第 1 段正文')
+    ;(textarea as HTMLTextAreaElement).focus()
+    fireEvent.keyDown(textarea, { key: 'z', ctrlKey: true })
     expect(state().doc?.paragraphs[0].text).toBe('原文')
 
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true, shiftKey: true })

@@ -1899,6 +1899,21 @@ test('history: 撤销时重做栈超过上限会丢掉最老的一条', () => {
   eq(step.history.future[step.history.future.length - 1].doc.paragraphs[0].text, `旧重做 ${HISTORY_LIMIT - 2}`)
 })
 
+test('history: 重做时撤销栈超过上限会丢掉最老的一条', () => {
+  const current = snapshotOf(makeHistDoc('当前'), 'p1')
+  const history = {
+    ...emptyHistory(),
+    past: Array.from({ length: HISTORY_LIMIT }, (_, i) => snapshotOf(makeHistDoc(`旧撤销 ${i}`), 'p1')),
+    future: [snapshotOf(makeHistDoc('可重做'), 'p1')],
+  }
+  const step = redoStep(history, current)
+  ok(step !== null, '应能重做')
+  eq(step.history.past.length, HISTORY_LIMIT)
+  // redo 把「当前」压到栈顶（末尾），最老的一条（旧撤销 0）被挤掉
+  eq(step.history.past[step.history.past.length - 1].doc.paragraphs[0].text, '当前')
+  eq(step.history.past[0].doc.paragraphs[0].text, '旧撤销 1')
+})
+
 test('history: 没有可撤销 / 可重做时返回 null', () => {
   eq(undoStep(emptyHistory(), snapshotOf(makeHistDoc(), 'p1')), null)
   eq(redoStep(emptyHistory(), snapshotOf(makeHistDoc(), 'p1')), null)
