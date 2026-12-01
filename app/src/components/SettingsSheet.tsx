@@ -238,7 +238,7 @@ export function SettingsSheet() {
                 <button
                   key={preset.id}
                   type="button"
-                  className={active ? 'chip chip--auto' : 'chip'}
+                  className={active ? 'chip chip--on' : 'chip'}
                   onClick={() => {
                     updateSettings({ baseUrl: preset.baseUrl, model: preset.model })
                     setResult(null)
@@ -322,7 +322,7 @@ export function SettingsSheet() {
           <div className="row row--wrap">
             <button
               type="button"
-              className={settings.fim.enabled ? 'chip chip--auto' : 'chip'}
+              className={settings.fim.enabled ? 'chip chip--on' : 'chip'}
               aria-pressed={settings.fim.enabled}
               onClick={() => updateSettings({ fim: { ...settings.fim, enabled: !settings.fim.enabled } })}
             >
@@ -415,7 +415,7 @@ export function SettingsSheet() {
                 <div className="card">
                   <div className="card-list">
                     <div className="row">
-                      <span className={fimResult.ok ? 'chip chip--auto' : 'chip'}>
+                      <span className={fimResult.ok ? 'chip chip--on' : 'chip'}>
                         {fimResult.ok ? '✓ FIM 可用' : '✕ FIM 不可用'}
                       </span>
                     </div>
@@ -562,7 +562,7 @@ export function SettingsSheet() {
           <div className="card">
             <div className="card-list">
               <div className="row row--between">
-                <span className={result.ok ? 'chip chip--auto' : 'chip'}>{result.ok ? '✓ 连接成功' : '✕ 连接失败'}</span>
+                <span className={result.ok ? 'chip chip--on' : 'chip'}>{result.ok ? '✓ 连接成功' : '✕ 连接失败'}</span>
                 {!result.ok && <span className="badge">看下面建议</span>}
               </div>
               <div className={result.ok ? 'small' : 'result-text--error'}>{result.message}</div>

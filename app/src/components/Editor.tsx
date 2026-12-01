@@ -60,6 +60,28 @@ export function Editor(): JSX.Element {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
+  // 只读 / 上下文 / 设置收进「⋯」：编辑界面只保留撤销/重做两个高频动作。
+  // 用 popover 而不是 sheet：这三个都是轻量入口，sheet 会盖住正文。
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!menuOpen) return
+    function onDocPointer(e: PointerEvent) {
+      const el = menuRef.current
+      if (el && e.target instanceof Node && el.contains(e.target)) return
+      setMenuOpen(false)
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', onDocPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDocPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [menuOpen])
+
   // 撤销/重做两个按钮只有图标和回调不同，统一成配置渲染，加 aria-keyshortcuts / 新动作时不用改两处
   const historyActions = [
     { label: '撤销', icon: '↶', hint: '撤销（Ctrl+Z / ⌘Z）', enabled: canUndo, run: undo },
@@ -109,32 +131,57 @@ export function Editor(): JSX.Element {
               {action.icon}
             </button>
           ))}
-          <button
-            className={readOnly ? 'icon-btn icon-btn--active' : 'icon-btn'}
-            type="button"
-            aria-label={readOnly ? '退出只读模式' : '进入只读模式'}
-            aria-pressed={readOnly}
-            title={readOnly ? '退出只读模式' : '只读模式（锁定正文，专心阅读）'}
-            onClick={toggleReadOnly}
-          >
-            {readOnly ? '🔓' : '🔒'}
-          </button>
-          <button
-            className="icon-btn"
-            type="button"
-            aria-label="上下文"
-            onClick={() => openSheet('context')}
-          >
-            🗂️
-          </button>
-          <button
-            className="icon-btn"
-            type="button"
-            aria-label="设置"
-            onClick={() => openSheet('settings')}
-          >
-            ⚙️
-          </button>
+          <div className="topbar-menu-wrap" ref={menuRef}>
+            <button
+              className={readOnly ? 'icon-btn icon-btn--active' : 'icon-btn'}
+              type="button"
+              aria-label="更多"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              title="更多（上下文 / 只读 / 设置）"
+              onClick={() => setMenuOpen((v) => !v)}
+            >
+              ⋯
+            </button>
+            {menuOpen && (
+              <div className="topbar-menu" role="menu" aria-label="更多操作">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    openSheet('context')
+                  }}
+                >
+                  上下文
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  aria-pressed={readOnly}
+                  onClick={() => {
+                    setMenuOpen(false)
+                    toggleReadOnly()
+                  }}
+                >
+                  {readOnly ? '退出只读模式' : '进入只读模式'}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    openSheet('settings')
+                  }}
+                >
+                  设置
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -142,9 +189,9 @@ export function Editor(): JSX.Element {
 
       {readOnly && (
         <div className="readonly-bar" role="status">
-          <span>🔒 只读模式 · 正文已锁定</span>
+          <span>READ-ONLY · 正文已锁定</span>
           <button type="button" className="btn btn--sm" onClick={toggleReadOnly}>
-            退出
+            退出只读
           </button>
         </div>
       )}

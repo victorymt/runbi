@@ -31,9 +31,9 @@ describe('DocList', () => {
     expect(badges).toHaveLength(1)
 
     const badge = badges[0]
-    expect(badge.className).toContain('list-item-badge')
-    // 徽标必须是负责省略的容器的兄弟，而不是被塞进去一起裁
-    expect(badge.closest('.list-item-title-text')).toBeNull()
+    expect(badge.className).toContain('doc-row-tag')
+    // 徽标必须是负责省略的标题容器的兄弟，而不是被塞进去一起裁
+    expect(badge.closest('.doc-row-title')).toBeNull()
     // 不靠内联样式
     expect(badge.getAttribute('style')).toBeNull()
   })

@@ -82,14 +82,9 @@ const MUTATIONS = [
   {
     name: '「已打开」徽标与可省略的标题分开',
     file: 'src/components/DocList.tsx',
-    search: `                          <span className="list-item-title-text">{meta.title}</span>
-                          {openIds.includes(meta.id) && (
-                            <span className="badge list-item-badge">已打开</span>
-                          )}`,
-    replace: `                          <span className="list-item-title-text">
-                            {meta.title}
-                            {openIds.includes(meta.id) && <span className="badge">已打开</span>}
-                          </span>`,
+    search: '                      <h3 className="doc-row-title">{meta.title}</h3>',
+    replace:
+      '                      <h3 className="doc-row-title">{meta.title}{openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}</h3>',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/DocList.test.tsx'] },
   },
   {
@@ -503,6 +498,15 @@ const MUTATIONS = [
     replace:
       "    const paragraphs = doc.paragraphs.slice()\n    if (run.mode === 'replace') {",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
+  },
+  {
+    name: '⋯ 菜单选中后收起并执行对应动作',
+    file: 'src/components/Editor.tsx',
+    search:
+      "                  onClick={() => {\n                    setMenuOpen(false)\n                    toggleReadOnly()\n                  }}",
+    replace:
+      "                  onClick={() => {\n                    toggleReadOnly()\n                  }}",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/EditorHistory.test.tsx'] },
   },
   {
     name: '切标签时还原各自的撤销历史',

@@ -133,22 +133,26 @@ export function Dock(): JSX.Element {
   if (readOnly) {
     return (
       <div className="dock" ref={dockRef}>
-        <div className="dock-inner">
-          <button className="dock-btn dock-btn--primary" type="button" onClick={toggleReadOnly}>
-            ✏️ 退出只读
-          </button>
-          <button className="dock-btn" type="button" onClick={() => void copyAll()}>
-            📋 复制全文
-          </button>
-          <button
-            type="button"
-            className="dock-btn dock-btn--icon"
-            aria-label="上下文"
-            disabled={!activeId}
-            onClick={() => openSheet('context')}
-          >
-            📎
-          </button>
+        <div className="dock-inner dock-inner--editorial">
+          <div className="dock-main">
+            <button className="dock-btn dock-btn--primary" type="button" onClick={toggleReadOnly}>
+              退出只读
+            </button>
+          </div>
+          <div className="dock-sub">
+            <button className="dock-link" type="button" onClick={() => void copyAll()}>
+              复制全文
+            </button>
+            <button
+              type="button"
+              className="dock-link"
+              aria-label="上下文"
+              disabled={!activeId}
+              onClick={() => openSheet('context')}
+            >
+              上下文
+            </button>
+          </div>
         </div>
       </div>
     )
@@ -156,42 +160,48 @@ export function Dock(): JSX.Element {
 
   return (
     <div className="dock" ref={dockRef}>
-      <div className="dock-inner">
+      <div className="dock-inner dock-inner--editorial">
         {streaming ? (
-          <button className="dock-btn dock-btn--primary" type="button" onClick={cancelRun}>
-            ■ 停止生成
-          </button>
+          <div className="dock-main">
+            <button className="dock-btn dock-btn--primary" type="button" onClick={cancelRun}>
+              停止生成
+            </button>
+          </div>
         ) : (
           <>
-            {dockActions.map((action, i) => (
+            <div className="dock-main">
+              {dockActions.map((action, i) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  className={`dock-btn${i === 0 ? ' dock-btn--primary' : ''}`}
+                  disabled={!activeId}
+                  {...pressProps(action.id)}
+                  title={action.label}
+                >
+                  <span className="dock-btn-label">{action.label}</span>
+                </button>
+              ))}
+            </div>
+            <div className="dock-sub">
               <button
-                key={action.id}
                 type="button"
-                className={`dock-btn${i === 0 ? ' dock-btn--primary' : ''}`}
+                className="dock-link"
+                aria-label="上下文"
                 disabled={!activeId}
-                {...pressProps(action.id)}
-                title={action.label}
+                onClick={() => openSheet('context')}
               >
-                <span className="dock-btn-label">{action.label}</span>
+                上下文
               </button>
-            ))}
-            <button
-              type="button"
-              className="dock-btn dock-btn--icon"
-              aria-label="上下文"
-              disabled={!activeId}
-              onClick={() => openSheet('context')}
-            >
-              📎
-            </button>
-            <button
-              type="button"
-              className="dock-btn dock-btn--icon"
-              aria-label="更多动作"
-              onClick={() => openSheet('action')}
-            >
-              ⋯
-            </button>
+              <button
+                type="button"
+                className="dock-link"
+                aria-label="更多动作"
+                onClick={() => openSheet('action')}
+              >
+                更多动作
+              </button>
+            </div>
           </>
         )}
       </div>

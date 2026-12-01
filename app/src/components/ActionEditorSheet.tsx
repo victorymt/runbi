@@ -171,7 +171,7 @@ export function ActionEditorSheet() {
             <div className="row row--wrap">
               <button
                 type="button"
-                className={draft.defaultMode === 'replace' ? 'chip chip--auto' : 'chip'}
+                className={draft.defaultMode === 'replace' ? 'chip chip--on' : 'chip'}
                 aria-pressed={draft.defaultMode === 'replace'}
                 onClick={() => setDraft({ ...draft, defaultMode: 'replace' })}
               >
@@ -179,7 +179,7 @@ export function ActionEditorSheet() {
               </button>
               <button
                 type="button"
-                className={draft.defaultMode === 'append' ? 'chip chip--auto' : 'chip'}
+                className={draft.defaultMode === 'append' ? 'chip chip--on' : 'chip'}
                 aria-pressed={draft.defaultMode === 'append'}
                 onClick={() => setDraft({ ...draft, defaultMode: 'append' })}
               >
@@ -193,7 +193,7 @@ export function ActionEditorSheet() {
             <div className="row row--wrap">
               <button
                 type="button"
-                className={draft.allowEmptyTarget ? 'chip chip--auto' : 'chip'}
+                className={draft.allowEmptyTarget ? 'chip chip--on' : 'chip'}
                 aria-pressed={draft.allowEmptyTarget === true}
                 onClick={() => setDraft({ ...draft, allowEmptyTarget: !draft.allowEmptyTarget })}
               >
@@ -201,7 +201,7 @@ export function ActionEditorSheet() {
               </button>
               <button
                 type="button"
-                className={draft.useFollowing ? 'chip chip--auto' : 'chip'}
+                className={draft.useFollowing ? 'chip chip--on' : 'chip'}
                 aria-pressed={draft.useFollowing === true}
                 onClick={() => setDraft({ ...draft, useFollowing: !draft.useFollowing })}
               >
@@ -209,7 +209,7 @@ export function ActionEditorSheet() {
               </button>
               <button
                 type="button"
-                className={draft.useFim && draft.defaultMode === 'append' ? 'chip chip--auto' : 'chip'}
+                className={draft.useFim && draft.defaultMode === 'append' ? 'chip chip--on' : 'chip'}
                 aria-pressed={draft.useFim === true && draft.defaultMode === 'append'}
                 // 「替换本段」的动作没有中间可填，FIM 永远走不了；禁用比让开关空亮着诚实
                 disabled={draft.defaultMode !== 'append'}

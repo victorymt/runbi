@@ -306,11 +306,18 @@ export function ParagraphBlock({ para, index, active, inContext }: ParagraphBloc
       className={`para${active ? ' para--active' : ''}${inContext ? ' para--ctx' : ''}`}
       onClick={handleBoxClick}
     >
-      <div className="para-head">
+      {/* 版心左栏：mono 段号。点留白也进编辑（handleBoxClick 委托到整块） */}
+      <span className="para-gutter" aria-hidden="true">
         <span className="para-idx">{index + 1}</span>
-        {inContext && <span className="para-badge">上下文</span>}
-      </div>
-      <textarea
+      </span>
+      <div className="para-main">
+        {(active || inContext) && (
+          <div className="para-head">
+            {active && !readOnly && <span className="para-kicker">编辑中</span>}
+            {inContext && <span className="para-badge">上下文</span>}
+          </div>
+        )}
+        <textarea
         ref={attachRef}
         className={readOnly ? 'para-textarea para-textarea--readonly' : 'para-textarea'}
         aria-label={`第 ${index + 1} 段正文`}
@@ -329,8 +336,9 @@ export function ParagraphBlock({ para, index, active, inContext }: ParagraphBloc
         onCompositionEnd={handleCompositionEnd}
         onKeyDown={handleKeyDown}
         onFocus={handleFocus}
-        onBlur={handleBlur}
-      />
+          onBlur={handleBlur}
+        />
+      </div>
     </div>
   )
 }

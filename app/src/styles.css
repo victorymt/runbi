@@ -17,16 +17,13 @@
   --line-strong: oklch(82% 0.008 95);
   --accent: oklch(52% 0.1 28);
   --accent-soft: oklch(52% 0.1 28 / 0.08);
-  --accent-ink: oklch(99% 0.002 95);
   /* 「当前段」用的淡染：墨色低透明度，强调色留给少数交互点 */
   --tint: oklch(20% 0.018 70 / 0.045);
   --danger: oklch(50% 0.18 25);
   --danger-soft: oklch(95% 0.03 25);
   --ok: oklch(48% 0.09 155);
-  /* 编辑稿没有圆角卡片：只保留输入框/选中态的 2px 微圆角 */
-  --radius: 2px;
-  --radius-sm: 2px;
-  --dock-h: 64px;
+  /* 编辑稿不用圆角：组件统一 border-radius: 0 */
+  --dock-h: 92px;
   --tap: 44px;
   --tab-h: 40px;
   --tab-hot-outset: max(0px, calc((var(--tap) - var(--tab-h)) / 2));
@@ -52,7 +49,6 @@
     --line-strong: oklch(38% 0.008 95);
     --accent: oklch(68% 0.11 30);
     --accent-soft: oklch(68% 0.11 30 / 0.12);
-    --accent-ink: oklch(16% 0.01 70);
     --tint: oklch(92% 0.008 95 / 0.06);
     --danger: oklch(70% 0.16 25);
     --danger-soft: oklch(28% 0.06 25);
@@ -214,11 +210,12 @@ select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--line-strong);
+  border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 14px;
+  font-family: var(--mono);
+  font-size: 16px;
   cursor: pointer;
 }
 
@@ -241,9 +238,9 @@ select {
 
 .topbar-sub {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10.5px;
   font-weight: 500;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--muted);
   margin-left: 10px;
@@ -276,11 +273,7 @@ select {
   background: var(--surface-2);
 }
 
-.icon-btn--active {
-  background: transparent;
-  border-bottom-color: var(--accent);
-  color: var(--accent);
-}
+
 
 .icon-btn:disabled {
   opacity: 0.35;
@@ -385,7 +378,7 @@ select {
 }
 
 .para-badge {
-  font: 600 8px/1.5 var(--mono);
+  font: 600 10.5px/1.5 var(--mono);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   padding: 1px 5px;
@@ -437,11 +430,11 @@ select {
   margin: 0 auto;
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 16px;
 }
 
 .dock-btn {
-  flex: 0 0 auto;
+  flex: 1 1 0;
   min-width: 0;
   height: 44px;
   overflow: hidden;
@@ -564,7 +557,7 @@ select {
 
 .field-label {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.16em;
   text-transform: uppercase;
@@ -599,8 +592,9 @@ select {
   resize: vertical;
   min-height: 96px;
   line-height: 1.7;
-  border: 1px solid var(--line);
-  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line-strong);
+  padding: 10px 0;
 }
 
 .row {
@@ -660,9 +654,8 @@ select {
   border-radius: 0;
   background: transparent;
   border: 1px solid var(--line);
-  font: 500 9px/1.6 var(--mono);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font: 500 11px/1.6 var(--mono);
+  letter-spacing: 0.06em;
   color: var(--ink-soft);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -678,6 +671,13 @@ select {
   background: transparent;
   border-color: var(--line);
   color: var(--muted);
+}
+
+/* 选择/开启态：强调色描边是唯一「已选中」信号，避免和「自动来源」语义混用 */
+.chip--on {
+  background: transparent;
+  border-color: var(--accent);
+  color: var(--ink);
 }
 
 .chip--off {
@@ -745,7 +745,7 @@ select {
   padding: 1px 6px;
   border-radius: 0;
   border: 1px solid var(--line);
-  font: 600 8px/1.6 var(--mono);
+  font: 600 10.5px/1.6 var(--mono);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   background: transparent;
@@ -880,7 +880,6 @@ select {
 .action-item {
   border: 0;
   border-bottom: 1px solid var(--line);
-  border-right: 1px solid var(--line);
   border-radius: 0;
   background: transparent;
   padding: 14px 12px;
@@ -891,6 +890,10 @@ select {
 
 .action-item:active {
   background: var(--surface-2);
+}
+
+.action-item:nth-child(2n) {
+  border-left: 1px solid var(--line);
 }
 
 .action-label {
@@ -924,7 +927,7 @@ select {
   align-items: center;
   gap: 8px;
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--accent);
@@ -1051,7 +1054,7 @@ select {
 
 .list-item-sub {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10.5px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--muted);
@@ -1198,7 +1201,8 @@ select {
 /* ---------------- 只读模式 ---------------- */
 
 .icon-btn--active {
-  background: var(--accent-soft);
+  background: transparent;
+  border-bottom-color: var(--accent);
   color: var(--accent);
 }
 
@@ -1210,8 +1214,8 @@ select {
   gap: 10px;
   padding: 8px 16px;
   font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.14em;
+  font-size: 11px;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--accent);
   background: transparent;
@@ -1240,4 +1244,348 @@ select {
 
 .para--active .para-textarea--readonly {
   caret-color: transparent;
+}
+
+
+/* ============================================================
+   Editorial 布局（改版二）
+   这一节只放改版新增的版式类：顶栏 ⋯ 菜单、段落左侧栏、文字 dock、
+   结果卡的落点切换、文档列表行式布局。基础皮肤仍在上面各节里。
+   ============================================================ */
+
+/* ---------------- 顶栏「⋯」菜单 ---------------- */
+.kicker {
+  margin: 0;
+  font: 600 10.5px/1.5 var(--mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.text-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 500 11px/1 var(--mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.text-btn:active {
+  color: var(--ink);
+}
+
+.topbar-menu-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.topbar-menu {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 30;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--ink);
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: 400 14px/1.2 var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-item:last-child {
+  border-bottom: 0;
+}
+
+.menu-item:hover,
+.menu-item:active {
+  background: var(--surface-2);
+}
+
+/* ---------------- 段落左侧栏 ---------------- */
+.para {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 14px;
+}
+
+.para-gutter {
+  display: block;
+  padding-top: 1px;
+}
+
+.para-idx {
+  display: block;
+  font: 400 9px/1.8 var(--mono);
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.para--active .para-idx {
+  color: var(--accent);
+}
+
+.para-main {
+  min-width: 0;
+}
+
+.para-main .para-head {
+  margin-bottom: 5px;
+}
+
+.para-kicker {
+  font: 600 10px/1.4 var(--mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+/* ---------------- 文字 dock ---------------- */
+.dock-inner--editorial {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+/* 动作名是用户自定义的（最长 12 字）：可收缩 + 单行省略，绝不能把按钮挤出视口 */
+.dock-main .dock-btn-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dock-main {
+  display: flex;
+  align-items: baseline;
+  gap: 24px;
+  padding: 8px 0 6px;
+}
+
+.dock-sub {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid var(--line);
+}
+
+.dock-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 500 11px/1.4 var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.dock-link:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* ---------------- 结果卡 ---------------- */
+.result-meta {
+  margin-left: auto;
+  font: 400 10.5px/1.4 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.result-instruction,
+.result-note,
+.result-trimmed {
+  margin: 0 0 6px;
+  font: 400 11.5px/1.7 var(--font);
+  color: var(--muted);
+}
+
+.result-trimmed p {
+  margin: 0 0 2px;
+}
+
+.result-rule {
+  height: 1px;
+  background: var(--line);
+  margin: 12px 0;
+}
+
+.result-modes {
+  display: flex;
+  align-items: baseline;
+  gap: 20px;
+  margin: 2px 0 4px;
+}
+
+.result-mode {
+  min-height: 32px;
+  padding: 3px 0;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: 500 10px/1.4 var(--mono);
+  letter-spacing: 0.12em;
+  cursor: pointer;
+}
+
+.result-mode--on {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+
+/* ---------------- 文档列表 ---------------- */
+.doclist-inner {
+  max-width: 720px;
+}
+
+.doclist-intro {
+  padding: 24px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.doclist-actions {
+  display: flex;
+  align-items: baseline;
+  gap: 22px;
+  margin-top: 10px;
+}
+
+.doclist-action {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  font: 400 18px/1 var(--serif);
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+
+.doclist-action--accent {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+.note-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 20px;
+  padding: 14px 0;
+  border-top: 1px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+}
+
+.note-block-text {
+  margin: 0;
+  font: 400 14px/1.8 var(--font);
+  color: var(--ink-soft);
+}
+
+.doclist-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 18px 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.doc-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.doc-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.doc-row:active {
+  background: var(--tint);
+}
+
+.doc-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.doc-row-title {
+  margin: 0 0 4px;
+  font: 400 18.5px/1.35 var(--serif);
+  letter-spacing: 0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-row-meta {
+  margin: 0;
+  font: 400 10.5px/1.5 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.doc-row-tag {
+  flex: none;
+  margin-top: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--line-strong);
+  font: 600 10.5px/1.4 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.doc-row-delete {
+  flex: none;
+  min-height: 44px;
+  margin-top: 0;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 500 10.5px/1.4 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.doclist-foot {
+  margin: 28px 0 12px;
+  font: 400 11px/1.7 var(--mono);
+  letter-spacing: 0.04em;
+  color: var(--muted);
 }

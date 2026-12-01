@@ -66,6 +66,33 @@ describe('Editor 的撤销 / 重做', () => {
     expect(state().doc?.paragraphs[0].text).toBe('改过')
   })
 
+  it('⋯ 菜单收纳上下文 / 只读 / 设置，并保留键盘可达的 aria', async () => {
+    const user = userEvent.setup()
+    seedEditor()
+    render(<Editor />)
+
+    const more = screen.getByRole('button', { name: '更多' })
+    expect(more.getAttribute('aria-expanded')).toBe('false')
+    await user.click(more)
+
+    expect(screen.getByRole('menu')).toBeTruthy()
+    // 三个入口都还在，只是换了位置
+    expect(screen.getByRole('menuitem', { name: '上下文' })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: '设置' })).toBeTruthy()
+    const readonlyItem = screen.getByRole('menuitem', { name: '进入只读模式' })
+    await user.click(readonlyItem)
+
+    // 点完即收起，并真的进入只读
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(state().readOnly).toBe(true)
+    expect(screen.getByText(/READ-ONLY/)).toBeTruthy()
+    // Esc 也能关：重新打开后按 Esc
+    await user.click(screen.getByRole('button', { name: '更多' }))
+    expect(screen.getByRole('menu')).toBeTruthy()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
   it('只读模式下按钮禁用', () => {
     const { pid } = seedEditor()
     render(<Editor />)

@@ -72,39 +72,35 @@ export function ResultCard(): JSX.Element | null {
     <div className="result-card" ref={cardRef} aria-busy={streaming}>
       <div className="result-head">
         {streaming && <span className="spinner" />}
-        {done && <span>✨</span>}
-        {failed && <span>⚠️</span>}
         <span>{streaming ? `${actionLabel}中…` : done ? `${actionLabel}完成` : '生成失败'}</span>
         {run.fim === true && (
           <span className="badge" title="本次走 FIM 补全接口：只发送前后文，不发送动作提示词">
             FIM
           </span>
         )}
-        {run.promptTokens > 0 && <span className="muted small">本次约 {run.promptTokens} tok</span>}
+        {run.promptTokens > 0 && <span className="result-meta">约 {run.promptTokens} tok</span>}
       </div>
 
-      {run.instruction && <div className="small muted">{run.instruction}</div>}
+      {run.instruction && <p className="result-instruction">{run.instruction}</p>}
 
       {trimmed.length > 0 && (
-        <div className="small muted">
+        <div className="result-trimmed">
           {trimmed.map((t, i) => (
-            <div key={i}>{t}</div>
+            <p key={i}>{t}</p>
           ))}
         </div>
       )}
 
       {failed ? (
-        <>
-          <div className="result-text result-text--error">
-            {run.error?.message ?? '生成失败，检查一下 AI 设置再试'}
-          </div>
+        <div className="result-text result-text--error">
+          {run.error?.message ?? '生成失败，检查一下 AI 设置再试'}
           {run.error?.detail && (
-            <details className="small muted">
-              <summary>详情</summary>
-              <div className="mono">{run.error.detail}</div>
+            <details className="prompt-details">
+              <summary>查看详情</summary>
+              <pre className="prompt-preview">{run.error.detail}</pre>
             </details>
           )}
-        </>
+        </div>
       ) : (
         <div className="result-text">
           {run.text || (streaming ? <span className="muted">正在生成…</span> : null)}
@@ -112,42 +108,33 @@ export function ResultCard(): JSX.Element | null {
         </div>
       )}
 
-      {readOnly && (
-        <div className="small muted" style={{ marginTop: 8 }}>
-          🔒 只读模式：可以看结果，但不能应用到正文。退出只读后再接受。
+      {readOnly && <p className="result-note">只读模式：可以看结果，但不能应用到正文。退出只读后再接受。</p>}
+
+      {done && <div className="result-rule" />}
+
+      {done && run.fim !== true && (
+        <div className="result-modes" role="group" aria-label="结果落点">
+          <button
+            type="button"
+            className={run.mode === 'replace' ? 'result-mode result-mode--on' : 'result-mode'}
+            aria-pressed={run.mode === 'replace'}
+            onClick={() => setRunMode('replace')}
+          >
+            替换本段
+          </button>
+          <button
+            type="button"
+            className={run.mode === 'append' ? 'result-mode result-mode--on' : 'result-mode'}
+            aria-pressed={run.mode === 'append'}
+            onClick={() => setRunMode('append')}
+          >
+            插入新段
+          </button>
         </div>
       )}
 
-      {done && (
-        <div className="result-actions">
-          {run.fim === true ? (
-            // FIM 生成的是夹在前后文之间的补全文字：覆盖本段会丢原文，所以只给「插入新段」
-            <span className="small muted">FIM 补全只能插入新段（不会覆盖原文）</span>
-          ) : (
-            <>
-              <button
-                type="button"
-                className={`btn btn--sm ${run.mode === 'replace' ? 'btn--primary' : 'btn--ghost'}`}
-                onClick={() => setRunMode('replace')}
-              >
-                替换本段
-              </button>
-              <button
-                type="button"
-                className={`btn btn--sm ${run.mode === 'append' ? 'btn--primary' : 'btn--ghost'}`}
-                onClick={() => setRunMode('append')}
-              >
-                插入新段
-              </button>
-            </>
-          )}
-        </div>
-      )}
-
-      {readOnly && (
-        <div className="small muted" style={{ marginTop: 8 }}>
-          🔒 只读模式：可以看结果，但不能应用到正文。退出只读后再接受。
-        </div>
+      {done && run.fim === true && (
+        <p className="result-note">FIM 补全只能插入新段（不会覆盖原文）</p>
       )}
 
       {done && (
