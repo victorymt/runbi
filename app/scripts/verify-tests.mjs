@@ -511,6 +511,13 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
   },
   {
+    name: '焦点离开菜单后不抢方向键',
+    file: 'src/components/Editor.tsx',
+    search: '      if (!menuRef.current?.contains(document.activeElement)) return',
+    replace: '      // 变异：无条件抢方向键',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/EditorHistory.test.tsx'] },
+  },
+  {
     name: '⋯ 菜单打开后聚焦第一项',
     file: 'src/components/Editor.tsx',
     search: '    menuItemRefs.current.find((el): el is HTMLButtonElement => Boolean(el))?.focus()',

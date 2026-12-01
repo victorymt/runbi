@@ -106,6 +106,21 @@ describe('Editor 的撤销 / 重做', () => {
     expect(document.activeElement).toBe(more)
   })
 
+  it('菜单打开时焦点移到正文，↑/↓ 不被菜单吞掉', async () => {
+    const user = userEvent.setup()
+    seedEditor()
+    render(<Editor />)
+    await user.click(screen.getByRole('button', { name: '更多' }))
+
+    // Tab / 点正文把焦点移出菜单后，菜单不能继续抢方向键
+    const textarea = screen.getByLabelText('第 1 段正文') as HTMLTextAreaElement
+    textarea.focus()
+    const notPrevented = fireEvent.keyDown(textarea, { key: 'ArrowDown' })
+    // fireEvent 返回 false 表示事件被 preventDefault 了
+    expect(notPrevented).toBe(true)
+    expect(document.activeElement).toBe(textarea)
+  })
+
   it('只读模式下按钮禁用', () => {
     const { pid } = seedEditor()
     render(<Editor />)
