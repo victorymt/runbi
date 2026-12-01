@@ -4,7 +4,7 @@ import { PROVIDER_PRESETS } from '../lib/storage'
 import { testConnection, testFimConnection } from '../lib/ai'
 import { DEEPSEEK_FIM_ENDPOINT, DEEPSEEK_FIM_MODEL, fimModelOf, isFimActive } from '../lib/fim'
 import { DEFAULT_SYSTEM_PROMPT } from '../lib/context'
-import type { AiErrorKind } from '../types'
+import type { AiErrorInfo, AiErrorKind } from '../types'
 import { Sheet } from './Sheet'
 
 /** 每种失败原因给一句「下一步该点哪」的建议，而不是只显示「失败」。 */
@@ -46,50 +46,70 @@ export function SettingsSheet() {
 
   const configured = Boolean(settings.baseUrl.trim() && settings.apiKey.trim() && settings.model.trim())
 
-  async function handleTest() {
-    if (testing) return
-    setTesting(true)
-    setResult(null)
+  /**
+   * 连接测试的公共流程（聊天 / FIM 共用）：重入保护、忙碌态、成功/失败 toast、结果面板。
+   * 两条路径之前各写一份，已经出现过「只给主路径设 advice」这种分叉。
+   */
+  async function runTest(opts: {
+    busy: boolean
+    setBusy: (v: boolean) => void
+    setTestResult: (r: TestResult | null) => void
+    request: () => Promise<{ ok: true } | { ok: false; error: AiErrorInfo }>
+    okMessage: string
+    okToast: string
+    failPrefix: string
+    adviceOf?: (kind: AiErrorKind) => string
+  }): Promise<void> {
+    if (opts.busy) return
+    opts.setBusy(true)
+    opts.setTestResult(null)
     try {
-      const r = await testConnection(settings)
+      const r = await opts.request()
       if (r.ok) {
-        setResult({ ok: true, message: `连接成功，${settings.model} 可以用了。` })
-        toast('连接成功', 'success')
+        opts.setTestResult({ ok: true, message: opts.okMessage })
+        toast(opts.okToast, 'success')
       } else {
-        const advice = ADVICE[r.error.kind] ?? ADVICE.unknown
-        setResult({ ok: false, message: r.error.message, advice, detail: r.error.detail })
-        toast(`连接失败：${r.error.message}`, 'error')
+        opts.setTestResult({
+          ok: false,
+          message: r.error.message,
+          advice: opts.adviceOf ? opts.adviceOf(r.error.kind) : undefined,
+          detail: r.error.detail,
+        })
+        toast(`${opts.failPrefix}：${r.error.message}`, 'error')
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      setResult({ ok: false, message: `测试失败：${message}`, advice: ADVICE.unknown })
-      toast('测试失败', 'error')
+      opts.setTestResult({ ok: false, message: `测试失败：${message}`, advice: opts.adviceOf?.('unknown') })
+      toast(`${opts.failPrefix}`, 'error')
     } finally {
-      setTesting(false)
+      opts.setBusy(false)
     }
   }
 
+  async function handleTest() {
+    await runTest({
+      busy: testing,
+      setBusy: setTesting,
+      setTestResult: setResult,
+      request: () => testConnection(settings),
+      okMessage: `连接成功，${settings.model} 可以用了。`,
+      okToast: '连接成功',
+      failPrefix: '连接失败',
+      adviceOf: (kind) => ADVICE[kind] ?? ADVICE.unknown,
+    })
+  }
+
   async function handleTestFim() {
-    if (fimTesting) return
-    setFimTesting(true)
-    setFimResult(null)
-    try {
-      const r = await testFimConnection(settings)
-      if (r.ok) {
-        setFimResult({ ok: true, message: `FIM 接口可用，${fimModelOf(settings)} 可以接着写了。` })
-        toast('FIM 接口连接成功', 'success')
-      } else {
-        // FIM 的失败文案已按端点/模型/CORS 分好类并写清下一步，不再叠一段 advice
-        setFimResult({ ok: false, message: r.error.message, detail: r.error.detail })
-        toast(`FIM 连接失败：${r.error.message}`, 'error')
-      }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      setFimResult({ ok: false, message: `测试失败：${message}` })
-      toast('FIM 测试失败', 'error')
-    } finally {
-      setFimTesting(false)
-    }
+    // FIM 的失败文案已按端点/模型/CORS 分好类并写清下一步，不再叠一段 advice
+    await runTest({
+      busy: fimTesting,
+      setBusy: setFimTesting,
+      setTestResult: setFimResult,
+      request: () => testFimConnection(settings),
+      okMessage: `FIM 接口可用，${fimModelOf(settings)} 可以接着写了。`,
+      okToast: 'FIM 接口连接成功',
+      failPrefix: 'FIM 连接失败',
+    })
   }
 
   function setNumber(patch: 'temperature' | 'maxTokens' | 'contextWindow', raw: string) {
@@ -320,7 +340,6 @@ export function SettingsSheet() {
                       </span>
                     </div>
                     <div className={fimResult.ok ? 'small' : 'result-text--error'}>{fimResult.message}</div>
-                    {fimResult.advice && <div className="field-hint">怎么办：{fimResult.advice}</div>}
                     {fimResult.detail && <div className="mono muted small">{fimResult.detail}</div>}
                   </div>
                 </div>

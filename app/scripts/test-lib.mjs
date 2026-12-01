@@ -14,7 +14,13 @@ import {
   paragraphsFromText,
   splitIntoParagraphs,
 } from '../src/lib/paragraphs.ts'
-import { buildFimPrompt, buildPrompt, estimateBudget } from '../src/lib/context.ts'
+import {
+  FOLLOW_MAX_PARAS,
+  MIN_USABLE_TOKENS,
+  buildFimPrompt,
+  buildPrompt,
+  estimateBudget,
+} from '../src/lib/context.ts'
 import { CUSTOM_ACTION, DEFAULT_ACTIONS, actionMeta, createAction, normalizeActions } from '../src/lib/actions.ts'
 import {
   chatCompletionsUrl,
@@ -1133,6 +1139,15 @@ test('fim: normalizeFim trim 合法值并截断超长地址', () => {
   eq(Array.from(long.endpoint).length, FIM_ENDPOINT_MAX)
 })
 
+test('fim: normalizeFim 按字符截断，非 BMP 字符不会留下半个代理项', () => {
+  // 第 500 个字符边界上放 emoji：按 UTF-16 码元 slice 会切出孤立代理项
+  const endpoint = 'a'.repeat(FIM_ENDPOINT_MAX - 1) + '😀😀'
+  const out = normalizeFim({ endpoint })
+  eq(Array.from(out.endpoint).length, FIM_ENDPOINT_MAX)
+  ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(out.endpoint), '不能留下孤立代理项')
+  ok(out.endpoint.endsWith('😀'), '边界上的完整字符应保留')
+})
+
 test('fim: 只开开关不填地址不算可用（运行时退回普通对话接口）', () => {
   eq(isFimActive(settings()), false)
   eq(isFimActive(settings({ fim: { ...fimConf(), enabled: false } })), false)
@@ -1266,8 +1281,8 @@ test('fim: 只覆盖目标段落的卡片不会被误报「已省略」', () => 
   eq(built.trimmed, [])
 })
 
-test('fim: 后文取紧邻的 2 段（第 4、5 段）一起进 suffix', () => {
-  // 后文窗口是 FOLLOW_MAX_PARAS=2：第 4、5 段都在窗口内，会一起进 suffix
+test(`fim: 后文取紧邻的 ${FOLLOW_MAX_PARAS} 段一起进 suffix`, () => {
+  // 第 4、5 段都在 FOLLOW_MAX_PARAS 窗口内，会一起进 suffix
   const paragraphs = [
     para('p1', '第一段正文。'),
     para('p2', '第二段正文，紧挨目标。'),
@@ -1328,13 +1343,14 @@ test('fim: 超出上下文预算时从开头截前文，保留紧挨续写点的
       target,
       targetIndex: paragraphs.length - 1,
       contextCards: cards,
-      // usable = min(400, max(256, 400 - 100)) = 300：走正常「窗口 - maxTokens」预算，不是兜底夹紧
+      // 走正常「窗口 - maxTokens」预算，而不是 MIN_USABLE_TOKENS 兜底夹紧
       settings: settings({ contextWindow: 400, maxTokens: 100 }),
     }),
   )
+  const usable = Math.min(400, Math.max(MIN_USABLE_TOKENS, 400 - 100))
   ok(built.prompt.startsWith('…'), `应从头截断，实际开头：${built.prompt.slice(0, 20)}`)
   ok(built.prompt.endsWith('目标段落本身很短，必须留下。'), '结尾（续写点）必须保留')
-  ok(built.promptTokens <= 300, `应裁进可用预算，实际 ${built.promptTokens}`)
+  ok(built.promptTokens <= usable, `应裁进可用预算 ${usable}，实际 ${built.promptTokens}`)
   ok(
     built.trimmed.some((t) => t.includes('前文过长')),
     `trimmed 应说明前文被截断，实际 ${JSON.stringify(built.trimmed)}`,
@@ -1369,6 +1385,55 @@ test('fim: 后文因预算被丢掉后，前文按完整预算重裁（不会只
   // 丢掉后文后预算变宽 256：前文必须重新裁到 256 而不是保留第一轮的 1 token
   ok(built.promptTokens >= 200, `前文应按完整预算重裁，实际只剩 ${built.promptTokens} token`)
   ok(built.promptTokens <= 256, `不能超出可用预算，实际 ${built.promptTokens}`)
+})
+
+test('fim: 窗口内但被 800 字上限挤掉的段落，要按「已省略」提示（不能当成已发送）', () => {
+  const paragraphs = [
+    para('p1', '第一段正文。'),
+    para('p2', '第二段正文，紧挨目标。'),
+    para('p3', '目标段落，接着这里写。'),
+    // 第一段后文就写满 800 字上限，窗口里第二段后文实际没进 suffix
+    para('p4', '后文四：' + '占满后文预算的文字。'.repeat(80)),
+    para('p5', '后文五：这段实际没发给模型。'),
+  ]
+  const built = buildFimPrompt(
+    fimPromptInput({
+      paragraphs,
+      contextCards: [
+        card({ id: 'c-p2', label: '前文 · 第 2 段', paragraphIds: ['p2'] }),
+        card({ id: 'c-p5', label: '第 5 段', paragraphIds: ['p5'] }),
+      ],
+    }),
+  )
+  excludes(built.suffix, '这段实际没发给模型')
+  ok(
+    built.trimmed.some((t) => t.includes('第 5 段')),
+    `窗口内但没进 suffix 的段落应提示已省略，实际 ${JSON.stringify(built.trimmed)}`,
+  )
+})
+
+test('fim: 后文挤爆预算、丢掉后前文恢复全长时，不应误报「前文过长」', () => {
+  const paragraphs = [
+    para('p1', '第一段正文，很短。'),
+    para('p2', '目标段落，接着这里写。'),
+    para('p3', '后文：' + '把预算顶爆的后文。'.repeat(80)),
+  ]
+  const built = buildFimPrompt(
+    fimPromptInput({
+      paragraphs,
+      target: paragraphs[1],
+      targetIndex: 1,
+      contextCards: [card({ id: 'c-p1', label: '前文 · 第 1 段', paragraphIds: ['p1'] })],
+      settings: settings({ contextWindow: 400, maxTokens: 2000 }),
+    }),
+  )
+  // 前文本身只有几十 token，丢掉后文后应该完整保留
+  eq(built.prompt, '第一段正文，很短。\n\n目标段落，接着这里写。')
+  ok(built.trimmed.some((t) => t.includes('已省略「后文」')), `应提示后文被丢弃，实际 ${JSON.stringify(built.trimmed)}`)
+  ok(
+    !built.trimmed.some((t) => t.includes('前文过长')),
+    `前文其实完整发送，不能报「前文过长」，实际 ${JSON.stringify(built.trimmed)}`,
+  )
 })
 
 test('fim: 空文档第一段没有前文时 prompt 为空（交给 store 回退普通接口）', () => {
@@ -1509,6 +1574,40 @@ test('fim: 404 提示 FIM 端点路径（不是笼统的 baseURL）', async () =
     const events = await runFim()
     eq(events.errors[0].kind, 'notfound')
     includes(events.errors[0].message, '/beta/completions')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('fim: 402 额度不足给出充值提示（不能引向检查地址）', async () => {
+  stubFetch(() => jsonResponse({ error: { message: 'insufficient balance' } }, 402))
+  try {
+    const events = await runFim()
+    eq(events.errors[0].kind, 'unknown')
+    includes(events.errors[0].message, '额度不足')
+    includes(events.errors[0].message, '充值')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('fim: 结构化错误里带 model 字样但真因是 suffix 不支持时，不能误报模型名', async () => {
+  stubFetch(() =>
+    jsonResponse(
+      {
+        error: {
+          message: 'unsupported_parameter: suffix is not supported for model deepseek-chat',
+          code: 'unsupported_parameter',
+          param: 'suffix',
+        },
+      },
+      400,
+    ),
+  )
+  try {
+    const events = await runFim()
+    eq(events.errors[0].kind, 'unknown')
+    includes(events.errors[0].message, 'prompt + suffix')
   } finally {
     restoreFetch()
   }

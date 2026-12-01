@@ -157,8 +157,11 @@ export function ContextSheet() {
         {isFimActive(settings) && (
           <div className="card card--muted">
             <div className="card-list">
-              <div className="small">已开启 FIM 补全：续写只发送「紧邻的连续前文 + 后文」，不发送【任务】和备注。</div>
-              <div className="field-hint">上面的预算条仍按普通对话口径估算；FIM 实际发送的内容更少。</div>
+              <div className="small">
+                已启用 FIM 接口：勾了「支持 FIM 补全」且结果落点为「插入新段」的动作，会只发送紧邻的连续前文 + 后文，
+                不发送【任务】和备注（首段没有前文时仍回退普通对话接口）。
+              </div>
+              <div className="field-hint">预算条仍按普通对话口径估算；FIM 实际发送的内容更少。</div>
             </div>
           </div>
         )}

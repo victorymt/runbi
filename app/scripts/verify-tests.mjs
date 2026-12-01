@@ -148,6 +148,54 @@ const MUTATIONS = [
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
+    name: '丢掉后文、前文恢复全长时不误报「前文过长」',
+    file: 'src/lib/context.ts',
+    search: "  if (prefixTruncated) trimmed.push('前文过长，已省略开头部分（超出模型上下文预算）')",
+    replace: "  trimmed.push('前文过长，已省略开头部分（超出模型上下文预算）')",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '后文 id 用真正拼进去的段落（不是窗口切片）',
+    file: 'src/lib/context.ts',
+    search: '  return { targetIndex, targetText, cards, followingText, followingIds: usedFollowingIds, hasMoreFollowing }',
+    replace:
+      '  return { targetIndex, targetText, cards, followingText, followingIds: followParas.map((p) => p.id), hasMoreFollowing }',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'FIM 配置截断按字符而不是 UTF-16 码元',
+    file: 'src/lib/fim.ts',
+    search: "  return chars.length <= max ? text : chars.slice(0, max).join('')",
+    replace: '  return text.slice(0, max)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'FIM 402 额度不足给出充值提示',
+    file: 'src/lib/ai.ts',
+    search:
+      "  if (status === 402) {\n    return {\n      kind: 'unknown',\n      message: 'FIM 账户额度不足（402）。",
+    replace:
+      "  if (status === 999) {\n    return {\n      kind: 'unknown',\n      message: 'FIM 账户额度不足（402）。",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'FIM 400 先看结构化字段，不误报模型名',
+    file: 'src/lib/ai.ts',
+    search:
+      "  if (status === 400 || status === 422) {\n    if (isModelNameError(lower)) {\n      return {\n        kind: 'model',\n        message: 'FIM 模型名不对（400）。",
+    replace:
+      "  if (status === 400 || status === 422) {\n    if (/model/.test(lower)) {\n      return {\n        kind: 'model',\n        message: 'FIM 模型名不对（400）。",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '替换类动作保存时清掉 useFim',
+    file: 'src/components/ActionEditorSheet.tsx',
+    search:
+      "    saveAction({ ...draft, label, instruction, useFim: draft.defaultMode === 'append' && draft.useFim === true })",
+    replace: '    saveAction({ ...draft, label, instruction, useFim: draft.useFim })',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ActionEditorSheet.test.tsx'] },
+  },
+  {
     name: 'FIM 的 max_tokens 裁到端点上限',
     file: 'src/lib/ai.ts',
     search: '    max_tokens: Math.min(maxTokensOf(settings), FIM_MAX_TOKENS),',
@@ -178,21 +226,21 @@ const MUTATIONS = [
   {
     name: 'FIM 结果强制插入新段',
     file: 'src/store.ts',
-    search: "      mode: fimPayload ? 'append' : (opts?.mode ?? meta.defaultMode),",
+    search: "      mode: plan.kind === 'fim' ? 'append' : (opts?.mode ?? meta.defaultMode),",
     replace: '      mode: opts?.mode ?? meta.defaultMode,',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/fim.test.ts'] },
   },
   {
     name: '按实际走的接口校验配置（FIM 缺 Key 时拦下）',
     file: 'src/store.ts',
-    search: '    const configIssue = fimPayload ? fimConfigError(settings) : chatConfigError(settings)',
+    search: "    const configIssue = plan.kind === 'fim' ? fimConfigError(settings) : chatConfigError(settings)",
     replace: '    const configIssue = null',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/fim.test.ts'] },
   },
   {
     name: 'FIM 路径用 FIM 的配置校验（只配 FIM 端点也能续写）',
     file: 'src/store.ts',
-    search: '    const configIssue = fimPayload ? fimConfigError(settings) : chatConfigError(settings)',
+    search: "    const configIssue = plan.kind === 'fim' ? fimConfigError(settings) : chatConfigError(settings)",
     replace: '    const configIssue = chatConfigError(settings)',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/fim.test.ts'] },
   },

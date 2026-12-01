@@ -17,14 +17,14 @@ import type {
 import { CUSTOM_ACTION, actionMeta } from './actions.ts'
 import { MESSAGE_OVERHEAD_TOKENS, estimateTokens } from './token.ts'
 
-/** 续写/改写时，最多带几段「后文」供衔接 */
-const FOLLOW_MAX_PARAS = 2
+/** 续写/改写时，最多带几段「后文」供衔接（导出给测试引用，避免两边各抄一份） */
+export const FOLLOW_MAX_PARAS = 2
 /** 「后文」最多带多少字符（防止目标在文档中间时把后半篇全塞进去） */
 const FOLLOW_MAX_CHARS = 800
 /** contextWindow 没填时的兜底值 */
 const DEFAULT_CONTEXT_WINDOW = 32000
-/** 至少给 prompt 留多少 token 空间（防止 maxTokens 比窗口还大） */
-const MIN_USABLE_TOKENS = 256
+/** 至少给 prompt 留多少 token 空间（防止 maxTokens 比窗口还大）；导出给测试引用 */
+export const MIN_USABLE_TOKENS = 256
 
 export interface BuildPromptInput {
   actionId: AiActionId
@@ -103,6 +103,8 @@ interface Prepared {
   targetText: string
   cards: PreparedCard[]
   followingText: string
+  /** 真正拼进 followingText 的段落 id（可能因为空段落 / 800 字上限而被跳过） */
+  followingIds: ID[]
   hasMoreFollowing: boolean
 }
 
@@ -148,10 +150,11 @@ function prepare(input: BuildPromptInput): Prepared {
 
   const wantsFollowing = metaOf(input).useFollowing === true
   const followParas = wantsFollowing ? paragraphs.slice(targetIndex + 1, targetIndex + 1 + FOLLOW_MAX_PARAS) : []
-  const followingIds = new Set<ID>(followParas.map((p) => p.id))
+  const followWindowIds = new Set<ID>(followParas.map((p) => p.id))
 
   // 后文最多 FOLLOW_MAX_CHARS 字符
   const followTexts: string[] = []
+  const usedFollowingIds: ID[] = []
   let used = 0
   for (const p of followParas) {
     const t = (p.text ?? '').trim()
@@ -160,6 +163,7 @@ function prepare(input: BuildPromptInput): Prepared {
     const remain = FOLLOW_MAX_CHARS - used
     const piece = truncateChars(t, remain)
     followTexts.push(piece)
+    usedFollowingIds.push(p.id)
     used += Array.from(piece).length
   }
   const followingText = followTexts.join('\n\n')
@@ -173,7 +177,7 @@ function prepare(input: BuildPromptInput): Prepared {
       wantsFollowing &&
       card.kind === 'paragraphs' &&
       (card.paragraphIds?.length ?? 0) > 0 &&
-      card.paragraphIds!.every((id) => followingIds.has(id))
+      card.paragraphIds!.every((id) => followWindowIds.has(id))
     ) {
       continue
     }
@@ -188,7 +192,7 @@ function prepare(input: BuildPromptInput): Prepared {
     })
   }
 
-  return { targetIndex, targetText, cards, followingText, hasMoreFollowing }
+  return { targetIndex, targetText, cards, followingText, followingIds: usedFollowingIds, hasMoreFollowing }
 }
 
 function targetSectionLabel(input: BuildPromptInput, prepared: Prepared): string {
@@ -371,6 +375,11 @@ export interface BuiltFimPrompt {
   trimmed: string[]
 }
 
+/** 截断回退系数：按 token 估算裁一次后仍超预算时，每次再缩 10% */
+const TRUNCATE_SHRINK_RATIO = 0.9
+/** 截断回退的最大次数：防止估算永不到位时死循环 */
+const TRUNCATE_MAX_RETRY = 24
+
 /**
  * 从头部截到预算内，保留离续写点最近的尾部。
  * 越靠后的字越重要：FIM 的 prompt 是「紧挨着光标的前文」，开头是离得最远的那几段。
@@ -383,8 +392,8 @@ function truncateHeadToBudget(text: string, budget: number): string {
   let out = keep >= chars.length ? text : chars.slice(chars.length - keep).join('')
   // 估算本身不精确，按比例回退几次直到真的进预算；最多 24 次，避免死循环
   let guard = 0
-  while (estimateTokens(out) > budget && keep > 1 && guard < 24) {
-    keep = Math.max(1, Math.floor(keep * 0.9))
+  while (estimateTokens(out) > budget && keep > 1 && guard < TRUNCATE_MAX_RETRY) {
+    keep = Math.max(1, Math.floor(keep * TRUNCATE_SHRINK_RATIO))
     out = chars.slice(chars.length - keep).join('')
     guard++
   }
@@ -439,13 +448,11 @@ export function buildFimPrompt(input: BuildPromptInput): BuiltFimPrompt {
   if (targetText) prefixTexts.push(targetText)
   const prefix = prefixTexts.join('\n\n')
 
-  // 后文沿用 prepare 的裁剪结果（最多 2 段 / 800 字），它已经是紧挨续写点的连续正文
+  // 后文沿用 prepare 的裁剪结果（最多 2 段 / 800 字），它已经是紧挨续写点的连续正文。
+  // 用 prepare 记录的「真正拼进去的 id」而不是重新按窗口切片：空段落和 800 字截断
+  // 会让窗口内的段落实际没进 suffix，按窗口推会把它们误当成「已发送」而漏掉省略提示。
   const suffix = prepared.followingText
-  const suffixIds = new Set<ID>()
-  if (suffix) {
-    const followParas = paragraphs.slice(targetIndex + 1, targetIndex + 1 + FOLLOW_MAX_PARAS)
-    for (const p of followParas) suffixIds.add(p.id)
-  }
+  const suffixIds = new Set<ID>(prepared.followingIds)
 
   // 被省略的段落类上下文：既不在紧邻前文里，也不在后文里
   for (const [id, card] of covered) {
@@ -466,22 +473,29 @@ export function buildFimPrompt(input: BuildPromptInput): BuiltFimPrompt {
   let promptText = prefix
   let suffixText = suffix
   let tokens = estimateTokens(promptText) + estimateTokens(suffixText)
+  let prefixTruncated = false
+  let suffixDropped = false
 
   if (tokens > usable) {
     // 先保后文（接缝那几段比开头重要），把前文开头截掉
     const suffixTokens = estimateTokens(suffixText)
     promptText = truncateHeadToBudget(prefix, Math.max(1, usable - suffixTokens))
-    trimmed.push('前文过长，已省略开头部分（超出模型上下文预算）')
+    prefixTruncated = promptText !== prefix
     tokens = estimateTokens(promptText) + suffixTokens
   }
   if (tokens > usable && suffixText) {
     suffixText = ''
+    suffixDropped = true
     // 后文丢掉后预算变宽：必须按完整可用预算重裁前文，
     // 否则会保留上一轮按「usable - suffixTokens」截出的一小截，等于白丢后文。
     promptText = truncateHeadToBudget(prefix, usable)
-    trimmed.push('已省略「后文」（超出模型上下文预算）')
+    prefixTruncated = promptText !== prefix
     tokens = estimateTokens(promptText)
   }
+  // 提示必须按最终状态写：先丢后文、再把前文恢复成全长的场景，
+  // 不能还留着「前文过长，已省略开头部分」这句和实际发送内容矛盾的话。
+  if (prefixTruncated) trimmed.push('前文过长，已省略开头部分（超出模型上下文预算）')
+  if (suffixDropped) trimmed.push('已省略「后文」（超出模型上下文预算）')
   if (tokens > usable) {
     trimmed.push('目标段落本身较长，可能仍然超出模型上下文预算，建议先精简这一段')
   }

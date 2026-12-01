@@ -792,29 +792,39 @@ export const useApp = create<AppState>((set, get) => ({
     // 用户显式提供了 FIM 端点时，声明了 useFim 的续写类动作改走 FIM：只发前文和后文。
     // 空文档第一段没有前文，FIM 无从补起（prompt 为空），退回普通对话接口并告知用户。
     const fimCandidate = shouldUseFim(meta, settings) ? buildFimPrompt(promptInput) : null
-    let fimPayload: { prompt: string; suffix: string } | null = null
-    let chatMessages: ChatMessage[] = []
-    let promptTokens = 0
-    let promptPreview = ''
-    let trimmed: string[] = []
+    /**
+     * 本次实际要发的 prompt。用可辨识联合而不是几个「先声明、再在两个分支里赋值」的变量：
+     * 配置校验、mode、发送方式都从同一次判断推出，不会再出现「看起来走 FIM、实际发 chat」的错位。
+     */
+    type PromptPlan =
+      | { kind: 'fim'; prompt: string; suffix: string; promptTokens: number; promptPreview: string; trimmed: string[] }
+      | { kind: 'chat'; messages: ChatMessage[]; promptTokens: number; promptPreview: string; trimmed: string[] }
+    let plan: PromptPlan
     if (fimCandidate && fimCandidate.prompt.trim()) {
-      fimPayload = { prompt: fimCandidate.prompt, suffix: fimCandidate.suffix }
-      promptTokens = fimCandidate.promptTokens
-      promptPreview = fimCandidate.promptPreview
-      trimmed = fimCandidate.trimmed
+      plan = {
+        kind: 'fim',
+        prompt: fimCandidate.prompt,
+        suffix: fimCandidate.suffix,
+        promptTokens: fimCandidate.promptTokens,
+        promptPreview: fimCandidate.promptPreview,
+        trimmed: fimCandidate.trimmed,
+      }
     } else {
       const built = buildPrompt(promptInput)
-      chatMessages = built.messages
-      promptTokens = built.promptTokens
-      promptPreview = built.promptPreview
-      trimmed = built.trimmed
-      if (fimCandidate) trimmed.push('FIM 需要至少一段前文，当前没有可用前文，已改用普通对话接口')
+      if (fimCandidate) built.trimmed.push('FIM 需要至少一段前文，当前没有可用前文，已改用普通对话接口')
+      plan = {
+        kind: 'chat',
+        messages: built.messages,
+        promptTokens: built.promptTokens,
+        promptPreview: built.promptPreview,
+        trimmed: built.trimmed,
+      }
     }
 
     // 按「这次实际走哪条接口」检查配置，而不是笼统地要求全部填齐：
     // 只配了 FIM 端点的用户点续写不该被空 baseURL 拦住；反过来，FIM 因没前文回退到对话时
     // 也不能只报一句「还没有填写接口地址」——用和目标路径一致的引导。
-    const configIssue = fimPayload ? fimConfigError(settings) : chatConfigError(settings)
+    const configIssue = plan.kind === 'fim' ? fimConfigError(settings) : chatConfigError(settings)
     if (configIssue) {
       get().toast(configIssue.message, 'error')
       set({ sheet: 'settings' })
@@ -827,15 +837,15 @@ export const useApp = create<AppState>((set, get) => ({
       actionLabel: meta.label,
       targetParagraphId: target.id,
       // FIM 生成的是「夹在前后文中间」的文字，只能插到目标段落后面；替换整段会丢原文
-      mode: fimPayload ? 'append' : (opts?.mode ?? meta.defaultMode),
+      mode: plan.kind === 'fim' ? 'append' : (opts?.mode ?? meta.defaultMode),
       status: 'streaming',
       text: '',
-      promptTokens,
-      promptPreview,
-      trimmed,
+      promptTokens: plan.promptTokens,
+      promptPreview: plan.promptPreview,
+      trimmed: plan.trimmed,
       startedAt: Date.now(),
       instruction: opts?.instruction,
-      fim: fimPayload !== null,
+      fim: plan.kind === 'fim',
     }
     set({ run, sheet: null })
 
@@ -864,10 +874,10 @@ export const useApp = create<AppState>((set, get) => ({
         set({ run: { ...cur, status: 'error', error } })
       },
     }
-    if (fimPayload) {
-      await streamFim({ settings, prompt: fimPayload.prompt, suffix: fimPayload.suffix, ...callbacks })
+    if (plan.kind === 'fim') {
+      await streamFim({ settings, prompt: plan.prompt, suffix: plan.suffix, ...callbacks })
     } else {
-      await streamChat({ settings, messages: chatMessages, ...callbacks })
+      await streamChat({ settings, messages: plan.messages, ...callbacks })
     }
   },
 

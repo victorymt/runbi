@@ -17,8 +17,18 @@ export const FIM_ENDPOINT_MAX = 500
 /** FIM 专用模型名的长度上限（和主模型名同一量级） */
 export const FIM_MODEL_MAX = 200
 
-/** 老版本/新安装的默认值：关掉，保证不改变原有续写行为 */
-export const EMPTY_FIM: FimSettings = { enabled: false, endpoint: '', model: '' }
+/** 按「字符」（码点）截断，而不是按 UTF-16 码元：emoji / 生僻字不会被切成孤立代理项 */
+function truncateCodePoints(text: string, max: number): string {
+  const chars = Array.from(text)
+  return chars.length <= max ? text : chars.slice(0, max).join('')
+}
+
+/**
+ * 老版本/新安装的默认值：关掉，保证不改变原有续写行为。
+ * 冻结住：DEFAULT_SETTINGS 会直接引用这个对象，防止某处写成 `settings.fim.enabled = true`
+ * 把模块级默认值一起改掉（那样「恢复默认」后 FIM 还是开着的）。
+ */
+export const EMPTY_FIM: FimSettings = Object.freeze({ enabled: false, endpoint: '', model: '' })
 
 /** DeepSeek 官方 FIM 端点：写在 /beta 下，且模型名和聊天模型不同。设置页和错误提示共用一份。 */
 export const DEEPSEEK_FIM_ENDPOINT = 'https://api.deepseek.com/beta/completions'
@@ -39,8 +49,8 @@ export const FIM_MAX_TOKENS = 4096
 export function normalizeFim(raw: unknown): FimSettings {
   if (!raw || typeof raw !== 'object') return { ...EMPTY_FIM }
   const r = raw as Partial<FimSettings>
-  const endpoint = typeof r.endpoint === 'string' ? r.endpoint.trim().slice(0, FIM_ENDPOINT_MAX) : ''
-  const model = typeof r.model === 'string' ? r.model.trim().slice(0, FIM_MODEL_MAX) : ''
+  const endpoint = typeof r.endpoint === 'string' ? truncateCodePoints(r.endpoint.trim(), FIM_ENDPOINT_MAX) : ''
+  const model = typeof r.model === 'string' ? truncateCodePoints(r.model.trim(), FIM_MODEL_MAX) : ''
   return {
     // 只有显式 true 才算启用：字符串 "true"、1 之类的手改数据不当真
     enabled: r.enabled === true,

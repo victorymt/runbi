@@ -29,15 +29,20 @@ export const PROVIDER_PRESETS: { id: string; name: string; baseUrl: string; mode
   { id: 'zhipu', name: '智谱（需中转）', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash' },
 ]
 
+/** 全默认设置（新增设置字段时只改这一处，避免三处兜底分支漏改） */
+function defaultSettings(): AiSettings {
+  return { ...DEFAULT_SETTINGS, actions: normalizeActions(undefined), fim: normalizeFim(undefined) }
+}
+
 export async function loadSettings(): Promise<AiSettings> {
   try {
     const s = await get<AiSettings>(K_SETTINGS)
     // actions 可能是老版本存下的（没有提示词字段）或被手改坏的，统一过一遍校验；
     // fim 是老版本完全没有的字段，也必须补默认值，否则设置页读到 undefined 直接崩。
-    if (!s) return { ...DEFAULT_SETTINGS, actions: normalizeActions(undefined), fim: normalizeFim(undefined) }
-    return { ...DEFAULT_SETTINGS, ...s, actions: normalizeActions(s.actions), fim: normalizeFim(s.fim) }
+    if (!s) return defaultSettings()
+    return { ...defaultSettings(), ...s, actions: normalizeActions(s.actions), fim: normalizeFim(s.fim) }
   } catch {
-    return { ...DEFAULT_SETTINGS, actions: normalizeActions(undefined), fim: normalizeFim(undefined) }
+    return defaultSettings()
   }
 }
 

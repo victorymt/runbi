@@ -178,7 +178,7 @@ function classifyHttpError(status: number, bodyText: string): AiErrorInfo {
     }
   }
   if (status === 400 || status === 422) {
-    if (/model/.test(lower)) {
+    if (isModelNameError(lower)) {
       return {
         kind: 'model',
         message: '模型名不对（400）。请检查模型名是否与厂商提供的完全一致（大小写、版本号），或换一个模型。',
@@ -196,6 +196,24 @@ function classifyHttpError(status: number, bodyText: string): AiErrorInfo {
     message: `请求失败（HTTP ${status}）。请检查接口配置后重试。`,
     detail,
   }
+}
+
+/**
+ * 400/422 到底是「模型名错」还是「参数不被支持」。
+ * 不能只对整段响应体做 /model/ 匹配：网关回显请求参数时常见
+ * `unsupported_parameter: suffix is not supported for model xxx` —— 里面带 model，
+ * 但真问题是接口不支持该参数。有结构化字段（code / param / type）时先看它们，
+ * 没有才退回整串启发式。
+ */
+function isModelNameError(lowerBody: string): boolean {
+  const marker = lowerBody.match(/"(?:code|param|type)"\s*:\s*"([^"]*)"/g)
+  const structured = marker ? marker.join(' ').toLowerCase() : ''
+  if (structured) {
+    // 明确的「不支持这个参数」优先于 model 字样
+    if (/unsupported_parameter|suffix|prompt/.test(structured)) return false
+    if (/model_not_found|model_name|invalid_model|unknown_model/.test(structured)) return true
+  }
+  return /model/.test(lowerBody)
 }
 
 /**
@@ -221,6 +239,13 @@ function classifyFimHttpError(status: number, bodyText: string): AiErrorInfo {
       detail,
     }
   }
+  if (status === 402) {
+    return {
+      kind: 'unknown',
+      message: 'FIM 账户额度不足（402）。FIM 和聊天接口用同一个账户，请到厂商后台充值，或换一个 Key。',
+      detail,
+    }
+  }
   if (status === 429) {
     return {
       kind: 'ratelimit',
@@ -236,7 +261,7 @@ function classifyFimHttpError(status: number, bodyText: string): AiErrorInfo {
     }
   }
   if (status === 400 || status === 422) {
-    if (/model/.test(lower)) {
+    if (isModelNameError(lower)) {
       return {
         kind: 'model',
         message: 'FIM 模型名不对（400）。检查「FIM 模型名」是否与厂商文档一致；留空则沿用上面的模型名。',
@@ -325,10 +350,6 @@ export function chatConfigError(settings: AiSettings): AiErrorInfo | null {
   return null
 }
 
-/**
- * FIM 请求的配置检查：不需要 baseURL（FIM 有自己的端点），但需要 Key 和模型名
- * （FIM 专用模型没填就用主模型）。
- */
 /** FIM 请求的配置检查；store 在决定走 FIM 后也用它给出同样的引导文案 */
 export function fimConfigError(settings: AiSettings): AiErrorInfo | null {
   if (!isFimActive(settings)) {

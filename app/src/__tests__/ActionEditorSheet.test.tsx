@@ -103,6 +103,22 @@ describe('ActionEditorSheet', () => {
     expect(chip.getAttribute('aria-pressed')).toBe('false')
   })
 
+  it('把续写改成「替换本段」后保存，useFim 会被归零（不会悄悄留在数据里）', async () => {
+    const user = userEvent.setup()
+    render(<ActionEditorSheet />)
+
+    await user.click(screen.getByRole('button', { name: '编辑动作《续写》' }))
+    expect(actionsOf().find((a) => a.id === 'continue')?.useFim).toBe(true)
+
+    await user.click(screen.getByRole('button', { name: '替换本段' }))
+    // 替换类动作的 FIM 开关应立刻变灰不可点
+    expect((screen.getByRole('button', { name: '支持 FIM 补全' }) as HTMLButtonElement).disabled).toBe(true)
+    await user.click(screen.getByRole('button', { name: '保存' }))
+
+    expect(actionsOf().find((a) => a.id === 'continue')?.defaultMode).toBe('replace')
+    expect(actionsOf().find((a) => a.id === 'continue')?.useFim).toBe(false)
+  })
+
   it('提示词为空时拒绝保存，并给出提示（不再承诺「留空兜底」）', async () => {
     const user = userEvent.setup()
     render(<ActionEditorSheet />)
