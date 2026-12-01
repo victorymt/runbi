@@ -304,6 +304,11 @@ describe('撤销 / 重做', () => {
     // 模拟非受控 textarea 里 DOM 比 store 新（输入法上屏 / 移动端没派发 change）
     expect(state().mergeParagraphUp(second, '下一段里刚打的新字')).toBe(true)
     expect(textAt()).toBe('上一段下一段里刚打的新字')
+
+    // 撤销合并不能把「只存在于 DOM 的实时文本」一起吞掉：要回到两段、且第二段含新字
+    state().undo()
+    expect(state().doc?.paragraphs).toHaveLength(2)
+    expect(textAt(1)).toBe('下一段里刚打的新字')
   })
 
   it('后台标签缺 history 字段（旧结构）时切过去也能正常编辑和撤销', () => {

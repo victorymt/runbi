@@ -279,7 +279,7 @@ function touch(doc: Doc): Doc {
  * 在改动之前记一步历史。
  * text 类改动在合并窗口内只记第一次（连续打字 = 一步），结构操作永远单独成一步。
  */
-function captureHistory(kind: CaptureMeta['kind'], key: string): void {
+function captureHistory(kind: CaptureMeta['kind'], key: string, snapshotDoc?: Doc): void {
   const { doc, activeParagraphId, history, historyMeta } = useApp.getState()
   if (!doc) return
   const next: CaptureMeta = { docId: doc.id, key, kind, at: Date.now() }
@@ -288,7 +288,13 @@ function captureHistory(kind: CaptureMeta['kind'], key: string): void {
     useApp.setState({ historyMeta: next })
     return
   }
-  useApp.setState({ history: pushSnapshot(history, snapshotOf(doc, activeParagraphId)), historyMeta: next })
+  // snapshotDoc：调用方知道 DOM 里有 store 还没同步的文本时，用它构造快照，
+  // 否则撤销会连那几个字一起吞掉（textarea 是非受控的）
+  const snapDoc = snapshotDoc ?? doc
+  useApp.setState({
+    history: pushSnapshot(history, snapshotOf(snapDoc, activeParagraphId)),
+    historyMeta: next,
+  })
 }
 
 /** 断开合并窗口：切段落 / 切标签 / 撤销重做之后调用，别把两段无关的输入并成一步 */
@@ -774,7 +780,13 @@ export const useApp = create<AppState>((set, get) => ({
     // textarea 是非受控的：DOM 可能比 store 新（输入法上屏 / 移动端没派发 change）。
     // 合并必须用调用方递进来的实时文本，否则这几个字会被直接丢掉且撤销不回来。
     const curText = typeof currentText === 'string' ? currentText : cur.text
-    captureHistory('structural', 'structure')
+    // 历史快照要先带上实时文本：撤销合并时应该回到「两段、含刚打的字」，
+    // 而不是回到 store 里那份还没同步的旧文本（那样这几个字就永久丢了）。
+    const snapshotDoc =
+      curText === cur.text
+        ? doc
+        : { ...doc, paragraphs: doc.paragraphs.map((p) => (p.id === cur.id ? { ...p, text: curText } : p)) }
+    captureHistory('structural', 'structure', snapshotDoc)
     const paragraphs = doc.paragraphs.slice()
     paragraphs[idx - 1] = { ...prev, text: prev.text + curText }
     paragraphs.splice(idx, 1)

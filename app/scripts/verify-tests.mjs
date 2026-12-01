@@ -368,10 +368,19 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/ResultCard.test.tsx'] },
   },
   {
-    name: '重做时撤销栈超限丢最老的一条（方向不能反）',
+    name: '撤销时重做栈裁剪方向不能反',
     file: 'src/lib/history.ts',
     search: '  const future = capFuture([current, ...history.future])',
     replace: '  const future = capPast([current, ...history.future])',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '重做时撤销栈裁剪方向不能反',
+    file: 'src/lib/history.ts',
+    search:
+      '  return { applied, history: { past: capPast([...history.past, current]), future: rest } }',
+    replace:
+      '  return { applied, history: { past: capFuture([...history.past, current]), future: rest } }',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -379,6 +388,14 @@ const MUTATIONS = [
     file: 'src/store.ts',
     search: '    if (parts.length === 1 && doc.paragraphs[idx].text === parts[0]) return pid',
     replace: '    // 变异：无论如何都记一步历史',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
+  },
+  {
+    name: '合并的历史快照带上 DOM 实时文本（撤销不吞字）',
+    file: 'src/store.ts',
+    search:
+      '    const snapshotDoc =\n      curText === cur.text\n        ? doc\n        : { ...doc, paragraphs: doc.paragraphs.map((p) => (p.id === cur.id ? { ...p, text: curText } : p)) }',
+    replace: '    const snapshotDoc = doc',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
   },
   {
@@ -479,7 +496,7 @@ const MUTATIONS = [
     name: '段首退格合并是一步撤销（原子操作）',
     file: 'src/store.ts',
     search:
-      "    captureHistory('structural', 'structure')\n    const paragraphs = doc.paragraphs.slice()\n    paragraphs[idx - 1] = { ...prev, text: prev.text + curText }",
+      "    captureHistory('structural', 'structure', snapshotDoc)\n    const paragraphs = doc.paragraphs.slice()\n    paragraphs[idx - 1] = { ...prev, text: prev.text + curText }",
     replace: '    const paragraphs = doc.paragraphs.slice()\n    paragraphs[idx - 1] = { ...prev, text: prev.text + curText }',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
   },
