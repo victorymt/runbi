@@ -5,56 +5,60 @@
    ============================================================ */
 
 :root {
-  --paper: #fbfaf7;
-  --surface: #ffffff;
-  --surface-2: #f4f1ea;
-  --ink: #22201d;
-  --ink-soft: #55504a;
-  --muted: #8b857c;
-  --line: #e8e3da;
-  --line-strong: #d6cfc3;
-  --accent: #b45309;
-  --accent-soft: #fdf1e3;
-  --accent-ink: #ffffff;
-  --danger: #b91c1c;
-  --danger-soft: #fdeaea;
-  --ok: #15803d;
-  --radius: 16px;
-  --radius-sm: 10px;
+  /* OpenDesign · editorial-monocle：纸 / 墨 / 一个砖红强调色。
+     所有颜色用 oklch，方便后面按感知亮度微调（对比度不会被 hex 换算带偏）。 */
+  --paper: oklch(98% 0.004 95);
+  --surface: oklch(100% 0.002 95);
+  --surface-2: oklch(96% 0.004 95);
+  --ink: oklch(20% 0.018 70);
+  --ink-soft: oklch(32% 0.014 70);
+  --muted: oklch(48% 0.012 70);
+  --line: oklch(90% 0.006 95);
+  --line-strong: oklch(82% 0.008 95);
+  --accent: oklch(52% 0.1 28);
+  --accent-soft: oklch(52% 0.1 28 / 0.08);
+  --accent-ink: oklch(99% 0.002 95);
+  /* 「当前段」用的淡染：墨色低透明度，强调色留给少数交互点 */
+  --tint: oklch(20% 0.018 70 / 0.045);
+  --danger: oklch(50% 0.18 25);
+  --danger-soft: oklch(95% 0.03 25);
+  --ok: oklch(48% 0.09 155);
+  /* 编辑稿没有圆角卡片：只保留输入框/选中态的 2px 微圆角 */
+  --radius: 2px;
+  --radius-sm: 2px;
   --dock-h: 64px;
-  /* 移动端最小触控热区；标签本体比它矮，差值用来做透明热区 */
   --tap: 44px;
-  --tab-h: 36px;
-  /* 触控热区相对标签本体向外扩张的量（正值）。用 max(0px, …) 兜住
-     「本体比热区还高」的情况：不加下限会算出负值，乘 -1 后变成正值，
-     伪元素反而向内收缩 */
+  --tab-h: 40px;
   --tab-hot-outset: max(0px, calc((var(--tap) - var(--tab-h)) / 2));
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --serif: "Iowan Old Style", Charter, Georgia, "Songti SC", "Noto Serif CJK SC",
+    "Noto Serif SC", serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #141311;
-    --surface: #1d1b18;
-    --surface-2: #25221e;
-    --ink: #ece8e1;
-    --ink-soft: #b8b1a6;
-    --muted: #857e73;
-    --line: #2c2823;
-    --line-strong: #3b352e;
-    --accent: #e08b3c;
-    --accent-soft: #2b2118;
-    --accent-ink: #1a1207;
-    --danger: #f87171;
-    --danger-soft: #2e1a1a;
-    --ok: #4ade80;
+    /* 暗色仍保持「纸」的层次：黑纸、暖灰墨、砖红降一点饱和度 */
+    --paper: oklch(17% 0.004 95);
+    --surface: oklch(21% 0.005 95);
+    --surface-2: oklch(25% 0.006 95);
+    --ink: oklch(92% 0.008 95);
+    --ink-soft: oklch(76% 0.008 95);
+    --muted: oklch(62% 0.008 95);
+    --line: oklch(30% 0.006 95);
+    --line-strong: oklch(38% 0.008 95);
+    --accent: oklch(68% 0.11 30);
+    --accent-soft: oklch(68% 0.11 30 / 0.12);
+    --accent-ink: oklch(16% 0.01 70);
+    --tint: oklch(92% 0.008 95 / 0.06);
+    --danger: oklch(70% 0.16 25);
+    --danger-soft: oklch(28% 0.06 25);
+    --ok: oklch(72% 0.1 155);
   }
 }
-
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
@@ -72,7 +76,7 @@ body {
   color: var(--ink);
   font-family: var(--font);
   font-size: 16px;
-  line-height: 1.65;
+  line-height: 1.7;
   overscroll-behavior-y: none;
   -webkit-font-smoothing: antialiased;
 }
@@ -100,10 +104,9 @@ select {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: calc(var(--safe-t) + 10px) 14px 10px;
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--paper) 88%, transparent);
-  backdrop-filter: blur(12px);
+  padding: calc(var(--safe-t) + 12px) 16px 10px;
+  border-bottom: 1px solid var(--ink);
+  background: var(--paper);
   position: relative;
   z-index: 5;
 }
@@ -114,8 +117,8 @@ select {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 10px 4px 10px;
+  gap: 4px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--line);
   background: var(--paper);
 }
@@ -125,7 +128,7 @@ select {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   /* 高度按触控热区留，标签本体比它矮，差值上下均分做透明热区 */
   height: var(--tap);
   overflow-x: auto;
@@ -145,18 +148,19 @@ select {
   gap: 2px;
   max-width: 46vw;
   height: var(--tab-h);
-  padding: 0 2px 0 12px;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: var(--surface-2);
-  color: var(--ink-soft);
+  padding: 0 2px 0 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
   font-size: 13px;
   cursor: pointer;
 }
 
 .tab--active {
-  background: var(--surface);
-  border-color: var(--line-strong);
+  background: transparent;
+  border-bottom-color: var(--accent);
   color: var(--ink);
   font-weight: 600;
 }
@@ -177,7 +181,7 @@ select {
   align-items: center;
   justify-content: center;
   border: 0;
-  border-radius: 50%;
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
   font-size: 14px;
@@ -210,8 +214,8 @@ select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px dashed var(--line-strong);
-  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
   font-size: 14px;
@@ -226,18 +230,23 @@ select {
 .topbar-title {
   flex: 1;
   min-width: 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-family: var(--serif);
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .topbar-sub {
-  font-size: 12px;
-  font-weight: 400;
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
   color: var(--muted);
-  margin-left: 8px;
+  margin-left: 10px;
 }
 
 .topbar-actions {
@@ -254,16 +263,23 @@ select {
   align-items: center;
   justify-content: center;
   border: 0;
-  border-radius: 50%;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
   background: transparent;
   color: var(--ink-soft);
   cursor: pointer;
-  font-size: 17px;
+  font-size: 16px;
   transition: background 0.15s;
 }
 
 .icon-btn:active {
   background: var(--surface-2);
+}
+
+.icon-btn--active {
+  background: transparent;
+  border-bottom-color: var(--accent);
+  color: var(--accent);
 }
 
 .icon-btn:disabled {
@@ -288,19 +304,24 @@ select {
   width: 100%;
   border: 0;
   background: transparent;
-  font-size: 21px;
-  font-weight: 700;
+  font-family: var(--serif);
+  font-size: 30px;
+  font-weight: 400;
+  line-height: 1.2;
   letter-spacing: -0.01em;
-  padding: 14px 0 6px;
+  padding: 22px 0 8px;
   outline: none;
 }
 
 .doc-meta {
-  font-size: 12px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
   color: var(--muted);
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ink);
+  margin-bottom: 4px;
 }
 
 /* ---------------- 段落 ---------------- */
@@ -308,32 +329,32 @@ select {
 .paras {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
 }
 
 .para {
   position: relative;
-  border-radius: var(--radius-sm);
-  padding: 10px 12px 10px 14px;
-  transition: background 0.15s, box-shadow 0.15s;
+  border-radius: 0;
+  padding: 14px 0 14px 0;
+  border-bottom: 1px solid var(--line);
+  transition: background 0.15s;
   scroll-margin-bottom: calc(var(--dock-h) + 80px);
 }
 
 .para::before {
   content: "";
   position: absolute;
-  left: 4px;
-  top: 12px;
-  bottom: 12px;
-  width: 3px;
-  border-radius: 2px;
+  left: -12px;
+  top: 14px;
+  bottom: 14px;
+  width: 2px;
+  border-radius: 0;
   background: transparent;
   transition: background 0.15s;
 }
 
 .para--active {
-  background: var(--surface);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 0 0 1px var(--line);
+  background: var(--tint);
 }
 
 .para--active::before {
@@ -341,16 +362,20 @@ select {
 }
 
 .para--ctx {
-  background: var(--accent-soft);
+  /* 上下文只用段首的 mono 标签提示，不再铺底色：铺底色会让段落重新变成一张卡片 */
+  background: transparent;
 }
 
 .para-head {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
   color: var(--muted);
-  margin-bottom: 2px;
+  margin-bottom: 3px;
   user-select: none;
 }
 
@@ -360,12 +385,14 @@ select {
 }
 
 .para-badge {
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 20px;
-  background: var(--accent-soft);
+  font: 600 8px/1.5 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border: 1px solid var(--accent);
+  border-radius: 0;
+  background: transparent;
   color: var(--accent);
-  font-weight: 600;
 }
 
 .para-textarea {
@@ -378,10 +405,10 @@ select {
   padding: 0;
   margin: 0;
   font-size: 16.5px;
-  line-height: 1.78;
+  line-height: 1.85;
   color: var(--ink);
   overflow: hidden;
-  min-height: 1.78em;
+  min-height: 1.85em;
   word-break: break-word;
 }
 
@@ -399,10 +426,9 @@ select {
   right: 0;
   bottom: 0;
   z-index: 20;
-  padding: 8px 12px calc(8px + var(--safe-b));
-  background: color-mix(in srgb, var(--paper) 92%, transparent);
-  backdrop-filter: blur(16px);
-  border-top: 1px solid var(--line);
+  padding: 4px 16px calc(4px + var(--safe-b));
+  background: var(--paper);
+  border-top: 1px solid var(--ink);
   transition: transform 0.18s ease;
 }
 
@@ -411,26 +437,29 @@ select {
   margin: 0 auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 20px;
 }
 
 .dock-btn {
-  flex: 1;
+  flex: 0 0 auto;
   min-width: 0;
   height: 44px;
   overflow: hidden;
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
-  background: var(--surface);
+  border: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
   color: var(--ink);
-  font-size: 14px;
-  font-weight: 600;
+  font-family: var(--serif);
+  font-size: 17px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  transition: transform 0.1s, background 0.15s;
+  transition: opacity 0.15s;
 }
 
 /* 动作名是用户自定义的，可能很长：单行省略，别把固定 44px 高的按钮撑破 */
@@ -443,7 +472,7 @@ select {
 }
 
 .dock-btn:active {
-  transform: scale(0.97);
+  opacity: 0.6;
 }
 
 .dock-btn:disabled {
@@ -451,37 +480,44 @@ select {
 }
 
 .dock-btn--primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-ink);
+  background: transparent;
+  border-bottom-color: var(--accent);
+  color: var(--ink);
 }
 
 .dock-btn--icon {
   flex: none;
-  width: 44px;
+  width: auto;
+  min-width: 44px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
 /* ---------------- 通用按钮 / 输入 ---------------- */
 
 .btn {
-  height: 42px;
+  min-height: 44px;
   padding: 0 16px;
-  border-radius: 11px;
+  border-radius: 0;
   border: 1px solid var(--line-strong);
-  background: var(--surface);
+  background: transparent;
   color: var(--ink);
-  font-size: 14.5px;
-  font-weight: 600;
+  font-family: var(--font);
+  font-size: 14px;
+  font-weight: 500;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  transition: transform 0.1s, opacity 0.15s;
+  transition: opacity 0.15s, background 0.15s;
 }
 
 .btn:active {
-  transform: scale(0.98);
+  background: var(--surface-2);
 }
 
 .btn:disabled {
@@ -490,15 +526,16 @@ select {
 }
 
 .btn--primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-ink);
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
 }
 
 .btn--ghost {
   background: transparent;
   border-color: transparent;
   color: var(--ink-soft);
+  padding: 0 10px;
 }
 
 .btn--danger {
@@ -512,10 +549,10 @@ select {
 }
 
 .btn--sm {
-  height: 34px;
+  min-height: 36px;
   padding: 0 12px;
   font-size: 13px;
-  border-radius: 9px;
+  border-radius: 0;
 }
 
 .field {
@@ -526,9 +563,12 @@ select {
 }
 
 .field-label {
-  font-size: 12.5px;
+  font-family: var(--mono);
+  font-size: 9px;
   font-weight: 600;
-  color: var(--ink-soft);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
 .field-hint {
@@ -540,10 +580,11 @@ select {
 .input,
 .textarea {
   width: 100%;
-  border: 1px solid var(--line-strong);
-  border-radius: 11px;
-  background: var(--surface);
-  padding: 11px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: transparent;
+  padding: 9px 0;
   font-size: 15px;
   outline: none;
   transition: border-color 0.15s;
@@ -551,13 +592,15 @@ select {
 
 .input:focus,
 .textarea:focus {
-  border-color: var(--accent);
+  border-bottom-color: var(--ink);
 }
 
 .textarea {
   resize: vertical;
   min-height: 96px;
-  line-height: 1.6;
+  line-height: 1.7;
+  border: 1px solid var(--line);
+  padding: 10px 12px;
 }
 
 .row {
@@ -590,15 +633,16 @@ select {
 /* ---------------- 卡片 / chip ---------------- */
 
 .card {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  padding: 12px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  padding: 14px 0;
 }
 
 .card--muted {
-  background: var(--surface-2);
-  border-color: transparent;
+  background: transparent;
+  border-color: var(--line);
 }
 
 .card-list {
@@ -612,11 +656,13 @@ select {
   align-items: center;
   gap: 5px;
   max-width: 100%;
-  padding: 5px 10px;
-  border-radius: 20px;
-  background: var(--surface-2);
+  padding: 3px 7px;
+  border-radius: 0;
+  background: transparent;
   border: 1px solid var(--line);
-  font-size: 12.5px;
+  font: 500 9px/1.6 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
   color: var(--ink-soft);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -629,9 +675,9 @@ select {
 }
 
 .chip--auto {
-  background: var(--accent-soft);
-  border-color: transparent;
-  color: var(--accent);
+  background: transparent;
+  border-color: var(--line);
+  color: var(--muted);
 }
 
 .chip--off {
@@ -696,20 +742,22 @@ select {
 
 .badge {
   display: inline-block;
-  padding: 1px 7px;
-  border-radius: 20px;
-  font-size: 10.5px;
-  font-weight: 700;
-  background: var(--surface-2);
+  padding: 1px 6px;
+  border-radius: 0;
+  border: 1px solid var(--line);
+  font: 600 8px/1.6 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  background: transparent;
   color: var(--muted);
 }
 
 /* ---------------- token 预算条 ---------------- */
 
 .token-bar {
-  height: 6px;
-  border-radius: 3px;
-  background: var(--surface-2);
+  height: 2px;
+  border-radius: 0;
+  background: var(--line);
   overflow: hidden;
   display: flex;
 }
@@ -720,15 +768,15 @@ select {
 }
 
 .token-bar-seg--ctx {
-  background: var(--accent);
+  background: var(--ink);
 }
 
 .token-bar-seg--target {
-  background: color-mix(in srgb, var(--accent) 45%, var(--surface-2));
+  background: var(--muted);
 }
 
 .token-bar-seg--over {
-  background: var(--danger);
+  background: var(--accent);
 }
 
 /* ---------------- 底部 sheet ---------------- */
@@ -754,12 +802,13 @@ select {
   right: 0;
   bottom: 0;
   z-index: 41;
-  max-height: 88vh;
+  max-height: 90vh;
   display: flex;
   flex-direction: column;
   background: var(--surface);
-  border-radius: 20px 20px 0 0;
-  box-shadow: 0 -10px 44px rgba(0, 0, 0, 0.22);
+  border-top: 1px solid var(--ink);
+  border-radius: 0;
+  box-shadow: none;
   transform: translateY(102%);
   transition: transform 0.26s cubic-bezier(0.32, 0.72, 0, 1);
   padding-bottom: var(--safe-b);
@@ -771,11 +820,11 @@ select {
 
 .sheet-grip {
   flex: none;
-  width: 38px;
-  height: 4px;
-  border-radius: 2px;
+  width: 32px;
+  height: 2px;
+  border-radius: 0;
   background: var(--line-strong);
-  margin: 8px auto 0;
+  margin: 10px auto 0;
 }
 
 .sheet-head {
@@ -783,13 +832,14 @@ select {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 16px 8px;
+  padding: 14px 20px 8px;
 }
 
 .sheet-title {
   flex: 1;
-  font-size: 16px;
-  font-weight: 700;
+  font-family: var(--serif);
+  font-size: 21px;
+  font-weight: 400;
 }
 
 .sheet-close {
@@ -807,15 +857,15 @@ select {
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 4px 16px 16px;
+  padding: 4px 20px 18px;
 }
 
 .sheet-foot {
   flex: none;
-  padding: 10px 16px calc(12px);
+  padding: 12px 20px;
   border-top: 1px solid var(--line);
   display: flex;
-  gap: 8px;
+  gap: 10px;
 }
 
 /* ---------------- 动作列表 ---------------- */
@@ -823,27 +873,30 @@ select {
 .action-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  gap: 0;
+  border-top: 1px solid var(--line);
 }
 
 .action-item {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-  padding: 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  padding: 14px 12px;
   text-align: left;
   cursor: pointer;
-  transition: background 0.15s, transform 0.1s;
+  transition: background 0.15s;
 }
 
 .action-item:active {
-  transform: scale(0.98);
   background: var(--surface-2);
 }
 
 .action-label {
-  font-size: 15px;
-  font-weight: 700;
+  font-family: var(--serif);
+  font-size: 17px;
+  font-weight: 400;
   margin-bottom: 2px;
 }
 
@@ -856,27 +909,32 @@ select {
 /* ---------------- 结果卡 ---------------- */
 
 .result-card {
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  padding: 12px;
-  margin: 6px 0 10px;
-  box-shadow: 0 4px 18px rgba(180, 83, 9, 0.12);
+  border: 0;
+  border-top: 1px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+  border-radius: 0;
+  background: transparent;
+  padding: 14px 0 16px;
+  margin: 10px 0 12px;
+  box-shadow: none;
 }
 
 .result-head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   color: var(--accent);
-  font-weight: 700;
-  margin-bottom: 6px;
+  font-weight: 600;
+  margin-bottom: 8px;
 }
 
 .result-text {
-  font-size: 16px;
-  line-height: 1.75;
+  font-size: 15.5px;
+  line-height: 1.85;
   white-space: pre-wrap;
   word-break: break-word;
   min-height: 1.75em;
@@ -890,12 +948,13 @@ select {
 
 .result-actions {
   display: flex;
-  gap: 6px;
-  margin-top: 10px;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
 }
 
 .result-actions .btn {
-  flex: 1;
+  flex: 0 0 auto;
 }
 
 .stream-caret {
@@ -934,17 +993,19 @@ select {
 .list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
+  border-top: 1px solid var(--line);
 }
 
 .list-item {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+  padding: 15px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
   cursor: pointer;
   text-align: left;
   width: 100%;
@@ -960,8 +1021,9 @@ select {
 }
 
 .list-item-title {
-  font-size: 15.5px;
-  font-weight: 600;
+  font-family: var(--serif);
+  font-size: 17.5px;
+  font-weight: 400;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -988,9 +1050,12 @@ select {
 }
 
 .list-item-sub {
-  font-size: 11.5px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
   color: var(--muted);
-  margin-top: 2px;
+  margin-top: 4px;
 }
 
 .empty {
@@ -1000,8 +1065,9 @@ select {
 }
 
 .empty-title {
-  font-size: 16px;
-  font-weight: 600;
+  font-family: var(--serif);
+  font-size: 19px;
+  font-weight: 400;
   color: var(--ink-soft);
   margin-bottom: 6px;
 }
@@ -1029,20 +1095,23 @@ select {
 .toast {
   max-width: 86vw;
   padding: 9px 14px;
-  border-radius: 20px;
-  background: rgba(30, 28, 25, 0.92);
-  color: #fff;
-  font-size: 13.5px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  border-radius: 0;
+  border: 1px solid var(--paper);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 13px;
+  box-shadow: none;
   animation: toast-in 0.2s ease;
 }
 
 .toast--error {
   background: var(--danger);
+  border-color: var(--danger);
 }
 
 .toast--success {
-  background: #1f7a4d;
+  background: var(--ok);
+  border-color: var(--ok);
 }
 
 @keyframes toast-in {
@@ -1074,11 +1143,12 @@ select {
 
 .kbd {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
   padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  border: 1px solid var(--line-strong);
 }
 
 /* ---------------- 提示词查看 ---------------- */
@@ -1114,7 +1184,7 @@ select {
   overflow: auto;
   -webkit-overflow-scrolling: touch;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: 0;
   background: var(--surface-2);
   border: 1px solid var(--line);
   font-family: var(--mono);
@@ -1138,23 +1208,26 @@ select {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 7px 14px;
-  font-size: 12.5px;
+  padding: 8px 16px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   color: var(--accent);
-  background: var(--accent-soft);
-  border-bottom: 1px solid var(--line);
+  background: transparent;
+  border-bottom: 1px solid var(--ink);
   position: relative;
   z-index: 4;
 }
 
 .readonly-bar .btn {
   flex: none;
-  height: 30px;
-  padding: 0 14px;
-  font-size: 12.5px;
-  background: var(--surface);
-  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
-  color: var(--accent);
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+  background: transparent;
+  border-color: var(--line-strong);
+  color: var(--ink-soft);
 }
 
 /* 只读正文：去掉输入态暗示，阅读更安静；仍可长按选中/复制 */
