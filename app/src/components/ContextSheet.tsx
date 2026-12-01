@@ -154,7 +154,7 @@ export function ContextSheet() {
                 <span className="small">本次预计发送</span>
                 <span className="badge">{over ? '超出预算' : `用掉 ${Math.round(budget.ratio * 100)}%`}</span>
               </div>
-              <div className="list-item-title">
+              <div className="token-total">
                 ≈ {budget.used.toLocaleString()} / {budget.total.toLocaleString()} tokens（可用）
               </div>
               <div className="token-bar">

@@ -744,6 +744,13 @@ select {
 
 /* ---------------- token 预算条 ---------------- */
 
+/* 预算主数字是元数据，不是文档标题：用 mono，别继承列表标题的衬线字号 */
+.token-total {
+  font: 500 12px/1.6 var(--mono);
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+
 .token-bar {
   height: 2px;
   border-radius: 0;
@@ -1309,6 +1316,13 @@ select {
 .menu-item:hover,
 .menu-item:active {
   background: var(--surface-2);
+}
+
+.menu-item-state {
+  margin-left: auto;
+  font: 500 9px/1 var(--mono);
+  letter-spacing: 0.12em;
+  color: var(--accent);
 }
 
 /* ---------------- 段落左侧栏 ---------------- */

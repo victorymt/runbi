@@ -89,6 +89,8 @@ export function Editor(): JSX.Element {
         return
       }
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      // 焦点已经离开菜单（例如 Tab 到正文）时别再抢方向键，否则正文里的光标移动会被吞掉
+      if (!menuRef.current?.contains(document.activeElement)) return
       const items = menuItemRefs.current.filter((el): el is HTMLButtonElement => Boolean(el))
       if (items.length === 0) return
       e.preventDefault()
@@ -196,7 +198,12 @@ export function Editor(): JSX.Element {
                     toggleReadOnly()
                   }}
                 >
-                  {readOnly ? '退出只读模式' : '进入只读模式'}
+                  只读模式
+                  {readOnly && (
+                    <span className="menu-item-state" aria-hidden="true">
+                      已开启
+                    </span>
+                  )}
                 </button>
                 <button
                   ref={(el) => {

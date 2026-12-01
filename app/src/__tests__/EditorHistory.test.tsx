@@ -80,7 +80,8 @@ describe('Editor 的撤销 / 重做', () => {
     // 打开后焦点进第一项，menu 语义下方向键要能移动
     expect(document.activeElement).toBe(first)
     await user.keyboard('{ArrowDown}')
-    const readonlyItem = screen.getByRole('menuitemcheckbox', { name: '进入只读模式' })
+    const readonlyItem = screen.getByRole('menuitemcheckbox', { name: '只读模式' })
+    expect(readonlyItem.getAttribute('aria-checked')).toBe('false')
     expect(document.activeElement).toBe(readonlyItem)
     await user.keyboard('{ArrowUp}')
     expect(document.activeElement).toBe(first)
@@ -91,7 +92,7 @@ describe('Editor 的撤销 / 重做', () => {
 
     // 重新打开 → 点只读项：收起、进入只读、焦点回到 ⋯（不能掉到 body）
     await user.click(more)
-    await user.click(screen.getByRole('menuitemcheckbox', { name: '进入只读模式' }))
+    await user.click(screen.getByRole('menuitemcheckbox', { name: '只读模式' }))
     expect(screen.queryByRole('menu')).toBeNull()
     expect(state().readOnly).toBe(true)
     expect(screen.getByText(/READ-ONLY/)).toBeTruthy()

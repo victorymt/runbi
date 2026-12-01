@@ -103,7 +103,6 @@ export function DocList() {
                     <button
                       type="button"
                       className="doc-row-open"
-                      aria-label={`打开《${meta.title}》`}
                       onClick={() => handleOpen(meta)}
                     >
                       <span className="doc-row-title">{meta.title}</span>

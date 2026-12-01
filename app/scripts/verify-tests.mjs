@@ -511,6 +511,21 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
   },
   {
+    name: '⋯ 菜单打开后聚焦第一项',
+    file: 'src/components/Editor.tsx',
+    search: '    menuItemRefs.current.find((el): el is HTMLButtonElement => Boolean(el))?.focus()',
+    replace: '    // 变异：不聚焦第一项',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/EditorHistory.test.tsx'] },
+  },
+  {
+    name: '⋯ 菜单方向键在项间移动',
+    file: 'src/components/Editor.tsx',
+    search:
+      '      const next = index < 0 ? items[0] : items[(index + step + items.length) % items.length]',
+    replace: '      const next = items[0]',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/EditorHistory.test.tsx'] },
+  },
+  {
     name: '⋯ 菜单点外部收起',
     file: 'src/components/Editor.tsx',
     search: '    document.addEventListener(\'pointerdown\', onDocPointer)',
