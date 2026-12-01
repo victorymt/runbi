@@ -2,6 +2,7 @@
 
 import { DEFAULT_ACTIONS } from '../lib/actions'
 import { DEFAULT_SETTINGS } from '../lib/storage'
+import { emptyHistory } from '../lib/history'
 import { makeParagraph, newId } from '../lib/paragraphs'
 import { useApp } from '../store'
 import type { ActionMeta, AiRun, Doc } from '../types'
@@ -50,6 +51,9 @@ export function seedState(patch: Partial<ReturnType<typeof useApp.getState>> = {
     activeParagraphId: null,
     contextCards: [],
     autoExcluded: [],
+    // 历史也要归零，否则上一个用例的撤销栈会漏到下一个用例
+    history: emptyHistory(),
+    historyMeta: null,
     run: null,
     sheet: null,
     toasts: [],

@@ -33,6 +33,16 @@ import {
   testFimConnection,
 } from '../src/lib/ai.ts'
 import {
+  HISTORY_COALESCE_MS,
+  HISTORY_LIMIT,
+  emptyHistory,
+  pushSnapshot,
+  redoStep,
+  shouldCoalesce,
+  snapshotOf,
+  undoStep,
+} from '../src/lib/history.ts'
+import {
   EMPTY_FIM,
   FIM_ENDPOINT_MAX,
   fimModelOf,
@@ -1783,6 +1793,115 @@ test('actions: 清洗数据时「替换本段」的 useFim 一律归零（不依
   eq(replace[0].useFim, false)
   const append = normalizeActions([{ id: 'x2', label: 'Y', instruction: 'z', defaultMode: 'append', useFim: true }])
   eq(append[0].useFim, true)
+})
+
+
+// ============================================================
+// history.ts —— 撤销 / 重做的纯逻辑
+// ============================================================
+
+const makeHistDoc = (text = '正文', id = 'd1') => ({
+  id,
+  title: '测试文档',
+  paragraphs: [para('p1', text)],
+  createdAt: 1,
+  updatedAt: 1,
+})
+
+const captureAt = (over = {}) => ({
+  docId: 'd1',
+  key: 'para:p1',
+  kind: 'text',
+  at: 1000,
+  ...over,
+})
+
+test('history: 快照是浅拷贝，后续编辑不会污染历史', () => {
+  const doc = makeHistDoc('原始')
+  const snap = snapshotOf(doc, 'p1')
+  // 模拟后续编辑：整体替换数组 + 换掉段落对象（和 store 的不可变更新一致）
+  doc.paragraphs[0] = para('p1', '改过')
+  doc.title = '改了标题'
+  eq(snap.doc.paragraphs[0].text, '原始')
+  eq(snap.doc.title, '测试文档')
+  // 快照持有自己的数组：原地 push 也不影响
+  doc.paragraphs.push(para('p2', '新增'))
+  eq(snap.doc.paragraphs.length, 1)
+})
+
+test('history: 新操作入栈会清空重做栈，超出上限丢最老的一条', () => {
+  let history = emptyHistory()
+  for (let i = 0; i <= HISTORY_LIMIT; i++) {
+    history = pushSnapshot(history, snapshotOf(makeHistDoc(`第 ${i} 版`), 'p1'))
+  }
+  eq(history.past.length, HISTORY_LIMIT)
+  eq(history.past[0].doc.paragraphs[0].text, '第 1 版')
+  eq(history.past[history.past.length - 1].doc.paragraphs[0].text, `第 ${HISTORY_LIMIT} 版`)
+
+  // 撤销过（future 非空）之后再记一步：重做栈必须清空
+  history = { ...history, future: [snapshotOf(makeHistDoc('被撤销的'), 'p1')] }
+  history = pushSnapshot(history, snapshotOf(makeHistDoc('新的一步'), 'p1'))
+  eq(history.future, [])
+})
+
+test('history: 连续输入合并窗口只认同文档 / 同目标 / 文本改动', () => {
+  eq(shouldCoalesce(null, captureAt()), false)
+  // 窗口内：合并
+  eq(shouldCoalesce(captureAt({ at: 1000 }), captureAt({ at: 1000 + HISTORY_COALESCE_MS - 1 })), true)
+  // 刚好到窗口边界：另起一步
+  eq(shouldCoalesce(captureAt({ at: 1000 }), captureAt({ at: 1000 + HISTORY_COALESCE_MS })), false)
+  // 换了段落 / 换了文档 / 结构操作：都不合并
+  eq(shouldCoalesce(captureAt(), captureAt({ key: 'para:p2' })), false)
+  eq(shouldCoalesce(captureAt(), captureAt({ docId: 'd2' })), false)
+  eq(shouldCoalesce(captureAt(), captureAt({ kind: 'structural' })), false)
+  eq(shouldCoalesce(captureAt({ kind: 'structural' }), captureAt({ at: 1001 })), false)
+  // 系统时间回拨（NTP 校时 / 用户改表）时差值为负：不能趁机把两段无关输入并成一步
+  eq(shouldCoalesce(captureAt({ at: 1000 }), captureAt({ at: 999 })), false)
+})
+
+test('history: 撤销把当前状态转进重做栈，重做再压回撤销栈', () => {
+  const s0 = snapshotOf(makeHistDoc('第一版'), 'p1')
+  const s1 = snapshotOf(makeHistDoc('第二版'), 'p1')
+  const s2 = snapshotOf(makeHistDoc('第三版'), 'p1')
+  const s3 = snapshotOf(makeHistDoc('第四版'), 'p1')
+  const history = { ...emptyHistory(), past: [s0, s1, s2] }
+
+  // 连续撤两步：重做栈里应有两步，栈顶是最新撤销掉的（第三版）
+  const undone1 = undoStep(history, s3) // 撤销第四版 → 回到第三版
+  const undone2 = undoStep(undone1.history, s2) // 再撤销第三版 → 回到第二版
+  ok(undone2 !== null, '应能连续撤销')
+  eq(undone2.applied.doc.paragraphs[0].text, '第二版')
+  eq(undone2.history.future.length, 2)
+  eq(undone2.history.future[0].doc.paragraphs[0].text, '第三版')
+  eq(undone2.history.future[1].doc.paragraphs[0].text, '第四版')
+
+  // 重做一步：应回到第三版，且剩余的第四版不能被清掉
+  const redone = redoStep(undone2.history, s1)
+  ok(redone !== null, '应能重做')
+  eq(redone.applied.doc.paragraphs[0].text, '第三版')
+  eq(redone.history.past.length, 2)
+  eq(redone.history.future.length, 1)
+  eq(redone.history.future[0].doc.paragraphs[0].text, '第四版')
+})
+
+test('history: 撤销时重做栈超过上限会丢掉最老的一条', () => {
+  const current = snapshotOf(makeHistDoc('当前'), 'p1')
+  const history = {
+    ...emptyHistory(),
+    past: [snapshotOf(makeHistDoc('可撤销'), 'p1')],
+    future: Array.from({ length: HISTORY_LIMIT }, (_, i) => snapshotOf(makeHistDoc(`旧重做 ${i}`), 'p1')),
+  }
+  const step = undoStep(history, current)
+  ok(step !== null, '应能撤销')
+  eq(step.history.future.length, HISTORY_LIMIT)
+  eq(step.history.future[0].doc.paragraphs[0].text, '当前')
+  // 最老的那条被挤掉
+  eq(step.history.future[step.history.future.length - 1].doc.paragraphs[0].text, `旧重做 ${HISTORY_LIMIT - 2}`)
+})
+
+test('history: 没有可撤销 / 可重做时返回 null', () => {
+  eq(undoStep(emptyHistory(), snapshotOf(makeHistDoc(), 'p1')), null)
+  eq(redoStep(emptyHistory(), snapshotOf(makeHistDoc(), 'p1')), null)
 })
 
 // ---------------- 执行 ----------------

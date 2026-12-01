@@ -193,16 +193,11 @@ export function ParagraphBlock({ para, index, active, inContext }: ParagraphBloc
   function splitByNewline(el: HTMLTextAreaElement) {
     const parts = el.value.split('\n')
     if (parts.length < 2) return
-    const s = useApp.getState()
-    s.setParagraphText(para.id, parts[0])
-    let anchor: ID = para.id
-    for (let i = 1; i < parts.length; i += 1) {
-      const id = s.insertParagraphAfter(anchor, parts[i])
-      if (!id) break
-      anchor = id
-    }
+    // 一次性原子切分：撤销时整段退回，不能拆成「改文字 + 插 N 段」好几个步骤
+    const focusId = useApp.getState().splitParagraph(para.id, parts)
+    if (!focusId) return
     // 单个回车：光标应在新段开头；多行粘贴：光标落在最后一段末尾
-    requestFocus(anchor, parts.length === 2 ? 'start' : 'end')
+    requestFocus(focusId, parts.length === 2 ? 'start' : 'end')
   }
 
   function handleChange(e: ChangeEvent<HTMLTextAreaElement>) {
@@ -253,8 +248,8 @@ export function ParagraphBlock({ para, index, active, inContext }: ParagraphBloc
       const before = el.value.slice(0, start)
       const after = el.value.slice(end)
       const s = useApp.getState()
-      s.setParagraphText(para.id, before) // 前半留本段
-      const newId = s.insertParagraphAfter(para.id, after) // 后半进新段
+      // 前半留本段、后半进新段，两件事必须一步完成（撤销时才不会只剩半截）
+      const newId = s.splitParagraph(para.id, [before, after])
       if (newId) requestFocus(newId, 'start') // 新段聚焦，光标在开头
       return
     }
@@ -280,10 +275,9 @@ export function ParagraphBlock({ para, index, active, inContext }: ParagraphBloc
       e.preventDefault()
       const prev = doc.paragraphs[idx - 1]
       const seam = prev.text.length
-      s.setParagraphText(prev.id, prev.text + el.value)
-      // 先聚焦上一段再删本段：本段一旦卸载焦点会掉到 body，手机键盘会跟着收起
-      focusParagraph(prev.id, seam)
-      s.removeParagraph(para.id)
+      // 合并是原子操作（改上一段 + 删本段 = 一步撤销）；
+      // 并完立刻把焦点放回上一段的接缝处：本段一旦卸载焦点会掉到 body，手机键盘会跟着收起
+      if (s.mergeParagraphUp(para.id)) focusParagraph(prev.id, seam)
       return
     }
   }

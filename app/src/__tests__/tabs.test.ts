@@ -176,6 +176,7 @@ describe('多文档标签页', () => {
           activeParagraphId: a.paragraphs[0].id,
           contextCards: [],
           autoExcluded: [],
+          history: { past: [], future: [] },
         },
       },
     })

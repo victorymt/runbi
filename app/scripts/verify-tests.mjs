@@ -367,6 +367,125 @@ const MUTATIONS = [
     replace: '        {true && (',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/ResultCard.test.tsx'] },
   },
+  {
+    name: '连续输入合并要求时间差非负（时钟回拨保护）',
+    file: 'src/lib/history.ts',
+    search: '  return next.at >= prev.at && next.at - prev.at < HISTORY_COALESCE_MS',
+    replace: '  return next.at - prev.at < HISTORY_COALESCE_MS',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '合并段落时清理上下文里的悬空引用',
+    file: 'src/store.ts',
+    search: '    pruneContextRefs((id) => id === cur.id)',
+    replace: '    // 变异：不清理悬空引用',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
+  },
+  {
+    name: '撤销时停掉进行中的流式生成',
+    file: 'src/store.ts',
+    search:
+      '    if (!step) return\n    stopStreamingRunForHistory()\n    applySnapshot(step.applied)\n    // 撤销之后必须断开合并窗口',
+    replace:
+      '    if (!step) return\n    applySnapshot(step.applied)\n    // 撤销之后必须断开合并窗口',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
+  },
+  {
+    name: '目标段落不存在时接受结果要提示用户',
+    file: 'src/store.ts',
+    search: "      get().toast('目标段落已被删除或合并，这次结果没有应用', 'error')",
+    replace: '      // 变异：静默丢弃结果',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
+  },
+  {
+    name: '撤销/重做刷新 updatedAt（列表排序不倒退）',
+    file: 'src/store.ts',
+    search: '  const doc = touch({ ...snap.doc, paragraphs })',
+    replace: '  const doc = { ...snap.doc, paragraphs }',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
+  },
+  {
+    name: '文本编辑记入撤销历史',
+    file: 'src/store.ts',
+    search: "    captureHistory('text', `para:${pid}`)",
+    replace: '    // 变异：不记录文本编辑历史',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
+  },
+  {
+    name: '新操作清空重做栈',
+    file: 'src/lib/history.ts',
+    search: '  return { past, future: [] }',
+    replace: '  return { past, future: history.future }',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '连续输入合并窗口是严格小于',
+    file: 'src/lib/history.ts',
+    search: '  return next.at >= prev.at && next.at - prev.at < HISTORY_COALESCE_MS',
+    replace: '  return next.at >= prev.at && next.at - prev.at <= HISTORY_COALESCE_MS',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '历史超过上限丢最老的一条',
+    file: 'src/lib/history.ts',
+    search:
+      '  const past = [...history.past, snap]\n  if (past.length > HISTORY_LIMIT) past.splice(0, past.length - HISTORY_LIMIT)\n  return { past, future: [] }',
+    replace: '  const past = [...history.past, snap]\n  return { past, future: [] }',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '回车切段是一步撤销（原子操作）',
+    file: 'src/store.ts',
+    search:
+      "    captureHistory('structural', 'structure')\n    const paragraphs = doc.paragraphs.slice()\n    paragraphs[idx] = { ...paragraphs[idx], text: parts[0] }",
+    replace: '    const paragraphs = doc.paragraphs.slice()\n    paragraphs[idx] = { ...paragraphs[idx], text: parts[0] }',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
+  },
+  {
+    name: '段首退格合并是一步撤销（原子操作）',
+    file: 'src/store.ts',
+    search:
+      "    captureHistory('structural', 'structure')\n    const paragraphs = doc.paragraphs.slice()\n    paragraphs[idx - 1] = { ...prev, text: prev.text + cur.text }",
+    replace: '    const paragraphs = doc.paragraphs.slice()\n    paragraphs[idx - 1] = { ...prev, text: prev.text + cur.text }',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
+  },
+  {
+    name: '接受 AI 结果记入撤销历史',
+    file: 'src/store.ts',
+    search:
+      "    captureHistory('structural', 'structure')\n    const paragraphs = doc.paragraphs.slice()\n    if (run.mode === 'replace') {",
+    replace:
+      "    const paragraphs = doc.paragraphs.slice()\n    if (run.mode === 'replace') {",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
+  },
+  {
+    name: '切标签时还原各自的撤销历史',
+    file: 'src/store.ts',
+    search: '    history: tab.history,',
+    replace: '    history: emptyHistory(),',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
+  },
+  {
+    name: '没有历史时撤销按钮禁用',
+    file: 'src/components/Editor.tsx',
+    search: 'disabled={!canUndo || readOnly}',
+    replace: 'disabled={readOnly}',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/EditorHistory.test.tsx'] },
+  },
+  {
+    name: '只读模式下撤销不生效',
+    file: 'src/store.ts',
+    search: '    if (!doc || readOnly) return\n    const step = undoStep(',
+    replace: '    if (!doc) return\n    const step = undoStep(',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
+  },
+  {
+    name: 'Ctrl+Shift+Z / Ctrl+Y 走重做',
+    file: 'src/components/Editor.tsx',
+    search: "      if (key === 'y' || e.shiftKey) state.redo()\n      else state.undo()",
+    replace: '      state.undo()',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/EditorHistory.test.tsx'] },
+  },
 ]
 
 /** 备份：路径 -> 原始内容，异常退出时用它恢复 */

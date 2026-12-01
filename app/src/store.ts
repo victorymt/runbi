@@ -10,6 +10,8 @@ import type {
   ContextCard,
   Doc,
   DocMeta,
+  DocSnapshot,
+  EditHistory,
   ID,
   Paragraph,
   ParkedTab,
@@ -21,6 +23,15 @@ import { makeParagraph, newId, paragraphsFromText, docTitleFromText } from './li
 import { buildFimPrompt, buildPrompt } from './lib/context'
 import { chatConfigError, fimConfigError, streamChat, streamFim } from './lib/ai'
 import { shouldUseFim } from './lib/fim'
+import {
+  emptyHistory,
+  pushSnapshot,
+  redoStep,
+  shouldCoalesce,
+  snapshotOf,
+  undoStep,
+  type CaptureMeta,
+} from './lib/history'
 import {
   DEFAULT_SETTINGS,
   deleteDocData,
@@ -60,6 +71,18 @@ interface AppState {
   /** 用户手动删掉/停用的自动上下文段落 id，切换段落重建时不再加回来 */
   autoExcluded: ID[]
 
+  // ---- 撤销 / 重做 ----
+  /** 当前激活文档的编辑历史（切标签时随文档一起进出 parkedTabs） */
+  history: EditHistory
+  /** 上一步历史操作的合并键（内部状态，用于把连续输入并成一步） */
+  historyMeta: CaptureMeta | null
+  undo: () => void
+  redo: () => void
+  /** 把一段按给定内容切分：parts[0] 留在本段，其余依序成为新段落（回车/多行粘贴共用，一步撤销） */
+  splitParagraph: (pid: ID, parts: string[]) => ID | null
+  /** 把本段并进上一段（段首退格），整件事算一步撤销 */
+  mergeParagraphUp: (pid: ID) => boolean
+
   // ---- ai ----
   run: AiRun | null
 
@@ -98,7 +121,6 @@ interface AppState {
   // ---- editing ----
   setParagraphText: (pid: ID, text: string) => void
   setActiveParagraph: (pid: ID | null) => void
-  insertParagraphAfter: (pid: ID, text?: string) => ID | null
   removeParagraph: (pid: ID) => void
 
   // ---- context ----
@@ -253,12 +275,96 @@ function touch(doc: Doc): Doc {
   return { ...doc, updatedAt: Date.now() }
 }
 
+/**
+ * 在改动之前记一步历史。
+ * text 类改动在合并窗口内只记第一次（连续打字 = 一步），结构操作永远单独成一步。
+ */
+function captureHistory(kind: CaptureMeta['kind'], key: string): void {
+  const { doc, activeParagraphId, history, historyMeta } = useApp.getState()
+  if (!doc) return
+  const next: CaptureMeta = { docId: doc.id, key, kind, at: Date.now() }
+  if (shouldCoalesce(historyMeta, next)) {
+    // 只是把窗口往后延：不新增快照，撤销点仍是「这一串输入开始之前」
+    useApp.setState({ historyMeta: next })
+    return
+  }
+  useApp.setState({ history: pushSnapshot(history, snapshotOf(doc, activeParagraphId)), historyMeta: next })
+}
+
+/** 断开合并窗口：切段落 / 切标签 / 撤销重做之后调用，别把两段无关的输入并成一步 */
+function resetHistoryMeta(): void {
+  useApp.setState({ historyMeta: null })
+}
+
+/**
+ * 段落被删除 / 合并 / 撤销之后，清理上下文里指向「已经不存在的段落」的引用。
+ * 不清的话：手动添加的「第 N 段」卡片会静默变成空卡（发 prompt 时按 id 查不到正文），
+ * 自动排除列表（autoExcluded）里也会留死 id，越攒越多。
+ */
+function pruneContextRefs(isGone: (id: ID) => boolean): void {
+  const { contextCards, autoExcluded } = useApp.getState()
+  let changed = false
+  const cards: ContextCard[] = []
+  for (const card of contextCards) {
+    if (card.kind === 'note') {
+      cards.push(card)
+      continue
+    }
+    const ids = card.paragraphIds ?? []
+    // 只用 text 字段的文档卡没有段落引用，保持原样
+    if (ids.length === 0) {
+      cards.push(card)
+      continue
+    }
+    const kept = ids.filter((id) => !isGone(id))
+    if (kept.length === ids.length) {
+      cards.push(card)
+      continue
+    }
+    changed = true
+    if (kept.length > 0) cards.push({ ...card, paragraphIds: kept })
+  }
+  const keptExcluded = autoExcluded.filter((id) => !isGone(id))
+  if (keptExcluded.length !== autoExcluded.length) changed = true
+  if (changed) useApp.setState({ contextCards: cards, autoExcluded: keptExcluded })
+}
+
+/**
+ * 撤销/重做会改正文：正在流式生成的结果可能挂在即将不存在的段落上，
+ * 继续读流只是白烧 token，直接停掉并提示（已经生成完成的结果卡保持不动）。
+ */
+function stopStreamingRunForHistory(): void {
+  if (useApp.getState().run?.status !== 'streaming') return
+  stopStream()
+  useApp.setState({ run: null })
+  useApp.getState().toast('已停止生成', 'info')
+}
+
+/** 把历史快照恢复到文档上（撤销和重做共用）。 */
+function applySnapshot(snap: DocSnapshot): void {
+  // 段落数组再复制一份：快照之后可能被重做栈继续持有，不能和当前文档共享同一个数组。
+  // 用 touch 刷新 updatedAt：撤销/重做本身也是一次文档变更，不能让文档在列表里「跳回旧位置」。
+  const paragraphs = snap.doc.paragraphs.slice()
+  const doc = touch({ ...snap.doc, paragraphs })
+  const activeId =
+    snap.activeParagraphId && paragraphs.some((p) => p.id === snap.activeParagraphId)
+      ? snap.activeParagraphId
+      : (paragraphs[0]?.id ?? null)
+  useApp.setState({ doc, activeParagraphId: activeId })
+  scheduleSave(doc)
+  // 撤销可能把「快照之后新增的段落」撤掉：上下文里指向它们的引用要一起清掉
+  const exists = new Set(paragraphs.map((p) => p.id))
+  pruneContextRefs((id) => !exists.has(id))
+  const idx = paragraphs.findIndex((p) => p.id === activeId)
+  if (idx >= 0) useApp.getState().rebuildAutoContext(idx)
+}
+
 /** 把当前激活文档收进 parkedTabs（没有激活文档时原样返回副本） */
 function parkActiveTab(): Record<ID, ParkedTab> {
-  const { doc, activeParagraphId, contextCards, autoExcluded, parkedTabs } = useApp.getState()
+  const { doc, activeParagraphId, contextCards, autoExcluded, history, parkedTabs } = useApp.getState()
   const next = { ...parkedTabs }
   if (doc) {
-    next[doc.id] = { doc, activeParagraphId, contextCards, autoExcluded }
+    next[doc.id] = { doc, activeParagraphId, contextCards, autoExcluded, history }
   }
   return next
 }
@@ -290,6 +396,7 @@ function parkedEntryOf(doc: Doc): ParkedTab {
     activeParagraphId: doc.paragraphs[0]?.id ?? null,
     contextCards: [],
     autoExcluded: [],
+    history: emptyHistory(),
   }
 }
 
@@ -358,6 +465,8 @@ function tabRestorePatch(tab: ParkedTab) {
     activeParagraphId: tab.activeParagraphId,
     contextCards: tab.contextCards,
     autoExcluded: tab.autoExcluded,
+    history: tab.history,
+    historyMeta: null,
     run: null,
     sheet: null,
     listOpen: false,
@@ -393,6 +502,8 @@ export const useApp = create<AppState>((set, get) => ({
   activeParagraphId: null,
   contextCards: [],
   autoExcluded: [],
+  history: emptyHistory(),
+  historyMeta: null,
   run: null,
   sheet: null,
   toasts: [],
@@ -500,6 +611,8 @@ export const useApp = create<AppState>((set, get) => ({
       activeParagraphId: null,
       contextCards: [],
       autoExcluded: [],
+      history: emptyHistory(),
+      historyMeta: null,
       run: null,
       sheet: null,
       listOpen: true,
@@ -518,7 +631,10 @@ export const useApp = create<AppState>((set, get) => ({
   renameDoc: (title) => {
     const doc = get().doc
     if (!doc || get().readOnly) return
-    const next = touch({ ...doc, title: title.trim() || '未命名文档' })
+    const nextTitle = title.trim() || '未命名文档'
+    if (doc.title === nextTitle) return
+    captureHistory('text', 'title')
+    const next = touch({ ...doc, title: nextTitle })
     set({ doc: next })
     scheduleSave(next)
   },
@@ -571,6 +687,9 @@ export const useApp = create<AppState>((set, get) => ({
     if (!doc || get().readOnly) return
     const idx = doc.paragraphs.findIndex((p) => p.id === pid)
     if (idx < 0) return
+    // 文本没变就别记历史、也别新建 doc 对象（blur/组合结束可能重复同步同一段文字）
+    if (doc.paragraphs[idx].text === text) return
+    captureHistory('text', `para:${pid}`)
     const paragraphs = doc.paragraphs.slice()
     paragraphs[idx] = { ...paragraphs[idx], text }
     const next = touch({ ...doc, paragraphs })
@@ -579,6 +698,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   setActiveParagraph: (pid) => {
+    if (get().activeParagraphId !== pid) resetHistoryMeta()
     const doc = get().doc
     if (!doc || !pid) {
       set({ activeParagraphId: pid })
@@ -589,26 +709,12 @@ export const useApp = create<AppState>((set, get) => ({
     if (idx >= 0) get().rebuildAutoContext(idx)
   },
 
-  insertParagraphAfter: (pid, text = '') => {
-    const doc = get().doc
-    if (!doc || get().readOnly) return null
-    const idx = doc.paragraphs.findIndex((p) => p.id === pid)
-    if (idx < 0) return null
-    const p = makeParagraph(text)
-    const paragraphs = doc.paragraphs.slice()
-    paragraphs.splice(idx + 1, 0, p)
-    const next = touch({ ...doc, paragraphs })
-    set({ doc: next, activeParagraphId: p.id })
-    scheduleSave(next)
-    get().rebuildAutoContext(idx + 1)
-    return p.id
-  },
-
   removeParagraph: (pid) => {
     const doc = get().doc
     if (!doc || doc.paragraphs.length <= 1 || get().readOnly) return
     const idx = doc.paragraphs.findIndex((p) => p.id === pid)
     if (idx < 0) return
+    captureHistory('structural', 'structure')
     const paragraphs = doc.paragraphs.slice()
     paragraphs.splice(idx, 1)
     const next = touch({ ...doc, paragraphs })
@@ -618,10 +724,80 @@ export const useApp = create<AppState>((set, get) => ({
         : get().activeParagraphId
     set({ doc: next, activeParagraphId: activeId })
     scheduleSave(next)
+    pruneContextRefs((id) => id === pid)
     if (activeId) {
       const newIdx = paragraphs.findIndex((p) => p.id === activeId)
       get().rebuildAutoContext(newIdx)
     }
+  },
+
+  /**
+   * 切段：parts[0] 留在原段落，其余依序插入新段落（回车、多行粘贴共用）。
+   * 做成一个原子操作，撤销才能一次退回「切分前的整段」；分两次调用会把后半截文本留在半空。
+   */
+  splitParagraph: (pid, parts) => {
+    const doc = get().doc
+    if (!doc || get().readOnly) return null
+    if (parts.length === 0) return null
+    const idx = doc.paragraphs.findIndex((p) => p.id === pid)
+    if (idx < 0) return null
+    captureHistory('structural', 'structure')
+    const paragraphs = doc.paragraphs.slice()
+    paragraphs[idx] = { ...paragraphs[idx], text: parts[0] }
+    const added = parts.slice(1).map((t) => makeParagraph(t))
+    paragraphs.splice(idx + 1, 0, ...added)
+    const next = touch({ ...doc, paragraphs })
+    const focusId = added.length > 0 ? added[added.length - 1].id : paragraphs[idx].id
+    const focusIndex = added.length > 0 ? idx + added.length : idx
+    set({ doc: next, activeParagraphId: focusId })
+    scheduleSave(next)
+    get().rebuildAutoContext(focusIndex)
+    return focusId
+  },
+
+  /**
+   * 段首退格：把本段并进上一段。同样是一个原子操作 ——
+   * 「改上一段文字 + 删本段」必须是同一步撤销，否则撤一半会丢掉本段全文。
+   */
+  mergeParagraphUp: (pid) => {
+    const doc = get().doc
+    if (!doc || get().readOnly) return false
+    const idx = doc.paragraphs.findIndex((p) => p.id === pid)
+    // 首段没有上一段可并；首段空段落的删除走 removeParagraph
+    if (idx <= 0) return false
+    const cur = doc.paragraphs[idx]
+    const prev = doc.paragraphs[idx - 1]
+    captureHistory('structural', 'structure')
+    const paragraphs = doc.paragraphs.slice()
+    paragraphs[idx - 1] = { ...prev, text: prev.text + cur.text }
+    paragraphs.splice(idx, 1)
+    const next = touch({ ...doc, paragraphs })
+    set({ doc: next, activeParagraphId: prev.id })
+    scheduleSave(next)
+    pruneContextRefs((id) => id === cur.id)
+    get().rebuildAutoContext(idx - 1)
+    return true
+  },
+
+  undo: () => {
+    const { doc, activeParagraphId, history, readOnly } = get()
+    if (!doc || readOnly) return
+    const step = undoStep(history, snapshotOf(doc, activeParagraphId))
+    if (!step) return
+    stopStreamingRunForHistory()
+    applySnapshot(step.applied)
+    // 撤销之后必须断开合并窗口：否则紧接着打字会被并进「撤销前」的那一步里
+    set({ history: step.history, historyMeta: null })
+  },
+
+  redo: () => {
+    const { doc, activeParagraphId, history, readOnly } = get()
+    if (!doc || readOnly) return
+    const step = redoStep(history, snapshotOf(doc, activeParagraphId))
+    if (!step) return
+    stopStreamingRunForHistory()
+    applySnapshot(step.applied)
+    set({ history: step.history, historyMeta: null })
   },
 
   // ---------------- context ----------------
@@ -902,9 +1078,13 @@ export const useApp = create<AppState>((set, get) => ({
     }
     const idx = doc.paragraphs.findIndex((p) => p.id === run.targetParagraphId)
     if (idx < 0) {
+      // 生成期间段落被删了 / 被撤销掉了：结果无处可放，说清楚而不是静默消失
       set({ run: null })
+      get().toast('目标段落已被删除或合并，这次结果没有应用', 'error')
       return
     }
+    // 接受 AI 结果也是一次编辑：替换整段 / 插入新段都要能一步撤销
+    captureHistory('structural', 'structure')
     const paragraphs = doc.paragraphs.slice()
     if (run.mode === 'replace') {
       paragraphs[idx] = { ...paragraphs[idx], text }

@@ -21,7 +21,7 @@ function seedTabs(docs: Doc[]): void {
   const parkedTabs = Object.fromEntries(
     others.map((doc) => [
       doc.id,
-      { doc, activeParagraphId: doc.paragraphs[0].id, contextCards: [], autoExcluded: [] },
+      { doc, activeParagraphId: doc.paragraphs[0].id, contextCards: [], autoExcluded: [], history: { past: [], future: [] } },
     ]),
   )
   seedState({

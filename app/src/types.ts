@@ -30,6 +30,24 @@ export interface ParkedTab {
   activeParagraphId: ID | null
   contextCards: ContextCard[]
   autoExcluded: ID[]
+  /** 这篇文档自己的撤销/重做历史：切到后台再切回来还能接着撤销 */
+  history: EditHistory
+}
+
+/**
+ * 撤销/重做的一条历史快照。
+ * 只记文档本身（标题 + 段落）和当时的光标，不记上下文卡片、打开的面板等 UI 状态：
+ * 撤销的语义是「把稿子退回去」，不是「把界面也退回去」。
+ */
+export interface DocSnapshot {
+  doc: Doc
+  activeParagraphId: ID | null
+}
+
+/** 一篇文档的编辑历史。past 越靠后越新，future 用于重做。 */
+export interface EditHistory {
+  past: DocSnapshot[]
+  future: DocSnapshot[]
 }
 
 /** 文档列表用的轻量元信息。 */

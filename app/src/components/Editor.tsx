@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import { useApp } from '../store'
 import { ParagraphBlock } from './ParagraphBlock'
@@ -18,13 +18,46 @@ export function Editor(): JSX.Element {
   const cancelRun = useApp((s) => s.cancelRun)
   const readOnly = useApp((s) => s.readOnly)
   const toggleReadOnly = useApp((s) => s.toggleReadOnly)
+  const undo = useApp((s) => s.undo)
+  const redo = useApp((s) => s.redo)
+  // 只订阅「能不能撤销 / 重做」两个布尔值：历史里存着整篇文档快照，订阅 history 对象会让编辑每敲一下都重渲染
+  const canUndo = useApp((s) => s.history.past.length > 0)
+  const canRedo = useApp((s) => s.history.future.length > 0)
 
-  // 标题用本地状态：store 的 renameDoc 会 trim，直接受控回写会把用户刚敲的空格/光标顶回去
+  // 标题用本地状态：store 的 renameDoc 会 trim，直接受控回写会把用户刚敲的空格/光标顶回去。
+  // 但撤销/重做/切标签会改回标题，输入框没聚焦时要跟着回写，否则顶栏显示的还是旧标题。
   const [title, setTitle] = useState(doc?.title ?? '')
+  const titleRef = useRef<HTMLInputElement | null>(null)
   const docId = doc?.id ?? null
+  const docTitle = doc?.title ?? ''
   useEffect(() => {
+    const el = titleRef.current
+    if (el && document.activeElement === el) return
     setTitle(useApp.getState().doc?.title ?? '')
-  }, [docId])
+  }, [docId, docTitle])
+
+  // 桌面端撤销 / 重做快捷键。
+  // 段落正文必须拦住走 store 历史：原生 textarea 有自己的 undo 栈，放给它会让 DOM 和 store
+  // 各退一步、正文对不上。设置/动作编辑这些面板里的输入框仍交给浏览器原生撤销。
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return
+      const key = e.key.toLowerCase()
+      if (key !== 'z' && key !== 'y') return
+      if (e.isComposing) return
+      const state = useApp.getState()
+      if (!state.doc || state.readOnly || state.sheet) return
+      const target = e.target as HTMLElement | null
+      const tag = target?.tagName
+      if (tag === 'INPUT') return
+      if (tag === 'TEXTAREA' && !target?.classList.contains('para-textarea')) return
+      e.preventDefault()
+      if (key === 'y' || e.shiftKey) state.redo()
+      else state.undo()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   const chars = useMemo(
     () => doc?.paragraphs.reduce((n, p) => n + p.text.length, 0) ?? 0,
@@ -56,6 +89,26 @@ export function Editor(): JSX.Element {
         </button>
         <div className="topbar-title">{doc.title}</div>
         <div className="topbar-actions">
+          <button
+            className="icon-btn"
+            type="button"
+            aria-label="撤销"
+            title="撤销（Ctrl+Z / ⌘Z）"
+            disabled={!canUndo || readOnly}
+            onClick={undo}
+          >
+            ↶
+          </button>
+          <button
+            className="icon-btn"
+            type="button"
+            aria-label="重做"
+            title="重做（Ctrl+Shift+Z / Ctrl+Y）"
+            disabled={!canRedo || readOnly}
+            onClick={redo}
+          >
+            ↷
+          </button>
           <button
             className={readOnly ? 'icon-btn icon-btn--active' : 'icon-btn'}
             type="button"
@@ -99,6 +152,7 @@ export function Editor(): JSX.Element {
       <div className="editor-scroll">
         <div className="editor-inner">
           <input
+            ref={titleRef}
             className="doc-title-input"
             value={title}
             placeholder="未命名文档"
