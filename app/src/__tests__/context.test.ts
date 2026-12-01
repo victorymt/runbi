@@ -217,6 +217,18 @@ describe('上下文可修改性', () => {
     expect(loaded2.autoNext).toBe(1)
   })
 
+  it('改自动窗口设置后当前段落的自动卡立即按新窗口重建', async () => {
+    const doc = docWith(['A', 'B', 'C', 'D'])
+    await saveDoc(doc)
+    await state().openDoc(doc.id)
+    // 默认前 3 后 1：目标第 1 段只自动带后文第 2 段
+    expect(state().contextCards.filter((c) => c.source === 'auto')).toHaveLength(1)
+
+    state().updateSettings({ autoPrev: 0, autoNext: 2 })
+    const autos = state().contextCards.filter((c) => c.source === 'auto')
+    expect(autos.map((c) => c.paragraphIds?.[0])).toEqual([doc.paragraphs[1].id, doc.paragraphs[2].id])
+  })
+
   it('自动上下文窗口可配置（前 2 后 0）', async () => {
     const doc = docWith(['A', 'B', 'C', 'D'])
     await saveDoc(doc)

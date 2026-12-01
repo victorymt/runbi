@@ -442,6 +442,7 @@ export function SettingsSheet() {
               max={9}
               step={1}
               aria-label="自动带上前几段"
+              onFocus={(e) => e.currentTarget.select()}
               value={settings.autoPrev}
               onChange={(e) => setAutoWindow('autoPrev', e.target.value)}
               onBlur={(e) => setAutoWindow('autoPrev', e.target.value)}
@@ -459,6 +460,7 @@ export function SettingsSheet() {
               max={5}
               step={1}
               aria-label="自动带上后几段"
+              onFocus={(e) => e.currentTarget.select()}
               value={settings.autoNext}
               onChange={(e) => setAutoWindow('autoNext', e.target.value)}
               onBlur={(e) => setAutoWindow('autoNext', e.target.value)}
@@ -466,7 +468,7 @@ export function SettingsSheet() {
             <span className="field-hint">段</span>
           </div>
           <div className="field-hint">
-            切段落时自动带上的相邻段落数（默认前 3 后 1，0 表示不自动带）。改完下一段生效。
+            切段落时自动带上的相邻段落数（默认前 3 后 1，0 表示不自动带）。改完当前段落立即生效。
           </div>
         </div>
 

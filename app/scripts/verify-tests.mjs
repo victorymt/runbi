@@ -590,6 +590,13 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
   },
   {
+    name: '改自动窗口后立即重建当前段落的自动卡',
+    file: 'src/store.ts',
+    search: '    if (patch.autoPrev !== undefined || patch.autoNext !== undefined) {',
+    replace: '    if (false) {',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
+  },
+  {
     name: '自动上下文窗口使用设置值（后文）',
     file: 'src/store.ts',
     search: '    const nextCount = Number.isInteger(settings.autoNext) ? Math.max(0, settings.autoNext) : AUTO_NEXT',

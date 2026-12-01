@@ -1007,6 +1007,15 @@ export const useApp = create<AppState>((set, get) => ({
   updateSettings: (patch) => {
     const next = { ...get().settings, ...patch }
     set({ settings: next })
+    // 自动上下文窗口是「当前请求」的一部分：改完立刻按新窗口重建当前段落的自动卡，
+    // 否则用户关掉设置面板看不到任何变化，会以为没生效。
+    if (patch.autoPrev !== undefined || patch.autoNext !== undefined) {
+      const { doc, activeParagraphId } = get()
+      if (doc && activeParagraphId) {
+        const idx = doc.paragraphs.findIndex((p) => p.id === activeParagraphId)
+        if (idx >= 0) get().rebuildAutoContext(idx)
+      }
+    }
     // 设置面板每敲一个字就写一次，走同一个写队列保证顺序，失败时也必须接住
     void enqueueWrite(() => saveSettings(next)).catch(() =>
       warnStorageOnce('设置保存失败，修改可能不会被记住'),
