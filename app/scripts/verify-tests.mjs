@@ -679,6 +679,13 @@ const MUTATIONS = [
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
+    name: 'estimateBudget 看用户改过的动作配置（metaOf）',
+    file: 'src/lib/context.ts',
+    search: '  const fim = shouldUseFim(metaOf(input), input.settings)',
+    replace: '  const fim = shouldUseFim(actionMeta(input.actionId), input.settings)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
     name: 'estimateBudget 对 FIM 动作按 FIM 预留口径',
     file: 'src/lib/context.ts',
     search:

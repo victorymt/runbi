@@ -1334,18 +1334,27 @@ test('fim: 预算预留按 FIM 的 4096 上限算，不按用户的 maxTokens �
 test('context: estimateBudget 对 FIM 动作按 FIM 预留口径估算', () => {
   const long = '字'.repeat(500)
   const paragraphs = [para('p1', '开头。'), para('p2', long), para('p3', '目标，接着写。')]
-  const base = {
+  // 复用 FIM prompt 的 fixture（默认 actionId 就是 continue），避免两份长段 fixture 各自漂移
+  const base = fimPromptInput({
+    paragraphs,
     target: paragraphs[2],
     targetIndex: 2,
-    paragraphs,
     contextCards: [card({ id: 'c-p2', label: '前文 · 第 2 段', paragraphIds: ['p2'] })],
     settings: fimSettings({ contextWindow: 6000, maxTokens: 32000 }),
-  }
+  })
   // 「续写」+ 已配置 FIM：实际按 4096 预留 → 可用预算 = 6000 - 4096
-  const fimBudget = estimateBudget({ ...base, actionId: 'continue' })
-  eq(fimBudget.total, 6000 - FIM_MAX_TOKENS)
+  eq(estimateBudget(base).total, 6000 - FIM_MAX_TOKENS)
   // 同一份设置走普通润色：按 32000 预留，可用预算被压到 MIN_USABLE
-  const chatBudget = estimateBudget({ ...base, actionId: 'polish' })
+  eq(estimateBudget({ ...base, actionId: 'polish' }).total, MIN_USABLE_TOKENS)
+
+  // 用户在动作编辑器里把「续写」的 FIM 关掉：实际 run 走普通对话，估算也必须切回 chat 口径
+  const actions = normalizeActions(
+    DEFAULT_ACTIONS.map((a) => (a.id === 'continue' ? { ...a, useFim: false } : a)),
+  )
+  const chatBudget = estimateBudget({
+    ...base,
+    settings: fimSettings({ contextWindow: 6000, maxTokens: 32000, actions }),
+  })
   eq(chatBudget.total, MIN_USABLE_TOKENS)
 })
 

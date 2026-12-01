@@ -363,7 +363,12 @@ export function estimateBudget(input: BuildPromptInput): {
   // total 用「可用 prompt 预算」（窗口 - 预留输出），与真实裁剪阈值一致；
   // 否则 UI 判超预算会比实际裁剪更宽松，用户会看到「没超」但生成时却被裁。
   // FIM 动作实际按 4096 预留输出，估算也要用同一口径，否则预算条会误报超预算。
-  const fim = shouldUseFim(actionMeta(input.actionId), input.settings)
+  // 用 metaOf(input) 而不是 actionMeta(actionId)：必须看用户改过的动作配置
+  // （动作编辑器可以把「续写」的 FIM 关掉或改成替换本段），否则预算口径又和实际 run 分叉。
+  // 已知偏差：FIM 前文为空（空文档第一段续写）时 startRun 会回退普通对话，这里仍按 FIM 估算；
+  // 那种情况下用户面前也没有可裁的上下文，误差只影响提示数字。当前 UI 的调用方固定传 'polish'，
+  // 走的是普通对话口径；这个分支是给「按真实动作估算」的调用方准备的。
+  const fim = shouldUseFim(metaOf(input), input.settings)
   const { usable: total } = budgetOf(input.settings, fim ? fimReserveOf(input.settings) : undefined)
   const context = prepared.cards.reduce((n, c) => n + c.tokens, 0)
   // target 段 = 「除上下文卡之外的全部开销」：任务指令、目标段落、后文、系统提示词、
