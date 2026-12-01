@@ -318,24 +318,24 @@ export function ParagraphBlock({ para, index, active, inContext }: ParagraphBloc
           </div>
         )}
         <textarea
-        ref={attachRef}
-        className={readOnly ? 'para-textarea para-textarea--readonly' : 'para-textarea'}
-        aria-label={`第 ${index + 1} 段正文`}
-        // 语义标记：Editor 的全局快捷键靠它判断「这是段落正文，撤销要走 store 历史」
-        data-para-editor=""
-        aria-readonly={readOnly || undefined}
-        defaultValue={para.text}
-        placeholder={readOnly ? '' : '写点什么…'}
-        rows={1}
-        readOnly={readOnly}
-        autoComplete="off"
-        enterKeyHint={readOnly ? 'done' : 'enter'}
-        spellCheck={false}
-        onChange={handleChange}
-        onCompositionStart={handleCompositionStart}
-        onCompositionEnd={handleCompositionEnd}
-        onKeyDown={handleKeyDown}
-        onFocus={handleFocus}
+          ref={attachRef}
+          className={readOnly ? 'para-textarea para-textarea--readonly' : 'para-textarea'}
+          aria-label={`第 ${index + 1} 段正文`}
+          // 语义标记：Editor 的全局快捷键靠它判断「这是段落正文，撤销要走 store 历史」
+          data-para-editor=""
+          aria-readonly={readOnly || undefined}
+          defaultValue={para.text}
+          placeholder={readOnly ? '' : '写点什么…'}
+          rows={1}
+          readOnly={readOnly}
+          autoComplete="off"
+          enterKeyHint={readOnly ? 'done' : 'enter'}
+          spellCheck={false}
+          onChange={handleChange}
+          onCompositionStart={handleCompositionStart}
+          onCompositionEnd={handleCompositionEnd}
+          onKeyDown={handleKeyDown}
+          onFocus={handleFocus}
           onBlur={handleBlur}
         />
       </div>

@@ -66,7 +66,7 @@ describe('Editor 的撤销 / 重做', () => {
     expect(state().doc?.paragraphs[0].text).toBe('改过')
   })
 
-  it('⋯ 菜单收纳上下文 / 只读 / 设置，并保留键盘可达的 aria', async () => {
+  it('⋯ 菜单收纳上下文 / 只读 / 设置，并保留键盘与焦点可达', async () => {
     const user = userEvent.setup()
     seedEditor()
     render(<Editor />)
@@ -75,22 +75,34 @@ describe('Editor 的撤销 / 重做', () => {
     expect(more.getAttribute('aria-expanded')).toBe('false')
     await user.click(more)
 
-    expect(screen.getByRole('menu')).toBeTruthy()
-    // 三个入口都还在，只是换了位置
-    expect(screen.getByRole('menuitem', { name: '上下文' })).toBeTruthy()
-    expect(screen.getByRole('menuitem', { name: '设置' })).toBeTruthy()
-    const readonlyItem = screen.getByRole('menuitem', { name: '进入只读模式' })
-    await user.click(readonlyItem)
+    expect(more.getAttribute('aria-expanded')).toBe('true')
+    const first = screen.getByRole('menuitem', { name: '上下文' })
+    // 打开后焦点进第一项，menu 语义下方向键要能移动
+    expect(document.activeElement).toBe(first)
+    await user.keyboard('{ArrowDown}')
+    const readonlyItem = screen.getByRole('menuitemcheckbox', { name: '进入只读模式' })
+    expect(document.activeElement).toBe(readonlyItem)
+    await user.keyboard('{ArrowUp}')
+    expect(document.activeElement).toBe(first)
 
-    // 点完即收起，并真的进入只读
+    // 点外部收起
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByRole('menu')).toBeNull()
+
+    // 重新打开 → 点只读项：收起、进入只读、焦点回到 ⋯（不能掉到 body）
+    await user.click(more)
+    await user.click(screen.getByRole('menuitemcheckbox', { name: '进入只读模式' }))
     expect(screen.queryByRole('menu')).toBeNull()
     expect(state().readOnly).toBe(true)
     expect(screen.getByText(/READ-ONLY/)).toBeTruthy()
-    // Esc 也能关：重新打开后按 Esc
-    await user.click(screen.getByRole('button', { name: '更多' }))
+    expect(document.activeElement).toBe(more)
+
+    // Esc 也收起，并把焦点还给触发器
+    await user.click(more)
     expect(screen.getByRole('menu')).toBeTruthy()
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(more)
   })
 
   it('只读模式下按钮禁用', () => {

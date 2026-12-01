@@ -239,6 +239,7 @@ export function SettingsSheet() {
                   key={preset.id}
                   type="button"
                   className={active ? 'chip chip--on' : 'chip'}
+                  aria-pressed={active}
                   onClick={() => {
                     updateSettings({ baseUrl: preset.baseUrl, model: preset.model })
                     setResult(null)

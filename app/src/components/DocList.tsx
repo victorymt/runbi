@@ -52,7 +52,7 @@ export function DocList() {
         </div>
       </header>
 
-      <div className="editor-scroll">
+      <div className="editor-scroll doclist-scroll">
         <div className="editor-inner doclist-inner">
           <div className="doclist-intro">
             <p className="kicker">Local library · 我的文档</p>
@@ -97,42 +97,32 @@ export function DocList() {
                 <p className="kicker">全部文档</p>
                 <p className="kicker">{docMetas.length} 篇</p>
               </div>
-              <div className="doc-rows">
+              <ul className="doc-rows">
                 {docMetas.map((meta) => (
-                  <div
-                    key={meta.id}
-                    className="doc-row"
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => handleOpen(meta)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        handleOpen(meta)
-                      }
-                    }}
-                  >
-                    <div className="doc-row-main">
-                      <h3 className="doc-row-title">{meta.title}</h3>
-                      <p className="doc-row-meta">
+                  <li key={meta.id} className="doc-row">
+                    <button
+                      type="button"
+                      className="doc-row-open"
+                      aria-label={`打开《${meta.title}》`}
+                      onClick={() => handleOpen(meta)}
+                    >
+                      <span className="doc-row-title">{meta.title}</span>
+                      <span className="doc-row-meta">
                         {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
-                      </p>
-                    </div>
+                      </span>
+                    </button>
                     {openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}
                     <button
                       type="button"
                       className="doc-row-delete"
                       aria-label={`删除《${meta.title}》`}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void handleDelete(meta)
-                      }}
+                      onClick={() => void handleDelete(meta)}
                     >
                       删除
                     </button>
-                  </div>
+                  </li>
                 ))}
-              </div>
+              </ul>
             </section>
           )}
 

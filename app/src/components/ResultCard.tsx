@@ -4,7 +4,7 @@ import { useApp } from '../store'
 import { actionMeta } from '../lib/actions'
 
 /** 结果卡露出来时，dock 会盖住滚动区底部，预留出它的高度 */
-const DOCK_SPACE = 96
+const DOCK_SPACE = 112
 
 function revealCard(el: HTMLElement | null) {
   if (!el) return

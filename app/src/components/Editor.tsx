@@ -64,15 +64,38 @@ export function Editor(): JSX.Element {
   // 用 popover 而不是 sheet：这三个都是轻量入口，sheet 会盖住正文。
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuItemRefs = useRef<(HTMLButtonElement | null)[]>([])
+
+  /** 关菜单并把焦点还给触发器：点菜单项后按钮会被卸载，不还焦点的话键盘用户会掉到 body */
+  function closeMenu(): void {
+    setMenuOpen(false)
+    menuTriggerRef.current?.focus()
+  }
+
   useEffect(() => {
     if (!menuOpen) return
+    // 打开后焦点进第一项；menu 语义下方向键要能在项间移动
+    menuItemRefs.current.find((el): el is HTMLButtonElement => Boolean(el))?.focus()
     function onDocPointer(e: PointerEvent) {
       const el = menuRef.current
       if (el && e.target instanceof Node && el.contains(e.target)) return
       setMenuOpen(false)
     }
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') setMenuOpen(false)
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        closeMenu()
+        return
+      }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+      const items = menuItemRefs.current.filter((el): el is HTMLButtonElement => Boolean(el))
+      if (items.length === 0) return
+      e.preventDefault()
+      const index = items.indexOf(document.activeElement as HTMLButtonElement)
+      const step = e.key === 'ArrowDown' ? 1 : -1
+      const next = index < 0 ? items[0] : items[(index + step + items.length) % items.length]
+      next?.focus()
     }
     document.addEventListener('pointerdown', onDocPointer)
     document.addEventListener('keydown', onKey)
@@ -133,7 +156,8 @@ export function Editor(): JSX.Element {
           ))}
           <div className="topbar-menu-wrap" ref={menuRef}>
             <button
-              className={readOnly ? 'icon-btn icon-btn--active' : 'icon-btn'}
+              ref={menuTriggerRef}
+              className="icon-btn"
               type="button"
               aria-label="更多"
               aria-haspopup="menu"
@@ -146,34 +170,43 @@ export function Editor(): JSX.Element {
             {menuOpen && (
               <div className="topbar-menu" role="menu" aria-label="更多操作">
                 <button
+                  ref={(el) => {
+                    menuItemRefs.current[0] = el
+                  }}
                   type="button"
                   role="menuitem"
                   className="menu-item"
                   onClick={() => {
-                    setMenuOpen(false)
+                    closeMenu()
                     openSheet('context')
                   }}
                 >
                   上下文
                 </button>
                 <button
+                  ref={(el) => {
+                    menuItemRefs.current[1] = el
+                  }}
                   type="button"
-                  role="menuitem"
+                  role="menuitemcheckbox"
+                  aria-checked={readOnly}
                   className="menu-item"
-                  aria-pressed={readOnly}
                   onClick={() => {
-                    setMenuOpen(false)
+                    closeMenu()
                     toggleReadOnly()
                   }}
                 >
                   {readOnly ? '退出只读模式' : '进入只读模式'}
                 </button>
                 <button
+                  ref={(el) => {
+                    menuItemRefs.current[2] = el
+                  }}
                   type="button"
                   role="menuitem"
                   className="menu-item"
                   onClick={() => {
-                    setMenuOpen(false)
+                    closeMenu()
                     openSheet('settings')
                   }}
                 >

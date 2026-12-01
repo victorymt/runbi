@@ -23,7 +23,8 @@
   --danger-soft: oklch(95% 0.03 25);
   --ok: oklch(48% 0.09 155);
   /* 编辑稿不用圆角：组件统一 border-radius: 0 */
-  --dock-h: 92px;
+  /* 两行 dock 的实际高度：main 58 + sub 45 + padding ≈ 111 */
+  --dock-h: 112px;
   --tap: 44px;
   --tab-h: 40px;
   --tab-hot-outset: max(0px, calc((var(--tap) - var(--tab-h)) / 2));
@@ -476,17 +477,6 @@ select {
   background: transparent;
   border-bottom-color: var(--accent);
   color: var(--ink);
-}
-
-.dock-btn--icon {
-  flex: none;
-  width: auto;
-  min-width: 44px;
-  font-family: var(--mono);
-  font-size: 9.5px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--muted);
 }
 
 /* ---------------- 通用按钮 / 输入 ---------------- */
@@ -1367,13 +1357,6 @@ select {
   gap: 0;
 }
 
-/* 动作名是用户自定义的（最长 12 字）：可收缩 + 单行省略，绝不能把按钮挤出视口 */
-.dock-main .dock-btn-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 .dock-main {
   display: flex;
@@ -1443,8 +1426,8 @@ select {
 }
 
 .result-mode {
-  min-height: 32px;
-  padding: 3px 0;
+  min-height: 44px;
+  padding: 10px 0;
   border: 0;
   border-bottom: 1px solid transparent;
   background: transparent;
@@ -1521,6 +1504,14 @@ select {
 .doc-rows {
   display: flex;
   flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 列表页没有 dock：不要沿用编辑器的底部预留，否则页脚下面会多出约 120px 空白 */
+.doclist-scroll {
+  padding-bottom: 24px;
 }
 
 .doc-row {
@@ -1529,19 +1520,27 @@ select {
   gap: 12px;
   padding: 15px 0;
   border-bottom: 1px solid var(--line);
+}
+
+/* 整行可点，但主操作是真正的 button：避免 role=button 里再嵌「删除」按钮违反 ARIA */
+.doc-row-open {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
-.doc-row:active {
+.doc-row-open:active {
   background: var(--tint);
 }
 
-.doc-row-main {
-  flex: 1;
-  min-width: 0;
-}
-
 .doc-row-title {
+  display: block;
   margin: 0 0 4px;
   font: 400 18.5px/1.35 var(--serif);
   letter-spacing: 0.01em;
@@ -1551,6 +1550,7 @@ select {
 }
 
 .doc-row-meta {
+  display: block;
   margin: 0;
   font: 400 10.5px/1.5 var(--mono);
   letter-spacing: 0.1em;

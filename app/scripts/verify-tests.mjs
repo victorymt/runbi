@@ -82,9 +82,20 @@ const MUTATIONS = [
   {
     name: '「已打开」徽标与可省略的标题分开',
     file: 'src/components/DocList.tsx',
-    search: '                      <h3 className="doc-row-title">{meta.title}</h3>',
-    replace:
-      '                      <h3 className="doc-row-title">{meta.title}{openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}</h3>',
+    search: `                      <span className="doc-row-title">{meta.title}</span>
+                      <span className="doc-row-meta">
+                        {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
+                      </span>
+                    </button>
+                    {openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}`,
+    replace: `                      <span className="doc-row-title">
+                        {meta.title}
+                        {openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}
+                      </span>
+                      <span className="doc-row-meta">
+                        {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
+                      </span>
+                    </button>`,
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/DocList.test.tsx'] },
   },
   {
@@ -500,10 +511,24 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/history.test.ts'] },
   },
   {
+    name: '⋯ 菜单点外部收起',
+    file: 'src/components/Editor.tsx',
+    search: '    document.addEventListener(\'pointerdown\', onDocPointer)',
+    replace: '    // 变异：不监听外部点击',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/EditorHistory.test.tsx'] },
+  },
+  {
+    name: '⋯ 菜单关闭后焦点回到触发器',
+    file: 'src/components/Editor.tsx',
+    search: '    setMenuOpen(false)\n    menuTriggerRef.current?.focus()',
+    replace: '    setMenuOpen(false)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/EditorHistory.test.tsx'] },
+  },
+  {
     name: '⋯ 菜单选中后收起并执行对应动作',
     file: 'src/components/Editor.tsx',
     search:
-      "                  onClick={() => {\n                    setMenuOpen(false)\n                    toggleReadOnly()\n                  }}",
+      "                  onClick={() => {\n                    closeMenu()\n                    toggleReadOnly()\n                  }}",
     replace:
       "                  onClick={() => {\n                    toggleReadOnly()\n                  }}",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/EditorHistory.test.tsx'] },
