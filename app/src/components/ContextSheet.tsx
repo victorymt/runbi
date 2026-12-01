@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useApp } from '../store'
 import { estimateBudget } from '../lib/context'
+import { isFimActive } from '../lib/fim'
 import type { BuildPromptInput } from '../lib/context'
 import { estimateTokens } from '../lib/token'
 import type { ContextCard, Paragraph } from '../types'
@@ -151,6 +152,15 @@ export function ContextSheet() {
           </div>
         ) : (
           <div className="card card--muted small">先点一个段落，才能估算这次要发多少内容。</div>
+        )}
+
+        {isFimActive(settings) && (
+          <div className="card card--muted">
+            <div className="card-list">
+              <div className="small">已开启 FIM 补全：续写只发送「紧邻的连续前文 + 后文」，不发送【任务】和备注。</div>
+              <div className="field-hint">上面的预算条仍按普通对话口径估算；FIM 实际发送的内容更少。</div>
+            </div>
+          </div>
         )}
 
         {/* 自动上下文的规则说明（不是空态才说，一直可见） */}

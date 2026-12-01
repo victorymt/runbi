@@ -2,9 +2,11 @@ import { create } from 'zustand'
 import type {
   ActionMeta,
   AiActionId,
+  AiErrorInfo,
   AiRun,
   AiSettings,
   ApplyMode,
+  ChatMessage,
   ContextCard,
   Doc,
   DocMeta,
@@ -16,8 +18,9 @@ import type {
 } from './types'
 import { actionMeta, createAction, normalizeActions } from './lib/actions'
 import { makeParagraph, newId, paragraphsFromText, docTitleFromText } from './lib/paragraphs'
-import { buildPrompt } from './lib/context'
-import { streamChat } from './lib/ai'
+import { buildFimPrompt, buildPrompt } from './lib/context'
+import { chatConfigError, fimConfigError, streamChat, streamFim } from './lib/ai'
+import { shouldUseFim } from './lib/fim'
 import {
   DEFAULT_SETTINGS,
   deleteDocData,
@@ -240,10 +243,6 @@ function stopStream() {
 
 function touch(doc: Doc): Doc {
   return { ...doc, updatedAt: Date.now() }
-}
-
-function isConfigured(s: AiSettings): boolean {
-  return Boolean(s.baseUrl.trim() && s.apiKey.trim() && s.model.trim())
 }
 
 /** 把当前激活文档收进 parkedTabs（没有激活文档时原样返回副本） */
@@ -770,21 +769,17 @@ export const useApp = create<AppState>((set, get) => ({
       get().toast('先点一个段落', 'error')
       return
     }
-    if (!isConfigured(settings)) {
-      get().toast('先配置 AI 接口（baseURL / API Key / 模型）', 'error')
-      set({ sheet: 'settings' })
-      return
-    }
     const targetIndex = doc.paragraphs.findIndex((p) => p.id === activeParagraphId)
     const target = doc.paragraphs[targetIndex]
     if (!target) return
+    const meta = actionMeta(actionId, settings.actions)
     // 哪些动作允许目标段落为空，交给 action 元数据决定，别在这里硬编码动作 id
-    if (!actionMeta(actionId, settings.actions).allowEmptyTarget && !target.text.trim()) {
+    if (!meta.allowEmptyTarget && !target.text.trim()) {
       get().toast('这一段是空的', 'error')
       return
     }
 
-    const built = buildPrompt({
+    const promptInput = {
       actionId,
       instruction: opts?.instruction,
       target,
@@ -792,42 +787,74 @@ export const useApp = create<AppState>((set, get) => ({
       paragraphs: doc.paragraphs,
       contextCards: contextCards.filter((c) => c.enabled),
       settings,
-    })
+    }
 
-    const meta = actionMeta(actionId, settings.actions)
+    // 用户显式提供了 FIM 端点时，声明了 useFim 的续写类动作改走 FIM：只发前文和后文。
+    // 空文档第一段没有前文，FIM 无从补起（prompt 为空），退回普通对话接口并告知用户。
+    const fimCandidate = shouldUseFim(meta, settings) ? buildFimPrompt(promptInput) : null
+    let fimPayload: { prompt: string; suffix: string } | null = null
+    let chatMessages: ChatMessage[] = []
+    let promptTokens = 0
+    let promptPreview = ''
+    let trimmed: string[] = []
+    if (fimCandidate && fimCandidate.prompt.trim()) {
+      fimPayload = { prompt: fimCandidate.prompt, suffix: fimCandidate.suffix }
+      promptTokens = fimCandidate.promptTokens
+      promptPreview = fimCandidate.promptPreview
+      trimmed = fimCandidate.trimmed
+    } else {
+      const built = buildPrompt(promptInput)
+      chatMessages = built.messages
+      promptTokens = built.promptTokens
+      promptPreview = built.promptPreview
+      trimmed = built.trimmed
+      if (fimCandidate) trimmed.push('FIM 需要至少一段前文，当前没有可用前文，已改用普通对话接口')
+    }
+
+    // 按「这次实际走哪条接口」检查配置，而不是笼统地要求全部填齐：
+    // 只配了 FIM 端点的用户点续写不该被空 baseURL 拦住；反过来，FIM 因没前文回退到对话时
+    // 也不能只报一句「还没有填写接口地址」——用和目标路径一致的引导。
+    const configIssue = fimPayload ? fimConfigError(settings) : chatConfigError(settings)
+    if (configIssue) {
+      get().toast(configIssue.message, 'error')
+      set({ sheet: 'settings' })
+      return
+    }
+
     const run: AiRun = {
       id: newId(),
       actionId,
       actionLabel: meta.label,
       targetParagraphId: target.id,
-      mode: opts?.mode ?? meta.defaultMode,
+      // FIM 生成的是「夹在前后文中间」的文字，只能插到目标段落后面；替换整段会丢原文
+      mode: fimPayload ? 'append' : (opts?.mode ?? meta.defaultMode),
       status: 'streaming',
       text: '',
-      promptTokens: built.promptTokens,
-      promptPreview: built.promptPreview,
-      trimmed: built.trimmed,
+      promptTokens,
+      promptPreview,
+      trimmed,
       startedAt: Date.now(),
       instruction: opts?.instruction,
+      fim: fimPayload !== null,
     }
     set({ run, sheet: null })
 
     stopStream()
     abortController = new AbortController()
-    await streamChat({
-      settings,
-      messages: built.messages,
+    // 两条路径的流式回调完全一致（结果卡、停止、重试都复用），只换发送方式
+    const callbacks = {
       signal: abortController.signal,
-      onDelta: (delta) => {
+      onDelta: (delta: string) => {
         const cur = get().run
         if (!cur || cur.id !== run.id) return
         set({ run: { ...cur, text: cur.text + delta } })
       },
-      onDone: (full) => {
+      onDone: (full: string) => {
         const cur = get().run
         if (!cur || cur.id !== run.id) return
         set({ run: { ...cur, status: 'done', text: full } })
       },
-      onError: (error) => {
+      onError: (error: AiErrorInfo) => {
         const cur = get().run
         if (!cur || cur.id !== run.id) return
         if (error.kind === 'aborted') {
@@ -836,7 +863,12 @@ export const useApp = create<AppState>((set, get) => ({
         }
         set({ run: { ...cur, status: 'error', error } })
       },
-    })
+    }
+    if (fimPayload) {
+      await streamFim({ settings, prompt: fimPayload.prompt, suffix: fimPayload.suffix, ...callbacks })
+    } else {
+      await streamChat({ settings, messages: chatMessages, ...callbacks })
+    }
   },
 
   cancelRun: () => {
@@ -886,6 +918,8 @@ export const useApp = create<AppState>((set, get) => ({
   setRunMode: (mode) => {
     const run = get().run
     if (!run) return
+    // FIM 只会生成补全文字，不能覆盖目标段落原文（结果卡也隐藏了这个按钮）
+    if (run.fim === true && mode === 'replace') return
     set({ run: { ...run, mode } })
   },
 

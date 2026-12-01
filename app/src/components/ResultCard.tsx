@@ -75,6 +75,11 @@ export function ResultCard(): JSX.Element | null {
         {done && <span>✨</span>}
         {failed && <span>⚠️</span>}
         <span>{streaming ? `${actionLabel}中…` : done ? `${actionLabel}完成` : '生成失败'}</span>
+        {run.fim === true && (
+          <span className="badge" title="本次走 FIM 补全接口：只发送前后文，不发送动作提示词">
+            FIM
+          </span>
+        )}
         {run.promptTokens > 0 && <span className="muted small">本次约 {run.promptTokens} tok</span>}
       </div>
 
@@ -115,20 +120,27 @@ export function ResultCard(): JSX.Element | null {
 
       {done && (
         <div className="result-actions">
-          <button
-            type="button"
-            className={`btn btn--sm ${run.mode === 'replace' ? 'btn--primary' : 'btn--ghost'}`}
-            onClick={() => setRunMode('replace')}
-          >
-            替换本段
-          </button>
-          <button
-            type="button"
-            className={`btn btn--sm ${run.mode === 'append' ? 'btn--primary' : 'btn--ghost'}`}
-            onClick={() => setRunMode('append')}
-          >
-            插入新段
-          </button>
+          {run.fim === true ? (
+            // FIM 生成的是夹在前后文之间的补全文字：覆盖本段会丢原文，所以只给「插入新段」
+            <span className="small muted">FIM 补全只能插入新段（不会覆盖原文）</span>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={`btn btn--sm ${run.mode === 'replace' ? 'btn--primary' : 'btn--ghost'}`}
+                onClick={() => setRunMode('replace')}
+              >
+                替换本段
+              </button>
+              <button
+                type="button"
+                className={`btn btn--sm ${run.mode === 'append' ? 'btn--primary' : 'btn--ghost'}`}
+                onClick={() => setRunMode('append')}
+              >
+                插入新段
+              </button>
+            </>
+          )}
         </div>
       )}
 
@@ -182,7 +194,9 @@ export function ResultCard(): JSX.Element | null {
 
       {run.promptPreview && (
         <details className="prompt-details">
-          <summary className="small muted">查看本次提示词（System + User）</summary>
+          <summary className="small muted">
+            {run.fim === true ? '查看本次发送的前文与后文（FIM）' : '查看本次提示词（System + User）'}
+          </summary>
           <pre className="prompt-preview">{run.promptPreview}</pre>
         </details>
       )}

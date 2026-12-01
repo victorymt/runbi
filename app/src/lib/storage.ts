@@ -1,6 +1,7 @@
 import { get, set, del } from 'idb-keyval'
 import type { AiSettings, Doc, DocMeta, ID } from '../types'
 import { DEFAULT_ACTIONS, normalizeActions } from './actions.ts'
+import { EMPTY_FIM, normalizeFim } from './fim.ts'
 
 const K_SETTINGS = 'runbi:settings'
 const K_OPEN_TABS = 'runbi:open-tabs'
@@ -15,6 +16,7 @@ export const DEFAULT_SETTINGS: AiSettings = {
   maxTokens: 2000,
   contextWindow: 32000,
   systemPrompt: '',
+  fim: EMPTY_FIM,
   actions: DEFAULT_ACTIONS,
 }
 
@@ -30,11 +32,12 @@ export const PROVIDER_PRESETS: { id: string; name: string; baseUrl: string; mode
 export async function loadSettings(): Promise<AiSettings> {
   try {
     const s = await get<AiSettings>(K_SETTINGS)
-    // actions 可能是老版本存下的（没有提示词字段）或被手改坏的，统一过一遍校验
-    if (!s) return { ...DEFAULT_SETTINGS, actions: normalizeActions(undefined) }
-    return { ...DEFAULT_SETTINGS, ...s, actions: normalizeActions(s.actions) }
+    // actions 可能是老版本存下的（没有提示词字段）或被手改坏的，统一过一遍校验；
+    // fim 是老版本完全没有的字段，也必须补默认值，否则设置页读到 undefined 直接崩。
+    if (!s) return { ...DEFAULT_SETTINGS, actions: normalizeActions(undefined), fim: normalizeFim(undefined) }
+    return { ...DEFAULT_SETTINGS, ...s, actions: normalizeActions(s.actions), fim: normalizeFim(s.fim) }
   } catch {
-    return { ...DEFAULT_SETTINGS, actions: normalizeActions(undefined) }
+    return { ...DEFAULT_SETTINGS, actions: normalizeActions(undefined), fim: normalizeFim(undefined) }
   }
 }
 

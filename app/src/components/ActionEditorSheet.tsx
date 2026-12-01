@@ -206,10 +206,22 @@ export function ActionEditorSheet() {
               >
                 带上后续段落
               </button>
+              <button
+                type="button"
+                className={draft.useFim && draft.defaultMode === 'append' ? 'chip chip--auto' : 'chip'}
+                aria-pressed={draft.useFim === true && draft.defaultMode === 'append'}
+                // 「替换本段」的动作没有中间可填，FIM 永远走不了；禁用比让开关空亮着诚实
+                disabled={draft.defaultMode !== 'append'}
+                onClick={() => setDraft({ ...draft, useFim: !draft.useFim })}
+              >
+                支持 FIM 补全
+              </button>
             </div>
             <div className="field-hint">
               「允许空段落」给续写这类动作用；「带上后续段落」会把目标段之后 1–2 段作为【后文】一起发送，
-              便于衔接。两者都会影响发给模型的内容。
+              便于衔接。「支持 FIM 补全」只对「插入新段」的动作生效：设置里启用 FIM 后，
+              这个动作会把紧邻的前文（仅限被已启用上下文卡片连续覆盖的段落）交给 FIM 接口，并在这两个开关都打开时
+              带上后文；本动作的提示词和备注类上下文不会发送。这些选项都会影响发给模型的内容。
             </div>
           </div>
 

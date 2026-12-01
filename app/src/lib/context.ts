@@ -356,3 +356,143 @@ export function estimateBudget(input: BuildPromptInput): {
     segments: { context, target },
   }
 }
+
+// ---------------- FIM 补全的 prompt ----------------
+
+/** FIM 请求没有 system/user 消息包装，token 估算里不加消息开销 */
+export interface BuiltFimPrompt {
+  /** 前文：紧挨续写点的连续正文（目标段落之前的段落 + 目标段落本身），可能为空 */
+  prompt: string
+  /** 后文：续写点之后已有的文字，可能为空（文档末尾续写） */
+  suffix: string
+  /** 人能读懂、能直接复制给别的工具的预览文本 */
+  promptPreview: string
+  promptTokens: number
+  trimmed: string[]
+}
+
+/**
+ * 从头部截到预算内，保留离续写点最近的尾部。
+ * 越靠后的字越重要：FIM 的 prompt 是「紧挨着光标的前文」，开头是离得最远的那几段。
+ */
+function truncateHeadToBudget(text: string, budget: number): string {
+  const total = estimateTokens(text)
+  if (total <= budget) return text
+  const chars = Array.from(text)
+  let keep = Math.max(1, Math.floor((chars.length * budget) / Math.max(1, total)))
+  let out = keep >= chars.length ? text : chars.slice(chars.length - keep).join('')
+  // 估算本身不精确，按比例回退几次直到真的进预算；最多 24 次，避免死循环
+  let guard = 0
+  while (estimateTokens(out) > budget && keep > 1 && guard < 24) {
+    keep = Math.max(1, Math.floor(keep * 0.9))
+    out = chars.slice(chars.length - keep).join('')
+    guard++
+  }
+  return `…${out.replace(/^\s+/, '')}`
+}
+
+/**
+ * 组装 FIM 补全用的「前文 + 后文」。
+ *
+ * 和 buildPrompt 的根本区别：FIM 没有 system / user / 指令位，prefix 必须是紧挨着续写点的
+ * 连续正文。所以这里不拼【任务】和上下文卡片，只从目标段落往前取「连续被启用卡片覆盖」的段落：
+ * 中间缺一段就停（再往前的内容和续写点隔断了，塞进 prompt 反而会让模型接错地方）。
+ * 备注类卡片和不相邻的段落会被省略，并在 trimmed 里如实告诉用户 —— 想带它们就关掉 FIM。
+ */
+export function buildFimPrompt(input: BuildPromptInput): BuiltFimPrompt {
+  const paragraphs = input.paragraphs ?? []
+  const targetIndex = resolveTargetIndex(input)
+  const targetText = (input.target?.text ?? '').trim()
+  const prepared = prepare(input)
+  const trimmed: string[] = []
+
+  const covered = new Map<ID, ContextCard>()
+  const noteLabels: string[] = []
+  const looseLabels: string[] = []
+  for (const card of input.contextCards ?? []) {
+    if (card.enabled === false) continue
+    const label = (card.label ?? '').trim() || (card.kind === 'note' ? '备注' : '上下文')
+    const ownIds = card.paragraphIds ?? []
+    const ids = ownIds.filter((id) => id !== input.target?.id)
+    // 只覆盖目标段落的卡片：目标段落本来就是前文尾部，已经发送，不能报「已省略」
+    if (ownIds.length > 0 && ids.length === 0) continue
+    if (ids.length === 0) {
+      if (card.kind === 'note') noteLabels.push(label)
+      else looseLabels.push(label)
+      continue
+    }
+    for (const id of ids) covered.set(id, card)
+  }
+
+  // 从目标段落往前取连续覆盖的段落；空段落跳过（空行不构成「缺口」）
+  const prefixTexts: string[] = []
+  const usedIds = new Set<ID>()
+  for (let i = targetIndex - 1; i >= 0; i--) {
+    const p = paragraphs[i]
+    if (!p) break
+    const text = (p.text ?? '').trim()
+    if (!text) continue
+    if (!covered.has(p.id)) break
+    prefixTexts.unshift(text)
+    usedIds.add(p.id)
+  }
+  if (targetText) prefixTexts.push(targetText)
+  const prefix = prefixTexts.join('\n\n')
+
+  // 后文沿用 prepare 的裁剪结果（最多 2 段 / 800 字），它已经是紧挨续写点的连续正文
+  const suffix = prepared.followingText
+  const suffixIds = new Set<ID>()
+  if (suffix) {
+    const followParas = paragraphs.slice(targetIndex + 1, targetIndex + 1 + FOLLOW_MAX_PARAS)
+    for (const p of followParas) suffixIds.add(p.id)
+  }
+
+  // 被省略的段落类上下文：既不在紧邻前文里，也不在后文里
+  for (const [id, card] of covered) {
+    if (usedIds.has(id) || suffixIds.has(id)) continue
+    const label = (card.label ?? '').trim() || '上下文'
+    if (!looseLabels.includes(label)) looseLabels.push(label)
+  }
+  if (noteLabels.length > 0) {
+    trimmed.push(
+      `FIM 模式不发送备注「${noteLabels.join('、')}」（FIM 没有指令位，备注混进前文会破坏衔接；需要带上就关掉 FIM）`,
+    )
+  }
+  if (looseLabels.length > 0) {
+    trimmed.push(`FIM 只发送紧邻的连续前文/后文，已省略上下文「${looseLabels.join('、')}」`)
+  }
+
+  const { usable } = budgetOf(input.settings)
+  let promptText = prefix
+  let suffixText = suffix
+  let tokens = estimateTokens(promptText) + estimateTokens(suffixText)
+
+  if (tokens > usable) {
+    // 先保后文（接缝那几段比开头重要），把前文开头截掉
+    const suffixTokens = estimateTokens(suffixText)
+    promptText = truncateHeadToBudget(prefix, Math.max(1, usable - suffixTokens))
+    trimmed.push('前文过长，已省略开头部分（超出模型上下文预算）')
+    tokens = estimateTokens(promptText) + suffixTokens
+  }
+  if (tokens > usable && suffixText) {
+    suffixText = ''
+    // 后文丢掉后预算变宽：必须按完整可用预算重裁前文，
+    // 否则会保留上一轮按「usable - suffixTokens」截出的一小截，等于白丢后文。
+    promptText = truncateHeadToBudget(prefix, usable)
+    trimmed.push('已省略「后文」（超出模型上下文预算）')
+    tokens = estimateTokens(promptText)
+  }
+  if (tokens > usable) {
+    trimmed.push('目标段落本身较长，可能仍然超出模型上下文预算，建议先精简这一段')
+  }
+
+  const promptPreview = [
+    '【FIM 前文】',
+    promptText || '（空）',
+    '',
+    '【FIM 后文】',
+    suffixText || '（空：续写点之后没有文字）',
+  ].join('\n')
+
+  return { prompt: promptText, suffix: suffixText, promptPreview, promptTokens: tokens, trimmed }
+}

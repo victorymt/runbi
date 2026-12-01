@@ -38,6 +38,8 @@ export const DEFAULT_ACTIONS: ActionMeta[] = [
     defaultMode: 'append',
     allowEmptyTarget: true,
     useFollowing: true,
+    // 续写是唯一适合 FIM 的内置动作：只给前后文、不给指令。默认关闭 FIM 时无影响。
+    useFim: true,
   },
   {
     id: 'expand',
@@ -83,6 +85,7 @@ export function createAction(init?: Partial<ActionMeta>): ActionMeta {
     defaultMode: init?.defaultMode === 'append' ? 'append' : 'replace',
     allowEmptyTarget: init?.allowEmptyTarget === true,
     useFollowing: init?.useFollowing === true,
+    useFim: init?.useFim === true,
   }
 }
 
@@ -121,6 +124,7 @@ export function normalizeActions(raw: unknown): ActionMeta[] {
       allowEmptyTarget:
         typeof a.allowEmptyTarget === 'boolean' ? a.allowEmptyTarget : builtin?.allowEmptyTarget === true,
       useFollowing: typeof a.useFollowing === 'boolean' ? a.useFollowing : builtin?.useFollowing === true,
+      useFim: typeof a.useFim === 'boolean' ? a.useFim : builtin?.useFim === true,
     })
   }
   // 空数组 / 条目全是脏数据：回退默认值。否则 dock 一个动作都没有，

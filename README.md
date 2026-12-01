@@ -40,7 +40,8 @@ node app/scripts/mock-server.mjs    # → http://127.0.0.1:5301/v1
 ```
 
 设置里填 `baseUrl=http://<本机IP>:5301/v1`、`apiKey=test`、`model=mock`，可跑通完整流式流程。
-mock 还支持 `apiKey=badkey` 模拟 401、`model=bad-model` 模拟模型名错误，用来验证错误提示。
+mock 还支持 `apiKey=badkey` 模拟 401、`model=bad-model` 模拟模型名错误，用来验证错误提示；
+FIM 端点填 `http://<本机IP>:5301/beta/completions` 可联调「续写走 FIM」。
 
 ---
 
@@ -71,6 +72,9 @@ mock 还支持 `apiKey=badkey` 模拟 401、`model=bad-model` 模拟模型名错
   删文档会同步关掉它的标签；**刷新后自动恢复上次打开的标签**（已被删掉的会跳过）
 - 编辑：段落级编辑、回车分段、段首退格合并、自动增高、中文输入法守卫
 - AI：润色 / 改写 / 续写 / 扩写 / 缩写 / 自定义指令；流式输出；接受 / 重试 / 丢弃；替换本段或插入新段
+- 续写增强（可选 **FIM**）：设置里填 FIM 端点（DeepSeek `/beta/completions`、自建 vLLM / llama.cpp 的
+  `/v1/completions`）后，续写改走真正的 fill-in-the-middle：只发紧邻前文和后文、不发提示词；
+  不填则维持普通对话拼接。默认关闭，不影响原有用法
 - 上下文：自动加入前后相邻段落（可删、可停用、切换段落不复活）+ 手动勾选段落 + 笔记卡 + token 预算条
 - 提示词：设置里可自定义**系统提示词**（留空用内置默认，可一键恢复）；每次生成后可展开查看**实际发送的 System + User 全文**
 - 动作：润色/改写这些按钮**不再是写死的**——按钮文字、发给 AI 的提示词、结果落点都能自己改，也可以**新增自己的动作**或删掉用不上的（存在本机，可一键恢复默认）

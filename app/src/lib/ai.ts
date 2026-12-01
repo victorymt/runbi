@@ -8,7 +8,8 @@
 // 错误必须分类到可操作的中文提示（CORS / Key / 地址 / 模型 / 限流 / 服务端）。
 // ============================================================
 
-import type { AiErrorInfo, AiSettings, StreamOptions } from '../types'
+import type { AiErrorInfo, AiSettings, FimStreamOptions, StreamOptions } from '../types'
+import { DEEPSEEK_FIM_ENDPOINT, FIM_MAX_TOKENS, fimModelOf, isFimActive } from './fim.ts'
 
 const DEFAULT_MAX_TOKENS = 2000
 const DEFAULT_TEMPERATURE = 0.8
@@ -49,6 +50,34 @@ export function chatCompletionsUrl(baseUrl: string): string {
   } catch {
     // URL 不合法时退回字符串拼接，保持旧行为
     return `${base}/chat/completions`
+  }
+}
+
+/**
+ * FIM 端点的完整地址。
+ * 用户填的应该就是端点本身（DeepSeek 是 https://api.deepseek.com/beta/completions，
+ * 自建服务一般是 http://host:port/v1/completions），这里只做清洗：
+ * 补协议、去引号/空白/末尾斜杠；末尾不是 /completions 时补上（少打一截也能用）。
+ * 和 chatCompletionsUrl 一样用 URL 拼 pathname，保留查询串（Azure 风格）。
+ */
+export function fimCompletionsUrl(raw: string): string {
+  if (!raw) return ''
+  let s = raw.trim()
+  s = s.replace(/^[`"'\s]+/, '').replace(/[`"'\s]+$/, '')
+  s = s.replace(/\s+/g, '')
+  if (!s) return ''
+  if (!/^https?:\/\//i.test(s)) s = `https://${s}`
+  try {
+    const url = new URL(s)
+    url.hash = ''
+    // 用户可能把聊天端点整段粘进来（.../v1/chat/completions）：先去掉 chat 段再补 /completions，
+    // 否则会把 prompt/suffix 发到 chat 端点，报错也看不出真正原因是「填了聊天地址」。
+    const path = url.pathname.replace(/\/+$/, '').replace(/\/chat\/completions$/i, '')
+    url.pathname = /\/completions$/i.test(path) ? path : `${path}/completions`
+    return url.toString()
+  } catch {
+    const base = s.replace(/\/+$/, '').replace(/\/chat\/completions$/i, '')
+    return /\/completions$/i.test(base) ? base : `${base}/completions`
   }
 }
 
@@ -169,6 +198,65 @@ function classifyHttpError(status: number, bodyText: string): AiErrorInfo {
   }
 }
 
+/**
+ * FIM 请求的错误翻译：和 chat 分开一套，因为排查动作不一样。
+ * 用户是「显式填了一个 FIM 端点」才走到这里的，404 多半是端点写错（DeepSeek 在 /beta
+ * 而不是 /v1），400 则常见于「这个模型/网关不支持 prompt+suffix」。
+ */
+function classifyFimHttpError(status: number, bodyText: string): AiErrorInfo {
+  const detail = (bodyText || `HTTP ${status}`).slice(0, 800)
+  const lower = detail.toLowerCase()
+
+  if (status === 401 || status === 403) {
+    return {
+      kind: 'auth',
+      message: 'FIM 接口的 API Key 无效或没有权限（401/403）。FIM 端点和普通接口用同一个 Key，请检查 Key 是否填对。',
+      detail,
+    }
+  }
+  if (status === 404) {
+    return {
+      kind: 'notfound',
+      message: `FIM 接口地址不对（404）。DeepSeek 的 FIM 端点是 ${DEEPSEEK_FIM_ENDPOINT}（不是 /v1/chat/completions）；自建服务一般是 /v1/completions。`,
+      detail,
+    }
+  }
+  if (status === 429) {
+    return {
+      kind: 'ratelimit',
+      message: 'FIM 接口被限流或额度用完（429）。等几秒再试，或在设置里先关掉 FIM 走普通接口。',
+      detail,
+    }
+  }
+  if (status >= 500) {
+    return {
+      kind: 'server',
+      message: 'FIM 服务端出错（5xx），不是你这边的问题。稍等再试，或在设置里先关掉 FIM 走普通接口。',
+      detail,
+    }
+  }
+  if (status === 400 || status === 422) {
+    if (/model/.test(lower)) {
+      return {
+        kind: 'model',
+        message: 'FIM 模型名不对（400）。检查「FIM 模型名」是否与厂商文档一致；留空则沿用上面的模型名。',
+        detail,
+      }
+    }
+    return {
+      kind: 'unknown',
+      message:
+        'FIM 请求被拒绝（400）。这个接口可能不支持 prompt + suffix 形式的 FIM 补全，或 max_tokens 超出该端点限制。可以换一个支持 FIM 的端点，或在设置里关掉 FIM。',
+      detail,
+    }
+  }
+  return {
+    kind: 'unknown',
+    message: `FIM 请求失败（HTTP ${status}）。请检查 FIM 接口地址后重试。`,
+    detail,
+  }
+}
+
 // ---------------- 请求 ----------------
 
 function headersOf(apiKey: string): Record<string, string> {
@@ -179,21 +267,52 @@ function headersOf(apiKey: string): Record<string, string> {
   }
 }
 
-function requestBody(settings: AiSettings, messages: StreamOptions['messages'], stream: boolean): Record<string, unknown> {
+/** temperature 和 max_tokens 的清洗两套请求共用，避免 FIM 和 chat 的取值规则各走各的 */
+function temperatureOf(settings: AiSettings): number {
   const rawTemp = Number(settings.temperature)
-  const temperature = Number.isFinite(rawTemp) ? Math.min(2, Math.max(0, rawTemp)) : DEFAULT_TEMPERATURE
+  return Number.isFinite(rawTemp) ? Math.min(2, Math.max(0, rawTemp)) : DEFAULT_TEMPERATURE
+}
+
+function maxTokensOf(settings: AiSettings): number {
   const rawMax = Number(settings.maxTokens)
-  const maxTokens = Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : DEFAULT_MAX_TOKENS
+  return Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : DEFAULT_MAX_TOKENS
+}
+
+function requestBody(settings: AiSettings, messages: StreamOptions['messages'], stream: boolean): Record<string, unknown> {
   return {
     model: (settings.model ?? '').trim(),
     messages,
     stream,
-    temperature,
-    max_tokens: maxTokens,
+    temperature: temperatureOf(settings),
+    max_tokens: maxTokensOf(settings),
   }
 }
 
-function configError(settings: AiSettings): AiErrorInfo | null {
+/**
+ * FIM 请求体：只有前文 + 后文，没有 messages、没有系统提示词（FIM 接口没有指令位）。
+ * suffix 为空时直接省略这个字段：文档末尾续写本来就没有后文，
+ * 有的网关把「显式空 suffix」当成非法参数。
+ */
+function fimRequestBody(
+  settings: AiSettings,
+  prompt: string,
+  suffix: string,
+  stream: boolean,
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    model: fimModelOf(settings),
+    prompt,
+    stream,
+    temperature: temperatureOf(settings),
+    // FIM 端点（DeepSeek 等）单次输出上限比聊天低，超出会直接 400，这里统一裁到上限
+    max_tokens: Math.min(maxTokensOf(settings), FIM_MAX_TOKENS),
+  }
+  if (suffix) body.suffix = suffix
+  return body
+}
+
+/** 聊天请求的配置检查；store 在决定走对话接口后也用它给出同样的引导文案 */
+export function chatConfigError(settings: AiSettings): AiErrorInfo | null {
   if (!normalizeBaseUrl(settings.baseUrl)) {
     return { kind: 'unknown', message: '还没有填写接口地址（baseURL），请到设置里填写厂商的 OpenAI 兼容地址。' }
   }
@@ -206,6 +325,24 @@ function configError(settings: AiSettings): AiErrorInfo | null {
   return null
 }
 
+/**
+ * FIM 请求的配置检查：不需要 baseURL（FIM 有自己的端点），但需要 Key 和模型名
+ * （FIM 专用模型没填就用主模型）。
+ */
+/** FIM 请求的配置检查；store 在决定走 FIM 后也用它给出同样的引导文案 */
+export function fimConfigError(settings: AiSettings): AiErrorInfo | null {
+  if (!isFimActive(settings)) {
+    return { kind: 'unknown', message: '还没有启用 FIM 补全（或没填 FIM 接口地址），请到设置里检查。' }
+  }
+  if (!(settings.apiKey ?? '').trim()) {
+    return { kind: 'auth', message: '还没有填写 API Key，请到设置里填写（FIM 端点和普通接口用同一个 Key）。' }
+  }
+  if (!fimModelOf(settings)) {
+    return { kind: 'model', message: '还没有填写模型名，请到设置里填写 FIM 模型名或主模型名。' }
+  }
+  return null
+}
+
 async function safeText(res: Response): Promise<string> {
   try {
     return await res.text()
@@ -214,14 +351,21 @@ async function safeText(res: Response): Promise<string> {
   }
 }
 
-/** 从普通 JSON 响应里取 choices[0].message.content */
+/**
+ * 从普通 JSON 响应里取正文。
+ * chat 接口是 choices[0].message.content；legacy completions / FIM 接口是 choices[0].text，
+ * 两种都认，免得中转把响应伪装成另一种格式时误报「无法解析」。
+ */
 function contentFromJson(raw: string): string | null {
   try {
     const json = JSON.parse(raw) as {
-      choices?: { message?: { content?: unknown } }[]
+      choices?: { message?: { content?: unknown }; text?: unknown }[]
     }
-    const content = json?.choices?.[0]?.message?.content
-    return typeof content === 'string' ? content : null
+    const choice = json?.choices?.[0]
+    const content = choice?.message?.content
+    if (typeof content === 'string') return content
+    const text = choice?.text
+    return typeof text === 'string' ? text : null
   } catch {
     return null
   }
@@ -272,17 +416,20 @@ function parseSseLine(line: string): SseEvent | null {
   try {
     const json = JSON.parse(payload) as {
       choices?: {
-        delta?: { content?: unknown; reasoning_content?: unknown }
+        /** legacy completions / FIM 的流式增量可能直接放在 text 上，也可能在 delta.text 上 */
+        text?: unknown
+        delta?: { content?: unknown; text?: unknown; reasoning_content?: unknown }
         message?: { content?: unknown }
       }[]
       error?: unknown
     }
     const choice = json?.choices?.[0]
-    const delta = choice?.delta?.content
-    const message = choice?.message?.content
     let piece = ''
-    if (typeof delta === 'string') piece = delta
-    else if (typeof message === 'string') piece = message
+    // 按兼容性从宽到窄取：chat 的 delta.content → completions 的 delta.text / text → 整段 message
+    if (typeof choice?.delta?.content === 'string') piece = choice.delta.content
+    else if (typeof choice?.delta?.text === 'string') piece = choice.delta.text
+    else if (typeof choice?.text === 'string') piece = choice.text
+    else if (typeof choice?.message?.content === 'string') piece = choice.message.content
     return {
       piece,
       reasoning: typeof choice?.delta?.reasoning_content === 'string',
@@ -391,18 +538,42 @@ async function readStream(res: Response, onDelta: (d: string) => void): Promise<
   return { content, raw, sawSse, sawReasoning, error: streamError }
 }
 
+/** 流式请求的回调（chat / FIM 共用） */
+interface StreamCallbacks {
+  onDelta: (delta: string) => void
+  onDone: (full: string) => void
+  onError: (err: AiErrorInfo) => void
+  signal?: AbortSignal
+}
+
+/** 配置不完整时也要走 onError，且回调里的异常不能影响流程 */
+function reportError(opts: StreamCallbacks, error: AiErrorInfo): void {
+  try {
+    opts.onError(error)
+  } catch {
+    // 回调里的异常不影响流程
+  }
+}
+
 /**
- * 发起一次流式生成。所有结果都通过回调返回，永不 throw：
- * - 正常结束：onDelta* → onDone(full)
- * - 出错：onError(info)（含 aborted）
+ * 一次流式请求的公共流程：fetch → 状态码分类 → 读流 → 兜底解析 → 回调。
+ *
+ * chat 和 FIM 只有「地址 / 请求体 / 错误文案」不同，时序必须共用一份：
+ * 尤其是「厂商在 200 的流里下发错误」和「非 SSE 的普通 JSON 兜底」这两条路径，
+ * 各写一份迟早会分叉，导致同一类失败在两条路上报不同结果。
  */
-export async function streamChat(opts: StreamOptions): Promise<void> {
+async function streamRequest(
+  url: string,
+  init: { headers: Record<string, string>; body: string },
+  callbacks: StreamCallbacks,
+  httpError: (status: number, bodyText: string) => AiErrorInfo,
+): Promise<void> {
   let settled = false
   const fail = (error: AiErrorInfo): void => {
     if (settled) return
     settled = true
     try {
-      opts.onError(error)
+      callbacks.onError(error)
     } catch {
       // 回调里的异常不影响流程
     }
@@ -411,7 +582,7 @@ export async function streamChat(opts: StreamOptions): Promise<void> {
     if (settled) return
     settled = true
     try {
-      opts.onDone(full)
+      callbacks.onDone(full)
     } catch {
       // ignore
     }
@@ -419,30 +590,22 @@ export async function streamChat(opts: StreamOptions): Promise<void> {
   const emit = (delta: string): void => {
     if (settled) return
     try {
-      opts.onDelta(delta)
+      callbacks.onDelta(delta)
     } catch {
       // ignore
     }
   }
 
-  const settings = opts.settings
-  const badConfig = configError(settings)
-  if (badConfig) {
-    fail(badConfig)
-    return
-  }
-
-  const url = chatCompletionsUrl(settings.baseUrl)
   let res: Response
   try {
     res = await fetch(url, {
       method: 'POST',
-      headers: headersOf(settings.apiKey),
-      body: JSON.stringify(requestBody(settings, opts.messages, true)),
-      signal: opts.signal,
+      headers: init.headers,
+      body: init.body,
+      signal: callbacks.signal,
     })
   } catch (e) {
-    if (opts.signal?.aborted || isAbortError(e)) {
+    if (callbacks.signal?.aborted || isAbortError(e)) {
       fail(abortedError())
       return
     }
@@ -451,7 +614,7 @@ export async function streamChat(opts: StreamOptions): Promise<void> {
   }
 
   if (!res.ok) {
-    fail(classifyHttpError(res.status, await safeText(res)))
+    fail(httpError(res.status, await safeText(res)))
     return
   }
 
@@ -459,7 +622,7 @@ export async function streamChat(opts: StreamOptions): Promise<void> {
   try {
     result = await readStream(res, emit)
   } catch (e) {
-    if (opts.signal?.aborted || isAbortError(e)) {
+    if (callbacks.signal?.aborted || isAbortError(e)) {
       fail(abortedError())
       return
     }
@@ -528,31 +691,78 @@ export async function streamChat(opts: StreamOptions): Promise<void> {
 }
 
 /**
- * 测试连接：发一个极小的非流式请求，确认 baseURL / Key / 模型名可用。
- * 不会 throw，结果用 { ok } 表示。
+ * 发起一次流式 chat 生成。所有结果都通过回调返回，永不 throw：
+ * - 正常结束：onDelta* → onDone(full)
+ * - 出错：onError(info)（含 aborted）
  */
-export async function testConnection(
-  settings: AiSettings,
+export async function streamChat(opts: StreamOptions): Promise<void> {
+  const badConfig = chatConfigError(opts.settings)
+  if (badConfig) {
+    reportError(opts, badConfig)
+    return
+  }
+  await streamRequest(
+    chatCompletionsUrl(opts.settings.baseUrl),
+    {
+      headers: headersOf(opts.settings.apiKey),
+      body: JSON.stringify(requestBody(opts.settings, opts.messages, true)),
+    },
+    opts,
+    classifyHttpError,
+  )
+}
+
+/**
+ * 发一次流式 FIM 补全：把前文和后文交给支持 FIM 的端点，让模型补中间。
+ * 回调语义和 streamChat 完全一致（永不 throw），Retry/停止/错误展示都能复用同一套 UI。
+ */
+export async function streamFim(opts: FimStreamOptions): Promise<void> {
+  const badConfig = fimConfigError(opts.settings)
+  if (badConfig) {
+    reportError(opts, badConfig)
+    return
+  }
+  await streamRequest(
+    fimCompletionsUrl(opts.settings.fim.endpoint),
+    {
+      headers: headersOf(opts.settings.apiKey),
+      body: JSON.stringify(fimRequestBody(opts.settings, opts.prompt, opts.suffix, true)),
+    },
+    opts,
+    classifyFimHttpError,
+  )
+}
+
+/**
+ * 「测试连接」的公共流程：发一个极小的非流式请求，读回响应并分类。
+ * chat 和 FIM 只有地址、请求体和错误文案不同，共用一份，
+ * 免得两条测试路径的超时 / 误报行为各走各的。
+ */
+async function testRequest(
+  url: string,
+  body: Record<string, unknown>,
+  apiKey: string,
+  httpError: (status: number, bodyText: string) => AiErrorInfo,
+  addressName: string,
 ): Promise<{ ok: true } | { ok: false; error: AiErrorInfo }> {
-  const badConfig = configError(settings)
-  if (badConfig) return { ok: false, error: badConfig }
-
-  const url = chatCompletionsUrl(settings.baseUrl)
-  const body = requestBody(settings, [{ role: 'user', content: 'ping' }], false)
-  // 测试连接不需要生成内容，尽量少花 token
-  body.max_tokens = 8
-
   let res: Response
-  let text: string
   try {
     res = await fetch(url, {
       method: 'POST',
-      headers: headersOf(settings.apiKey),
+      headers: headersOf(apiKey),
       body: JSON.stringify(body),
       // 没有超时的话，厂商/中转不响应时设置页的加载态会一直转下去。
       // 旧浏览器可能没有 AbortSignal.timeout，退化成不带超时，别让请求直接失败。
       signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(TEST_TIMEOUT_MS) : undefined,
     })
+  } catch (e) {
+    if (isAbortError(e)) return { ok: false, error: abortedError() }
+    if (isTimeoutError(e)) return { ok: false, error: testTimeoutError(e) }
+    return { ok: false, error: networkError(e) }
+  }
+
+  let text: string
+  try {
     // 超时信号要到「响应体读完」才真正结束：body 的读取也必须在 try 里。
     // 否则服务端先回 200 响应头、再挂住 body 时，下面的读取会被超时打断，
     // 而 safeText 会把它吞成空串，最终误报「连接成功」。
@@ -563,7 +773,7 @@ export async function testConnection(
     return { ok: false, error: networkError(e) }
   }
 
-  if (!res.ok) return { ok: false, error: classifyHttpError(res.status, text) }
+  if (!res.ok) return { ok: false, error: httpError(res.status, text) }
 
   // 少数中转会 200 + {"error": ...}，不能只看状态码
   if (text && /"error"\s*:/.test(text) && !/"choices"\s*:/.test(text)) {
@@ -571,10 +781,44 @@ export async function testConnection(
       ok: false,
       error: {
         kind: 'unknown',
-        message: '接口返回了错误信息，请检查 baseURL 和模型名是否与厂商一致。',
+        message: `接口返回了错误信息，请检查${addressName}和模型名是否与厂商一致。`,
         detail: text.slice(0, 800),
       },
     }
   }
   return { ok: true }
+}
+
+/**
+ * 测试连接：发一个极小的非流式请求，确认 baseURL / Key / 模型名可用。
+ * 不会 throw，结果用 { ok } 表示。
+ */
+export async function testConnection(
+  settings: AiSettings,
+): Promise<{ ok: true } | { ok: false; error: AiErrorInfo }> {
+  const badConfig = chatConfigError(settings)
+  if (badConfig) return { ok: false, error: badConfig }
+
+  const body = requestBody(settings, [{ role: 'user', content: 'ping' }], false)
+  // 测试连接不需要生成内容，尽量少花 token
+  body.max_tokens = 8
+
+  return testRequest(chatCompletionsUrl(settings.baseUrl), body, settings.apiKey, classifyHttpError, 'baseURL')
+}
+
+/**
+ * 测试 FIM 接口：用一小段前文 + 后文真实走一遍非流式 FIM 请求。
+ * 只发 8 个 token，确认端点地址、Key、模型名都对 —— 否则用户要到真正续写时才发现配错。
+ */
+export async function testFimConnection(
+  settings: AiSettings,
+): Promise<{ ok: true } | { ok: false; error: AiErrorInfo }> {
+  const badConfig = fimConfigError(settings)
+  if (badConfig) return { ok: false, error: badConfig }
+
+  // 故意带上 suffix：有的网关只有收到后文才按 FIM 处理
+  const body = fimRequestBody(settings, '测试', '结束', false)
+  body.max_tokens = 8
+
+  return testRequest(fimCompletionsUrl(settings.fim.endpoint), body, settings.apiKey, classifyFimHttpError, 'FIM 接口地址')
 }

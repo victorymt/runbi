@@ -14,14 +14,25 @@ import {
   paragraphsFromText,
   splitIntoParagraphs,
 } from '../src/lib/paragraphs.ts'
-import { buildPrompt, estimateBudget } from '../src/lib/context.ts'
+import { buildFimPrompt, buildPrompt, estimateBudget } from '../src/lib/context.ts'
 import { CUSTOM_ACTION, DEFAULT_ACTIONS, actionMeta, createAction, normalizeActions } from '../src/lib/actions.ts'
 import {
   chatCompletionsUrl,
+  fimCompletionsUrl,
   normalizeBaseUrl,
   streamChat,
+  streamFim,
   testConnection,
+  testFimConnection,
 } from '../src/lib/ai.ts'
+import {
+  EMPTY_FIM,
+  FIM_ENDPOINT_MAX,
+  fimModelOf,
+  isFimActive,
+  normalizeFim,
+  shouldUseFim,
+} from '../src/lib/fim.ts'
 
 // ---------------- 迷你测试框架 ----------------
 
@@ -1097,6 +1108,508 @@ test('context: 删掉所有动作后仍能组装（用安全兜底）', () => {
   const built = buildPrompt(makePromptInput({ settings: settings({ actions: [] }) }))
   ok(built.promptTokens > 0)
   includes(built.messages[1].content, '【任务】')
+})
+
+
+// ============================================================
+// fim.ts —— 可选的 FIM 补全配置 / 启用判定
+// ============================================================
+
+const fimConf = () => ({ enabled: true, endpoint: 'https://api.deepseek.com/beta/completions', model: 'deepseek-flash' })
+const fimSettings = (over = {}) => settings({ fim: fimConf(), ...over })
+
+test('fim: normalizeFim 缺字段 / 脏数据都回退到关闭', () => {
+  eq(normalizeFim(undefined), EMPTY_FIM)
+  eq(normalizeFim('nope'), EMPTY_FIM)
+  eq(normalizeFim({ enabled: 'true', endpoint: 123, model: null }), EMPTY_FIM)
+  // 只有显式 true 才算启用：手改成 1 / "yes" 都不该悄悄发 FIM 请求
+  eq(normalizeFim({ enabled: 1, endpoint: fimConf().endpoint }).enabled, false)
+})
+
+test('fim: normalizeFim trim 合法值并截断超长地址', () => {
+  const out = normalizeFim({ enabled: true, endpoint: '  https://x.test/beta/completions  ', model: ' deepseek-flash ' })
+  eq(out, { enabled: true, endpoint: 'https://x.test/beta/completions', model: 'deepseek-flash' })
+  const long = normalizeFim({ endpoint: 'h'.repeat(FIM_ENDPOINT_MAX + 80) })
+  eq(Array.from(long.endpoint).length, FIM_ENDPOINT_MAX)
+})
+
+test('fim: 只开开关不填地址不算可用（运行时退回普通对话接口）', () => {
+  eq(isFimActive(settings()), false)
+  eq(isFimActive(settings({ fim: { ...fimConf(), enabled: false } })), false)
+  eq(isFimActive(settings({ fim: { ...fimConf(), endpoint: '   ' } })), false)
+  eq(isFimActive(fimSettings()), true)
+})
+
+test('fim: FIM 专用模型名留空时沿用主模型', () => {
+  eq(fimModelOf(fimSettings()), 'deepseek-flash')
+  eq(fimModelOf(settings({ fim: { ...fimConf(), model: '  ' } })), 'deepseek-chat')
+  eq(fimModelOf(settings({ fim: { ...fimConf(), model: 'my-fim' } })), 'my-fim')
+})
+
+test('fim: 只有「插入新段 + 显式声明 useFim + 端点可用」三个条件都满足才走 FIM', () => {
+  const continueMeta = DEFAULT_ACTIONS.find((a) => a.id === 'continue')
+  const polishMeta = DEFAULT_ACTIONS.find((a) => a.id === 'polish')
+  ok(continueMeta?.useFim === true, '内置「续写」应默认声明 useFim')
+  ok(polishMeta?.useFim !== true, '润色这类替换动作不该声明 useFim')
+
+  eq(shouldUseFim(continueMeta, fimSettings()), true)
+  // 端点没提供：无论动作声明什么都退回普通接口
+  eq(shouldUseFim(continueMeta, settings()), false)
+  // 用户把续写改成「替换本段」：FIM 没有中间可填
+  eq(shouldUseFim({ ...continueMeta, defaultMode: 'replace' }, fimSettings()), false)
+  // 用户关掉了这个动作的 FIM
+  eq(shouldUseFim({ ...continueMeta, useFim: false }, fimSettings()), false)
+  // 普通替换动作即使手改 useFim 也不该走 FIM
+  eq(shouldUseFim({ ...polishMeta, useFim: true }, fimSettings()), false)
+})
+
+test('fim: fimCompletionsUrl 清洗端点并补 /completions', () => {
+  eq(fimCompletionsUrl(''), '')
+  eq(fimCompletionsUrl('   '), '')
+  eq(
+    fimCompletionsUrl('https://api.deepseek.com/beta/completions'),
+    'https://api.deepseek.com/beta/completions',
+  )
+  eq(fimCompletionsUrl('api.deepseek.com/beta'), 'https://api.deepseek.com/beta/completions')
+  eq(fimCompletionsUrl('"https://api.deepseek.com/beta/completions/"'), 'https://api.deepseek.com/beta/completions')
+  eq(fimCompletionsUrl('http://127.0.0.1:8000/v1'), 'http://127.0.0.1:8000/v1/completions')
+  // 用户把聊天端点整段粘进来：去掉 chat 段，而不是把 prompt/suffix 发到 chat 端点
+  eq(
+    fimCompletionsUrl('https://api.deepseek.com/v1/chat/completions'),
+    'https://api.deepseek.com/v1/completions',
+  )
+  // 查询串要保留（和 chatCompletionsUrl 同样的 Azure 坑）
+  eq(
+    fimCompletionsUrl('https://x.test/openai/deployments/y?api-version=2024-02-01'),
+    'https://x.test/openai/deployments/y/completions?api-version=2024-02-01',
+  )
+})
+
+// ============================================================
+// context.ts —— FIM 的前文 / 后文组装
+// ============================================================
+
+function fimPromptInput(over = {}) {
+  const paragraphs = over.paragraphs ?? [
+    para('p1', '第一段正文。'),
+    para('p2', '第二段正文，紧挨目标。'),
+    para('p3', '目标段落，接着这里写。'),
+    para('p4', '后文段落，用来接缝。'),
+  ]
+  return {
+    actionId: 'continue',
+    target: paragraphs[2],
+    targetIndex: 2,
+    paragraphs,
+    contextCards: [
+      card({ id: 'c-p2', label: '前文 · 第 2 段', paragraphIds: ['p2'] }),
+      card({ id: 'c-p4', label: '后文 · 第 4 段', paragraphIds: ['p4'] }),
+    ],
+    settings: settings(),
+    ...over,
+  }
+}
+
+test('fim: 前文 = 紧邻段落 + 目标段，后文进 suffix，不拼【任务】', () => {
+  const built = buildFimPrompt(fimPromptInput())
+  eq(built.prompt, '第二段正文，紧挨目标。\n\n目标段落，接着这里写。')
+  eq(built.suffix, '后文段落，用来接缝。')
+  eq(built.trimmed, [])
+  excludes(built.prompt, '【任务】')
+  excludes(built.prompt, '【目标段落】')
+  includes(built.promptPreview, '【FIM 前文】')
+  includes(built.promptPreview, '【FIM 后文】')
+  ok(built.promptTokens > 0)
+})
+
+test('fim: 前文中间缺一段就停（FIM 的 prefix 必须是连续正文）', () => {
+  // 只有第 1 段有卡片，第 2 段没被覆盖：不能把第 1 段隔空拼到目标段前面
+  const built = buildFimPrompt(
+    fimPromptInput({
+      contextCards: [
+        card({ id: 'c-p1', label: '前文 · 第 1 段', paragraphIds: ['p1'] }),
+        card({ id: 'c-p4', label: '后文 · 第 4 段', paragraphIds: ['p4'] }),
+      ],
+    }),
+  )
+  eq(built.prompt, '目标段落，接着这里写。')
+  eq(built.suffix, '后文段落，用来接缝。')
+  eq(built.trimmed.length, 1)
+  includes(built.trimmed[0], '第 1 段')
+})
+
+test('fim: 备注类上下文不发送并如实提示', () => {
+  const built = buildFimPrompt(
+    fimPromptInput({
+      contextCards: [
+        card({ id: 'c-p2', label: '前文 · 第 2 段', paragraphIds: ['p2'] }),
+        card({ id: 'c-note', kind: 'note', label: '主角设定', text: '主角是女性，三十岁。' }),
+      ],
+    }),
+  )
+  excludes(built.prompt, '主角是女性')
+  eq(built.prompt, '第二段正文，紧挨目标。\n\n目标段落，接着这里写。')
+  ok(
+    built.trimmed.some((t) => t.includes('备注') && t.includes('主角设定')),
+    `trimmed 应说明备注被省略，实际 ${JSON.stringify(built.trimmed)}`,
+  )
+})
+
+test('fim: 只覆盖目标段落的卡片不会被误报「已省略」', () => {
+  // 目标段落本来就是前文尾部、而且已经发送；把它标成「已省略」会自相矛盾
+  const built = buildFimPrompt(
+    fimPromptInput({
+      contextCards: [card({ id: 'c-target', label: '目标段落', paragraphIds: ['p3'] })],
+    }),
+  )
+  eq(built.prompt, '目标段落，接着这里写。')
+  eq(built.trimmed, [])
+})
+
+test('fim: 后文取紧邻的 2 段（第 4、5 段）一起进 suffix', () => {
+  // 后文窗口是 FOLLOW_MAX_PARAS=2：第 4、5 段都在窗口内，会一起进 suffix
+  const paragraphs = [
+    para('p1', '第一段正文。'),
+    para('p2', '第二段正文，紧挨目标。'),
+    para('p3', '目标段落，接着这里写。'),
+    para('p4', '后文段落，用来接缝。'),
+    para('p5', '更后面的段落。'),
+  ]
+  const built = buildFimPrompt(
+    fimPromptInput({
+      paragraphs,
+      contextCards: [
+        card({ id: 'c-p2', label: '前文 · 第 2 段', paragraphIds: ['p2'] }),
+        card({ id: 'c-p5', label: '后面的段落', paragraphIds: ['p5'] }),
+      ],
+    }),
+  )
+  eq(built.suffix, '后文段落，用来接缝。\n\n更后面的段落。')
+  // p5 已经在 following 窗口里（后文最多 2 段），不算被省略
+  eq(built.trimmed, [])
+})
+
+test('fim: 后文窗口（2 段）之外的段落只提示、不塞进 suffix', () => {
+  const paragraphs = [
+    para('p1', '第一段正文。'),
+    para('p2', '第二段正文，紧挨目标。'),
+    para('p3', '目标段落，接着这里写。'),
+    para('p4', '后文第一段。'),
+    para('p5', '后文第二段。'),
+    para('p6', '后文第三段，超出紧邻窗口。'),
+  ]
+  const built = buildFimPrompt(
+    fimPromptInput({
+      paragraphs,
+      contextCards: [
+        card({ id: 'c-p2', label: '前文 · 第 2 段', paragraphIds: ['p2'] }),
+        card({ id: 'c-p6', label: '第 6 段', paragraphIds: ['p6'] }),
+      ],
+    }),
+  )
+  eq(built.suffix, '后文第一段。\n\n后文第二段。')
+  excludes(built.suffix, '后文第三段')
+  ok(
+    built.trimmed.some((t) => t.includes('第 6 段')),
+    `窗口外段落应被如实提示，实际 ${JSON.stringify(built.trimmed)}`,
+  )
+})
+
+test('fim: 超出上下文预算时从开头截前文，保留紧挨续写点的结尾', () => {
+  const long = longParagraphs(6, '长')
+  const target = para('target', '目标段落本身很短，必须留下。')
+  const paragraphs = [...long, target]
+  const cards = long.map((p, i) =>
+    card({ id: `c-${p.id}`, label: `前文 · 第 ${i + 1} 段`, paragraphIds: [p.id], source: 'auto' }),
+  )
+  const built = buildFimPrompt(
+    fimPromptInput({
+      paragraphs,
+      target,
+      targetIndex: paragraphs.length - 1,
+      contextCards: cards,
+      // usable = min(400, max(256, 400 - 100)) = 300：走正常「窗口 - maxTokens」预算，不是兜底夹紧
+      settings: settings({ contextWindow: 400, maxTokens: 100 }),
+    }),
+  )
+  ok(built.prompt.startsWith('…'), `应从头截断，实际开头：${built.prompt.slice(0, 20)}`)
+  ok(built.prompt.endsWith('目标段落本身很短，必须留下。'), '结尾（续写点）必须保留')
+  ok(built.promptTokens <= 300, `应裁进可用预算，实际 ${built.promptTokens}`)
+  ok(
+    built.trimmed.some((t) => t.includes('前文过长')),
+    `trimmed 应说明前文被截断，实际 ${JSON.stringify(built.trimmed)}`,
+  )
+})
+
+test('fim: 后文因预算被丢掉后，前文按完整预算重裁（不会只剩一个省略号）', () => {
+  const long = longParagraphs(6, '长')
+  const target = para('target', '目标段落。')
+  const following = [
+    para('f1', '后文一：' + '用来占预算的后文字符。'.repeat(40)),
+    para('f2', '后文二：' + '再占一点预算。'.repeat(10)),
+  ]
+  const paragraphs = [...long, target, ...following]
+  const cards = long.map((p, i) =>
+    card({ id: `c-${p.id}`, label: `前文 · 第 ${i + 1} 段`, paragraphIds: [p.id], source: 'auto' }),
+  )
+  const built = buildFimPrompt(
+    fimPromptInput({
+      paragraphs,
+      target,
+      targetIndex: paragraphs.length - following.length - 1,
+      contextCards: cards,
+      // usable = 256；后文很长（> usable），第一轮前文只能分到 1 token
+      settings: settings({ contextWindow: 400, maxTokens: 2000 }),
+    }),
+  )
+  ok(
+    built.trimmed.some((t) => t.includes('已省略「后文」')),
+    `应因为预算丢掉后文，实际 ${JSON.stringify(built.trimmed)}`,
+  )
+  // 丢掉后文后预算变宽 256：前文必须重新裁到 256 而不是保留第一轮的 1 token
+  ok(built.promptTokens >= 200, `前文应按完整预算重裁，实际只剩 ${built.promptTokens} token`)
+  ok(built.promptTokens <= 256, `不能超出可用预算，实际 ${built.promptTokens}`)
+})
+
+test('fim: 空文档第一段没有前文时 prompt 为空（交给 store 回退普通接口）', () => {
+  const only = para('only', '')
+  const built = buildFimPrompt({
+    actionId: 'continue',
+    target: only,
+    targetIndex: 0,
+    paragraphs: [only],
+    contextCards: [],
+    settings: settings(),
+  })
+  eq(built.prompt, '')
+  eq(built.suffix, '')
+  eq(built.trimmed, [])
+})
+
+test('fim: 动作没声明「带上后续段落」时不发 suffix', () => {
+  const built = buildFimPrompt(fimPromptInput({ actionId: 'polish' }))
+  eq(built.suffix, '')
+  ok(built.prompt.includes('目标段落，接着这里写。'))
+})
+
+// ---- FIM 请求 ----
+
+function fimSseChunk(text) {
+  return `data: ${JSON.stringify({ object: 'text_completion', choices: [{ index: 0, text, finish_reason: null }] })}\n\n`
+}
+
+async function runFim(opts = {}) {
+  const events = { deltas: [], done: null, errors: [], doneCalls: 0, errorCalls: 0 }
+  await streamFim({
+    settings: fimSettings(),
+    prompt: '前文内容',
+    suffix: '后文内容',
+    onDelta: (d) => events.deltas.push(d),
+    onDone: (full) => {
+      events.done = full
+      events.doneCalls++
+    },
+    onError: (err) => {
+      events.errors.push(err)
+      events.errorCalls++
+    },
+    ...opts,
+  })
+  return events
+}
+
+test('fim: streamFim 发到用户填的端点，body 只有 prompt/suffix，不夹带 messages', async () => {
+  const calls = stubFetch(() => sseResponse([fimSseChunk('补'), fimSseChunk('全'), 'data: [DONE]\n\n']))
+  try {
+    const events = await runFim()
+    eq(events.deltas, ['补', '全'])
+    eq(events.done, '补全')
+    eq(events.doneCalls, 1)
+    eq(events.errorCalls, 0)
+    eq(calls.length, 1)
+    const { url, init } = calls[0]
+    eq(url, 'https://api.deepseek.com/beta/completions')
+    eq(init.method, 'POST')
+    // 和 chat 一样只能有两个头，否则严格网关的 CORS 预检会失败
+    eq(Object.keys(init.headers).sort(), ['Authorization', 'Content-Type'])
+    const body = JSON.parse(init.body)
+    eq(body.model, 'deepseek-flash')
+    eq(body.prompt, '前文内容')
+    eq(body.suffix, '后文内容')
+    eq(body.stream, true)
+    eq('messages' in body, false, 'FIM 请求不应带 messages')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('fim: max_tokens 超过 FIM 上限时自动裁到 4096（否则 DeepSeek 直接 400）', async () => {
+  const calls = stubFetch(() => sseResponse([fimSseChunk('好'), 'data: [DONE]\n\n']))
+  try {
+    const events = await runFim({ settings: settings({ fim: fimConf(), maxTokens: 8000 }) })
+    eq(events.done, '好')
+    eq(JSON.parse(calls[0].init.body).max_tokens, 4096)
+  } finally {
+    restoreFetch()
+  }
+
+  // 没超上限时保持用户设置
+  const calls2 = stubFetch(() => sseResponse([fimSseChunk('好'), 'data: [DONE]\n\n']))
+  try {
+    await runFim({ settings: settings({ fim: fimConf(), maxTokens: 2000 }) })
+    eq(JSON.parse(calls2[0].init.body).max_tokens, 2000)
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('fim: 没有后文时省略 suffix 字段', async () => {
+  const calls = stubFetch(() => sseResponse([fimSseChunk('写完'), 'data: [DONE]\n\n']))
+  try {
+    const events = await runFim({ suffix: '' })
+    eq(events.done, '写完')
+    const body = JSON.parse(calls[0].init.body)
+    eq('suffix' in body, false)
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('fim: 兼容 delta.content 形式的网关（不能只认 choices[0].text）', async () => {
+  stubFetch(() =>
+    sseResponse([
+      `data: ${JSON.stringify({ choices: [{ delta: { content: '兼容' } }] })}\n\n`,
+      'data: [DONE]\n\n',
+    ]),
+  )
+  try {
+    const events = await runFim()
+    eq(events.done, '兼容')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('fim: 非流式 JSON 兜底取 choices[0].text', async () => {
+  stubFetch(() =>
+    jsonResponse({ object: 'text_completion', choices: [{ index: 0, text: '整段 FIM 结果', finish_reason: 'stop' }] }),
+  )
+  try {
+    const events = await runFim()
+    eq(events.done, '整段 FIM 结果')
+    eq(events.errorCalls, 0)
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('fim: 404 提示 FIM 端点路径（不是笼统的 baseURL）', async () => {
+  stubFetch(() => jsonResponse({ error: { message: 'not found' } }, 404))
+  try {
+    const events = await runFim()
+    eq(events.errors[0].kind, 'notfound')
+    includes(events.errors[0].message, '/beta/completions')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('fim: 400 且提到 model 时提示 FIM 模型名', async () => {
+  stubFetch(() => jsonResponse({ error: { message: 'Model Not Exist: deepseek-chat' } }, 400))
+  try {
+    const events = await runFim()
+    eq(events.errors[0].kind, 'model')
+    includes(events.errors[0].message, 'FIM 模型名')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('fim: 没启用 FIM 时不发请求，直接回调配置错误', async () => {
+  let called = false
+  stubFetch(() => {
+    called = true
+    return jsonResponse({})
+  })
+  try {
+    const events = await runFim({ settings: settings() })
+    eq(called, false, '未启用 FIM 不应发请求')
+    eq(events.errors[0].kind, 'unknown')
+    includes(events.errors[0].message, 'FIM')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('fim: AbortError 分类为 aborted', async () => {
+  stubFetch(() => {
+    throw new DOMException('The operation was aborted.', 'AbortError')
+  })
+  try {
+    const events = await runFim()
+    eq(events.errors[0].kind, 'aborted')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('fim: testFimConnection 成功时发非流式 FIM 请求', async () => {
+  const calls = stubFetch(() => jsonResponse({ object: 'text_completion', choices: [{ index: 0, text: 'ok' }] }))
+  try {
+    const res = await testFimConnection(fimSettings())
+    eq(res, { ok: true })
+    eq(calls.length, 1)
+    eq(calls[0].url, 'https://api.deepseek.com/beta/completions')
+    const body = JSON.parse(calls[0].init.body)
+    eq(body.stream, false)
+    ok(body.max_tokens <= 32, '测试 FIM 应尽量少花 token')
+    ok(typeof body.prompt === 'string' && body.prompt.length > 0, '测试请求应带 prompt')
+    ok(typeof body.suffix === 'string' && body.suffix.length > 0, '测试请求应带 suffix（有的网关只认带后文的 FIM）')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('fim: testFimConnection 失败时返回分类后的错误', async () => {
+  stubFetch(() => jsonResponse({ error: { message: 'not found' } }, 404))
+  try {
+    const res = await testFimConnection(fimSettings())
+    eq(res.ok, false)
+    eq(res.error.kind, 'notfound')
+    includes(res.error.message, '/beta/completions')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('fim: testFimConnection 配置缺失时不发请求', async () => {
+  let called = false
+  stubFetch(() => {
+    called = true
+    return jsonResponse({})
+  })
+  try {
+    const res = await testFimConnection(settings())
+    eq(res.ok, false)
+    eq(called, false)
+  } finally {
+    restoreFetch()
+  }
+})
+
+// ============================================================
+// actions.ts —— useFim 标记的持久化/迁移
+// ============================================================
+
+test('actions: useFim 随动作一起保存，老数据回退到内置默认', () => {
+  const migrated = normalizeActions([{ id: 'continue', label: '续写' }])
+  eq(migrated[0].useFim, true)
+  const custom = normalizeActions([{ id: 'x1', label: '自定义', instruction: '改写' }])
+  eq(custom[0].useFim, false)
+  const off = normalizeActions([{ id: 'continue', label: '续写', useFim: false }])
+  eq(off[0].useFim, false)
+  eq(createAction({ useFim: true }).useFim, true)
+  eq(createAction().useFim, false)
 })
 
 // ---------------- 执行 ----------------

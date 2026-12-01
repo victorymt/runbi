@@ -623,6 +623,11 @@ select {
   white-space: nowrap;
 }
 
+.chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .chip--auto {
   background: var(--accent-soft);
   border-color: transparent;

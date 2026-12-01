@@ -22,6 +22,21 @@ npm run dev          # → http://localhost:5199
 
 设置 → 选一个预设（DeepSeek / OpenAI / 硅基流动 / 通义 / Kimi）→ 填 API Key → 点「测试连接」。
 
+### 可选：续写走 FIM 补全
+
+默认续写是「普通对话接口 + 拼前后文 + 指令让模型别重复」，对任何 OpenAI 兼容接口都成立。
+如果你的接口支持 FIM（fill-in-the-middle），设置 →「续写走 FIM 补全」里打开开关并填端点，
+续写就会改走真正的 FIM：**只发紧邻的连续前文 + 后文，不发动作提示词和系统提示词**。
+
+| 场景 | FIM 接口地址 | FIM 模型名 |
+|---|---|---|
+| DeepSeek（官方 beta） | `https://api.deepseek.com/beta/completions` | `deepseek-flash`（或 `deepseek-v4-pro`） |
+| 自建 vLLM / llama.cpp | `http://<host>:<port>/v1/completions` | 你的 FIM 模型名 |
+
+点「填入 DeepSeek FIM」可以一键填好前两项。填完用「测试 FIM」发一次真实的小请求验证
+（它和聊天接口用同一个 Key）。注意 DeepSeek 的 FIM 单次最多生成 4096 tokens，超过会自动裁到 4096
+（聊天不受影响），且端点路径是 `/beta` 不是 `/v1`；FIM 端点也必须允许浏览器跨域（CORS），跨不过去就自建中转。
+
 > 注意 CORS：纯前端直连要求厂商允许浏览器跨域。实测可直连的有 DeepSeek、OpenRouter、硅基流动、通义 DashScope、火山、千帆；
 > 智谱 / together / groq 预检失败，需要自建中转（任何能转发 `POST /v1/chat/completions` 的服务都行）。
 
@@ -33,6 +48,8 @@ node scripts/mock-server.mjs     # → http://127.0.0.1:5301/v1
 
 设置里填 `baseUrl=http://127.0.0.1:5301/v1`、`apiKey=test`、`model=mock`，就能跑通完整的流式 → 接受流程。
 mock 还支持：`apiKey=badkey` 模拟 401、`model=bad-model` 模拟模型名错误，用来验证错误提示。
+它也实现了 FIM 端点（DeepSeek 形状的 `prompt` + `suffix` → `choices[0].text`）：
+「FIM 接口地址」填 `http://127.0.0.1:5301/beta/completions`，「FIM 模型名」留空即可联调续写。
 
 ---
 
@@ -47,6 +64,7 @@ mock 还支持：`apiKey=badkey` 模拟 401、`model=bad-model` 模拟模型名�
 4. **让 AI 动手**：点某一段 → 底部选 **润色 / 改写 / 续写**，或点「更多动作」看全部（含扩写、缩写、自定义指令）。
    这些按钮的提示词都能改：设置 → **动作与提示词**，可以改名、改提示词、改附加规则和结果落点，也能新增/删除动作。
 5. **看结果**：结果出现在该段落**下方**，流式输出；可以切换「替换本段 / 插入新段」，再选接受、重试或丢弃。
+   开了 FIM 的续写结果卡上会标 `FIM`，展开「本次发送的前文与后文」能看到实际发出的两段正文。
 6. **管上下文**：点顶栏的上下文按钮，能看到这次会送给模型哪些内容（自动加入的前后段 + 你手动加的），可开关、删除、添加。
 7. **装到桌面**：Android Chrome 菜单里选「添加到主屏幕」，会像 App 一样全屏打开。
 
@@ -64,7 +82,8 @@ src/
     storage.ts      IndexedDB 持久化 + provider 预设
     token.ts        token 估算（中文 ≈0.89 token/字）
     paragraphs.ts   文本 → 段落切分
-    context.ts      prompt 组装 + token 预算裁剪
+    context.ts      prompt 组装 + token 预算裁剪（含 FIM 的前文/后文组装）
+    fim.ts          FIM 补全的配置清洗与启用判定
     ai.ts           流式客户端（裸 fetch + SSE）+ 错误分类 + 连接测试
   components/
     DocList.tsx         文档列表 / 首页
@@ -97,7 +116,7 @@ scripts/
 ## 测试
 
 ```bash
-npm test            # 全部：74 项 lib 层 + 44 项组件层
+npm test            # 全部：103 项 lib 层 + 61 项组件层
 npm run test:lib    # 只跑 lib 层（Node 直跑 .ts，零依赖，1 秒内）
 npm run test:ui     # 只跑组件层（vitest + jsdom）
 npm run verify:tests  # 变异测试：确认这些测试真的能挡住它们保护的 bug
@@ -130,5 +149,7 @@ npm run verify:tests  # 变异测试：确认这些测试真的能挡住它们�
 - 只支持纯文本，不支持加粗/标题/图片/表格。
 - 单设备本地存储，没有云同步、没有多端。
 - 不做行内 ghost text 补全（手机上没有 Tab 键接受，且会与系统输入法预测冲突）。
+- FIM 只支持 `prompt` + `suffix` 协议的端点（DeepSeek beta、vLLM / llama.cpp 等）；
+  需要客户端自己拼特殊 token 的模型暂不支持。FIM 模式不发指令和备注，想带这些就关掉 FIM。
 - 长文（数万字）时全部段落都在 DOM 里，段落极多（>2000 段）可能变卡，后续再做虚拟列表。
 - Key 以明文存在 IndexedDB（浏览器沙箱内）。共用设备请谨慎。

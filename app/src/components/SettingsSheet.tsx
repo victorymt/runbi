@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useApp } from '../store'
 import { PROVIDER_PRESETS } from '../lib/storage'
-import { testConnection } from '../lib/ai'
+import { testConnection, testFimConnection } from '../lib/ai'
+import { DEEPSEEK_FIM_ENDPOINT, DEEPSEEK_FIM_MODEL, fimModelOf, isFimActive } from '../lib/fim'
 import { DEFAULT_SYSTEM_PROMPT } from '../lib/context'
 import type { AiErrorKind } from '../types'
 import { Sheet } from './Sheet'
@@ -40,6 +41,8 @@ export function SettingsSheet() {
   const [showKey, setShowKey] = useState(false)
   const [testing, setTesting] = useState(false)
   const [result, setResult] = useState<TestResult | null>(null)
+  const [fimTesting, setFimTesting] = useState(false)
+  const [fimResult, setFimResult] = useState<TestResult | null>(null)
 
   const configured = Boolean(settings.baseUrl.trim() && settings.apiKey.trim() && settings.model.trim())
 
@@ -63,6 +66,29 @@ export function SettingsSheet() {
       toast('测试失败', 'error')
     } finally {
       setTesting(false)
+    }
+  }
+
+  async function handleTestFim() {
+    if (fimTesting) return
+    setFimTesting(true)
+    setFimResult(null)
+    try {
+      const r = await testFimConnection(settings)
+      if (r.ok) {
+        setFimResult({ ok: true, message: `FIM 接口可用，${fimModelOf(settings)} 可以接着写了。` })
+        toast('FIM 接口连接成功', 'success')
+      } else {
+        // FIM 的失败文案已按端点/模型/CORS 分好类并写清下一步，不再叠一段 advice
+        setFimResult({ ok: false, message: r.error.message, detail: r.error.detail })
+        toast(`FIM 连接失败：${r.error.message}`, 'error')
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      setFimResult({ ok: false, message: `测试失败：${message}` })
+      toast('FIM 测试失败', 'error')
+    } finally {
+      setFimTesting(false)
     }
   }
 
@@ -189,6 +215,118 @@ export function SettingsSheet() {
             spellCheck={false}
             onChange={(e) => updateSettings({ model: e.target.value })}
           />
+        </div>
+
+        <div className="field">
+          <div className="field-label">续写走 FIM 补全（可选）</div>
+          <div className="row row--wrap">
+            <button
+              type="button"
+              className={settings.fim.enabled ? 'chip chip--auto' : 'chip'}
+              aria-pressed={settings.fim.enabled}
+              onClick={() => updateSettings({ fim: { ...settings.fim, enabled: !settings.fim.enabled } })}
+            >
+              {settings.fim.enabled ? '已启用 FIM' : '启用 FIM 补全'}
+            </button>
+            <button
+              type="button"
+              className="chip"
+              onClick={() => {
+                updateSettings({
+                  fim: { enabled: true, endpoint: DEEPSEEK_FIM_ENDPOINT, model: DEEPSEEK_FIM_MODEL },
+                })
+                setFimResult(null)
+              }}
+            >
+              填入 DeepSeek FIM
+            </button>
+          </div>
+          <div className="field-hint">
+            默认用普通对话接口「拼前后文」续写，适合大多数厂商。如果你的接口支持 FIM，填好下面的地址后，
+            续写会把紧邻的前文和后文直接交给模型补中间 —— 只发正文，不发动作提示词和系统提示词。
+          </div>
+          {settings.fim.enabled && (
+            <>
+              <label className="field-label" htmlFor="st-fim-url">
+                FIM 接口地址
+              </label>
+              <input
+                id="st-fim-url"
+                className="input"
+                value={settings.fim.endpoint}
+                placeholder={DEEPSEEK_FIM_ENDPOINT}
+                inputMode="url"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                onChange={(e) => {
+                  updateSettings({ fim: { ...settings.fim, endpoint: e.target.value } })
+                  // 地址改了，上一次「FIM 可用」的结论立即作废，否则会误导成新地址已验证
+                  setFimResult(null)
+                }}
+              />
+              <div className="field-hint">
+                填完整端点。DeepSeek 是 /beta/completions（不是 /v1）；自建 vLLM / llama.cpp 一般是 /v1/completions。
+                地址留空时仍走普通对话接口。
+              </div>
+
+              <label className="field-label" htmlFor="st-fim-model">
+                FIM 模型名（可选）
+              </label>
+              <input
+                id="st-fim-model"
+                className="input"
+                value={settings.fim.model}
+                placeholder={settings.model.trim() || DEEPSEEK_FIM_MODEL}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                onChange={(e) => {
+                  updateSettings({ fim: { ...settings.fim, model: e.target.value } })
+                  setFimResult(null)
+                }}
+              />
+              <div className="field-hint">
+                FIM 模型常和聊天模型不同（DeepSeek FIM 用 {DEEPSEEK_FIM_MODEL}）。留空沿用上面的模型名。
+                DeepSeek FIM 单次最多 4096 tokens，超过会自动裁到 4096（普通对话仍按上面的 maxTokens 发）。
+              </div>
+
+              <div className="row">
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => void handleTestFim()}
+                  disabled={fimTesting || !isFimActive(settings)}
+                >
+                  {fimTesting ? (
+                    <>
+                      <span className="spinner" /> 测试中
+                    </>
+                  ) : (
+                    '测试 FIM'
+                  )}
+                </button>
+                <span className="field-hint">
+                  {isFimActive(settings) ? '用一小段前后文发一次真实请求' : '填好 FIM 接口地址后才能测试'}
+                </span>
+              </div>
+
+              {fimResult && (
+                <div className="card">
+                  <div className="card-list">
+                    <div className="row">
+                      <span className={fimResult.ok ? 'chip chip--auto' : 'chip'}>
+                        {fimResult.ok ? '✓ FIM 可用' : '✕ FIM 不可用'}
+                      </span>
+                    </div>
+                    <div className={fimResult.ok ? 'small' : 'result-text--error'}>{fimResult.message}</div>
+                    {fimResult.advice && <div className="field-hint">怎么办：{fimResult.advice}</div>}
+                    {fimResult.detail && <div className="mono muted small">{fimResult.detail}</div>}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
         </div>
 
         <div className="divider" />

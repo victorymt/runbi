@@ -77,6 +77,32 @@ describe('ActionEditorSheet', () => {
     expect(screen.getByText('公文化')).toBeTruthy()
   })
 
+  it('「支持 FIM 补全」开关会随动作一起保存', async () => {
+    const user = userEvent.setup()
+    render(<ActionEditorSheet />)
+
+    await user.click(screen.getByRole('button', { name: '编辑动作《续写》' }))
+    const chip = screen.getByRole('button', { name: '支持 FIM 补全' })
+    // 内置续写默认开启 FIM（设置里真正启用后才生效）
+    expect(chip.getAttribute('aria-pressed')).toBe('true')
+
+    await user.click(chip)
+    await user.click(screen.getByRole('button', { name: '保存' }))
+
+    const cont = actionsOf().find((a) => a.id === 'continue')
+    expect(cont?.useFim).toBe(false)
+  })
+
+  it('「替换本段」的动作不能开 FIM（开关禁用，UI 状态与真实行为一致）', async () => {
+    const user = userEvent.setup()
+    render(<ActionEditorSheet />)
+
+    await user.click(screen.getByRole('button', { name: '编辑动作《润色》' }))
+    const chip = screen.getByRole('button', { name: '支持 FIM 补全' }) as HTMLButtonElement
+    expect(chip.disabled).toBe(true)
+    expect(chip.getAttribute('aria-pressed')).toBe('false')
+  })
+
   it('提示词为空时拒绝保存，并给出提示（不再承诺「留空兜底」）', async () => {
     const user = userEvent.setup()
     render(<ActionEditorSheet />)

@@ -1,6 +1,11 @@
 // 本地 mock 的 OpenAI 兼容服务，用于端到端验证流式输出与 CORS 行为。
 // 用法：node scripts/mock-server.mjs  →  http://127.0.0.1:5301/v1
 // 在 App 设置里填：baseUrl = http://127.0.0.1:5301/v1   apiKey = test   model = mock
+//
+// 也支持 FIM（fill-in-the-middle）端点，用来验证「续写走 FIM」这条路径：
+//   FIM 接口地址填 http://127.0.0.1:5301/beta/completions
+//   FIM 模型名留空（沿用 mock）即可。请求/响应按 DeepSeek FIM 的形状：
+//   入参 prompt + suffix，出参 choices[0].text，流式每个 chunk 也是 text。
 import { createServer } from 'node:http'
 
 const PORT = Number(process.env.PORT || 5301)
@@ -41,6 +46,54 @@ function buildReply(payload) {
   return `（mock）收到：${text.slice(0, 40)}`
 }
 
+/** FIM：把前后文各回显一点，测试里可以确认真的发了 prompt/suffix 两个字段 */
+function buildFimReply(payload) {
+  const prompt = typeof payload.prompt === 'string' ? payload.prompt : ''
+  const suffix = typeof payload.suffix === 'string' ? payload.suffix : ''
+  const tail = prompt.replace(/\s+/g, ' ').trim().slice(-16)
+  const head = suffix.replace(/\s+/g, ' ').trim().slice(0, 12)
+  const suffixMark = suffix ? `［后文：${head}…］` : '［无后文］'
+  return `（mock FIM）接在「${tail}」后面继续写：风从窗缝里钻进来。${suffixMark}`
+}
+
+/** 非流式的完整响应：chat 和 FIM 只有 object / choices 形状不同 */
+function completionBody({ isFim, model, reply }) {
+  if (isFim) {
+    return {
+      id: 'cmpl-mock',
+      object: 'text_completion',
+      model,
+      choices: [{ index: 0, text: reply, logprobs: null, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 },
+    }
+  }
+  return {
+    id: 'chatcmpl-mock',
+    object: 'chat.completion',
+    model,
+    choices: [{ index: 0, message: { role: 'assistant', content: reply }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 },
+  }
+}
+
+/** 流式帧：FIM 按 DeepSeek 的形状把增量放在 choices[0].text，chat 放 delta.content */
+function streamFrame({ isFim, model, piece, finishReason = null }) {
+  if (isFim) {
+    return {
+      id: 'cmpl-mock',
+      object: 'text_completion',
+      model,
+      choices: [{ index: 0, text: piece, logprobs: null, finish_reason: finishReason }],
+    }
+  }
+  return {
+    id: 'chatcmpl-mock',
+    object: 'chat.completion.chunk',
+    model,
+    choices: [{ index: 0, delta: finishReason === null ? { content: piece } : {}, finish_reason: finishReason }],
+  }
+}
+
 const server = createServer((req, res) => {
   for (const [k, v] of Object.entries(CORS)) res.setHeader(k, v)
 
@@ -58,7 +111,11 @@ const server = createServer((req, res) => {
     return
   }
 
-  if (req.method !== 'POST' || !url.endsWith('/chat/completions')) {
+  // chat 和 FIM 都以 /completions 结尾，靠 chat 前缀区分
+  const isChat = /\/chat\/completions$/.test(url)
+  const isFim = /\/completions$/.test(url) && !isChat
+
+  if (req.method !== 'POST' || (!isChat && !isFim)) {
     res.writeHead(404, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({ error: { message: 'not found', type: 'invalid_request_error' } }))
     return
@@ -85,23 +142,18 @@ const server = createServer((req, res) => {
     }
     if (payload.model === 'bad-model') {
       res.writeHead(400, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ error: { message: 'The model `bad-model` does not exist', type: 'invalid_request_error' } }))
+      res.end(
+        JSON.stringify({ error: { message: 'The model `bad-model` does not exist', type: 'invalid_request_error' } }),
+      )
       return
     }
+    const reply = isFim ? buildFimReply(payload) : buildReply(payload)
 
-    const reply = buildReply(payload)
+    const model = payload.model || 'mock'
 
     if (!payload.stream) {
       res.writeHead(200, { 'Content-Type': 'application/json' })
-      res.end(
-        JSON.stringify({
-          id: 'chatcmpl-mock',
-          object: 'chat.completion',
-          model: payload.model || 'mock',
-          choices: [{ index: 0, message: { role: 'assistant', content: reply }, finish_reason: 'stop' }],
-          usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 },
-        }),
-      )
+      res.end(JSON.stringify(completionBody({ isFim, model, reply })))
       return
     }
 
@@ -115,22 +167,10 @@ const server = createServer((req, res) => {
     for (let i = 0; i < reply.length; i += 4) chunks.push(reply.slice(i, i + 4))
 
     for (const chunk of chunks) {
-      const frame = {
-        id: 'chatcmpl-mock',
-        object: 'chat.completion.chunk',
-        model: payload.model || 'mock',
-        choices: [{ index: 0, delta: { content: chunk }, finish_reason: null }],
-      }
-      res.write(`data: ${JSON.stringify(frame)}\n\n`)
+      res.write(`data: ${JSON.stringify(streamFrame({ isFim, model, piece: chunk }))}\n\n`)
       await new Promise((r) => setTimeout(r, 35))
     }
-    res.write(
-      `data: ${JSON.stringify({
-        id: 'chatcmpl-mock',
-        object: 'chat.completion.chunk',
-        choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
-      })}\n\n`,
-    )
+    res.write(`data: ${JSON.stringify(streamFrame({ isFim, model, piece: '', finishReason: 'stop' }))}\n\n`)
     res.write('data: [DONE]\n\n')
     res.end()
   })
@@ -138,5 +178,6 @@ const server = createServer((req, res) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`mock OpenAI server → http://127.0.0.1:${PORT}/v1`)
-  console.log(`  在设置里填 baseUrl=http://127.0.0.1:${PORT}/v1  apiKey=test  model=mock`)
+  console.log(`  普通接口：baseUrl=http://127.0.0.1:${PORT}/v1  apiKey=test  model=mock`)
+  console.log(`  FIM 接口：http://127.0.0.1:${PORT}/beta/completions（设置里「FIM 接口地址」填这个）`)
 })

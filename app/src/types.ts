@@ -61,6 +61,26 @@ export interface ActionMeta {
   allowEmptyTarget?: boolean
   /** 是否把目标段落之后的文字当作「后文」一起发送（续写/改写需要） */
   useFollowing?: boolean
+  /**
+   * 开启 FIM 后，这个动作是否改走 FIM 补全接口。
+   * 只有「接着往下写」类动作适合：FIM 没有指令位，动作提示词和系统提示词都不会发送。
+   * 还要求 defaultMode === 'append'（替换整段时没有「中间」可填）。
+   */
+  useFim?: boolean
+}
+
+/**
+ * 可选的 FIM（fill-in-the-middle）补全配置。
+ * 默认关闭：BYOK 场景下大多数 OpenAI 兼容接口只有 chat/completions，不能假设 FIM 存在。
+ * 用户显式提供 FIM 端点后才启用，续写改走 prompt/suffix 协议。
+ */
+export interface FimSettings {
+  /** 是否启用 FIM（保留地址时可以先关掉） */
+  enabled: boolean
+  /** 完整 FIM 端点，例如 https://api.deepseek.com/beta/completions 或自建 /v1/completions */
+  endpoint: string
+  /** FIM 专用模型名；留空沿用主配置里的模型名 */
+  model: string
 }
 
 /** 生成结果的应用方式 */
@@ -77,6 +97,8 @@ export interface AiSettings {
   contextWindow: number
   /** 自定义系统提示词；留空则用内置默认 */
   systemPrompt?: string
+  /** 可选：FIM 补全接口（默认关闭） */
+  fim: FimSettings
   /** 动作列表（润色/改写/续写…）。用户可以改名、改提示词、增删，存在本地。 */
   actions: ActionMeta[]
 }
@@ -140,6 +162,21 @@ export interface StreamOptions {
   signal?: AbortSignal
 }
 
+/**
+ * FIM 补全请求的参数。
+ * 和 chat 的区别：没有 messages / 指令位，只有「前文」和「后文」，模型生成夹在中间的文字。
+ */
+export interface FimStreamOptions {
+  settings: AiSettings
+  prompt: string
+  /** 后文可以为空（文档末尾续写时没有后文，部分服务端会把缺省 suffix 当普通补全） */
+  suffix: string
+  onDelta: (delta: string) => void
+  onDone: (full: string) => void
+  onError: (err: AiErrorInfo) => void
+  signal?: AbortSignal
+}
+
 /** 一次生成任务的完整状态 */
 export interface AiRun {
   id: ID
@@ -162,6 +199,8 @@ export interface AiRun {
   startedAt: number
   /** 用户自定义指令（actionId === 'custom'） */
   instruction?: string
+  /** 本次是否改走了 FIM 补全接口（结果卡上标出来，用户能看出这次没发提示词） */
+  fim?: boolean
 }
 
 // ---------------- UI ----------------
