@@ -255,6 +255,9 @@ export function ContextSheet() {
                   onKeyDown={
                     interactive
                       ? (e) => {
+                          // 内层还有 ✎ / ↑ / ↓ / ✕ 按钮：它们冒上来的按键不能被卡片当成「切换」，
+                          // 否则键盘用户按 Enter 会先触发停用、又 preventDefault 掉按钮自己的 click
+                          if (e.target !== e.currentTarget) return
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault()
                             toggleContextCard(card.id)

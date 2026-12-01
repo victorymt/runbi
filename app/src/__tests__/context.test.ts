@@ -172,6 +172,26 @@ describe('上下文可修改性', () => {
     expect(state().toasts.some((t) => t.text.includes('备注内容不能为空'))).toBe(true)
   })
 
+  it('清空标题会回到该类卡片的默认标题，而不是静默保留旧标题', async () => {
+    const doc = docWith(['A'])
+    await saveDoc(doc)
+    await state().openDoc(doc.id)
+    state().addNoteToContext('旧内容', '旧标题')
+    const id = userCards()[0].id
+
+    state().updateContextCard(id, { label: '   ' })
+    expect(userCards()[0].label).toBe('备注')
+  })
+
+  it('超长备注在加入时按上限截断（避免刷新后被静默截短）', async () => {
+    const doc = docWith(['A'])
+    await saveDoc(doc)
+    await state().openDoc(doc.id)
+    state().addNoteToContext('长'.repeat(30000), '长备注')
+    // CARD_TEXT_MAX = 20000：入口就截断，不用等 reload 才发现内容变短
+    expect(Array.from(userCards()[0].text ?? '').length).toBe(20000)
+  })
+
   it('自动卡片不开放编辑（内容由文档决定）', async () => {
     const doc = docWith(['A', 'B'])
     await saveDoc(doc)
@@ -230,17 +250,16 @@ describe('上下文可修改性', () => {
   })
 
   it('自动上下文窗口可配置（前 2 后 0）', async () => {
-    const doc = docWith(['A', 'B', 'C', 'D'])
+    // 目标段放在第 5 段：前 2 段 = 第 3、4 段，和默认前 3（第 2、3、4 段）能区分开
+    const doc = docWith(['A', 'B', 'C', 'D', 'E', 'F'])
     await saveDoc(doc)
     await state().openDoc(doc.id)
     useApp.setState({
       settings: { ...DEFAULT_SETTINGS, autoPrev: 2, autoNext: 0 },
     })
-    state().setActiveParagraph(doc.paragraphs[1].id)
+    state().setActiveParagraph(doc.paragraphs[4].id)
 
     const autos = state().contextCards.filter((c) => c.source === 'auto')
-    // 目标第 2 段：前 2 段只够到第 1 段；后 0 段不带
-    expect(autos).toHaveLength(1)
-    expect(autos[0].paragraphIds).toEqual([doc.paragraphs[0].id])
+    expect(autos.map((c) => c.paragraphIds?.[0])).toEqual([doc.paragraphs[2].id, doc.paragraphs[3].id])
   })
 })

@@ -2009,11 +2009,19 @@ test('context-cards: 手动卡片排序只在手动卡之间交换，自动卡�
   ]
   const moved = moveUserCard(cards, 'u2', -1)
   eq(moved.map((c) => c.id), ['auto-1', 'u2', 'u1', 'u3'])
-  // 边界 / 找不到：原样返回（store 据此判断「没变化，不写盘」）
-  eq(moveUserCard(cards, 'u1', -1), cards)
-  eq(moveUserCard(cards, 'u3', 1), cards)
-  eq(moveUserCard(cards, 'nope', 1), cards)
-  eq(moveUserCard(cards, 'auto-1', 1), cards)
+  // 边界 / 找不到：必须原样返回同一个引用 —— store 用 next === cards 判断「没变化，不写盘」，
+  // 只做深比较的话返回新数组也能通过，测试就挡不住这个回归
+  ok(moveUserCard(cards, 'u1', -1) === cards)
+  ok(moveUserCard(cards, 'u3', 1) === cards)
+  ok(moveUserCard(cards, 'nope', 1) === cards)
+  ok(moveUserCard(cards, 'auto-1', 1) === cards)
+})
+
+test('context-cards: 排除列表有自己的上限，不会因跨段落累积超过 50 条就被截断', () => {
+  const excluded = Array.from({ length: 60 }, (_, i) => `p${i}`)
+  const normalized = normalizeStoredContext({ cards: [], autoExcluded: excluded })
+  eq(normalized.autoExcluded.length, 60)
+  eq(normalized.autoExcluded[59], 'p59')
 })
 
 test('context-cards: 持久化只取手动卡', () => {

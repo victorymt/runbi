@@ -14,6 +14,12 @@ export const CARD_LABEL_MAX = 60
 export const CARD_PARAGRAPHS_MAX = 50
 /** 备注正文的长度上限（和导入/分段逻辑无关，纯粹是别让一条笔记顶掉整次预算） */
 export const CARD_TEXT_MAX = 20000
+/**
+ * 自动排除列表的独立上限（不复用 CARD_PARAGRAPHS_MAX）：
+ * 排除项会跨段落累积，50 条很容易到；被截掉的段刷新后会作为自动卡片重新出现，
+ * 和「删掉的自动段不再加回」的承诺冲突。
+ */
+export const AUTO_EXCLUDED_MAX = 500
 
 const KINDS: ContextKind[] = ['paragraphs', 'document', 'note']
 
@@ -21,7 +27,7 @@ export function emptyStoredContext(): StoredContext {
   return { version: 1, cards: [], autoExcluded: [] }
 }
 
-function cleanIds(raw: unknown): ID[] {
+function cleanIds(raw: unknown, limit: number): ID[] {
   if (!Array.isArray(raw)) return []
   const seen = new Set<string>()
   const out: string[] = []
@@ -31,7 +37,7 @@ function cleanIds(raw: unknown): ID[] {
     if (!id || seen.has(id)) continue
     seen.add(id)
     out.push(id)
-    if (out.length >= CARD_PARAGRAPHS_MAX) break
+    if (out.length >= limit) break
   }
   return out
 }
@@ -44,7 +50,7 @@ function normalizeCard(raw: unknown): ContextCard | null {
   const kind = KINDS.includes(r.kind as ContextKind) ? (r.kind as ContextKind) : 'note'
   const label = (typeof r.label === 'string' ? r.label.trim() : '').slice(0, CARD_LABEL_MAX)
   const text = (typeof r.text === 'string' ? r.text : '').slice(0, CARD_TEXT_MAX)
-  const paragraphIds = cleanIds(r.paragraphIds)
+  const paragraphIds = cleanIds(r.paragraphIds, CARD_PARAGRAPHS_MAX)
   if (kind === 'note') {
     if (!text.trim()) return null
     return { id, kind, label: label || '备注', text, source: 'user', enabled: r.enabled !== false }
@@ -69,7 +75,7 @@ export function normalizeStoredContext(raw: unknown): StoredContext {
     seen.add(card.id)
     cards.push(card)
   }
-  return { version: 1, cards, autoExcluded: cleanIds(r.autoExcluded) }
+  return { version: 1, cards, autoExcluded: cleanIds(r.autoExcluded, AUTO_EXCLUDED_MAX) }
 }
 
 /**

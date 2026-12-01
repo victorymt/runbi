@@ -41,6 +41,8 @@ import {
   loadDocMetas,
   loadOpenTabs,
   loadSettings,
+  AUTO_NEXT_DEFAULT,
+  AUTO_PREV_DEFAULT,
   loadDocContext,
   saveDoc,
   saveDocContext,
@@ -49,8 +51,6 @@ import {
 } from './lib/storage'
 
 /** 自动上下文：向前取几段、向后取几段 */
-const AUTO_PREV = 3
-const AUTO_NEXT = 1
 
 /**
  * 本次实际要发的 prompt。用可辨识联合而不是几个「先声明、再在两个分支里赋值」的变量：
@@ -865,8 +865,12 @@ export const useApp = create<AppState>((set, get) => ({
     const excluded = new Set(get().autoExcluded)
     // 自动上下文窗口是可配置的（设置 → 上下文窗口）；脏值/老数据回退到内置默认
     const settings = get().settings
-    const prevCount = Number.isInteger(settings.autoPrev) ? Math.max(0, settings.autoPrev) : AUTO_PREV
-    const nextCount = Number.isInteger(settings.autoNext) ? Math.max(0, settings.autoNext) : AUTO_NEXT
+    const prevCount = Number.isInteger(settings.autoPrev)
+      ? Math.max(0, settings.autoPrev)
+      : AUTO_PREV_DEFAULT
+    const nextCount = Number.isInteger(settings.autoNext)
+      ? Math.max(0, settings.autoNext)
+      : AUTO_NEXT_DEFAULT
     const auto: ContextCard[] = []
     const push = (i: number, role: string) => {
       const p = doc.paragraphs[i]
@@ -917,7 +921,9 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   addNoteToContext: (text, label) => {
-    const t = text.trim()
+    // 入口就按卡片上限截断：读回时 normalizeStoredContext 也会截断，
+    // 写入口不截会让「超长内容刷新后变短」看起来像丢数据
+    const t = text.trim().slice(0, CARD_TEXT_MAX)
     if (!t) return
     set({
       contextCards: [
@@ -925,7 +931,7 @@ export const useApp = create<AppState>((set, get) => ({
         {
           id: newId(),
           kind: 'note',
-          label: label?.trim() || t.slice(0, 12),
+          label: label?.trim().slice(0, CARD_LABEL_MAX) || t.slice(0, 12),
           text: t,
           source: 'user',
           enabled: true,
@@ -940,7 +946,9 @@ export const useApp = create<AppState>((set, get) => ({
     // 自动卡片的内容由文档和当前段落决定，不开放编辑
     if (!card || card.source !== 'user') return
     let label = card.label
-    if (typeof patch.label === 'string') label = patch.label.trim().slice(0, CARD_LABEL_MAX) || card.label
+    if (typeof patch.label === 'string') {
+      label = patch.label.trim().slice(0, CARD_LABEL_MAX) || (card.kind === 'note' ? '备注' : '上下文')
+    }
     let text = card.text
     if (card.kind === 'note' && typeof patch.text === 'string') {
       const trimmed = patch.text.trim().slice(0, CARD_TEXT_MAX)

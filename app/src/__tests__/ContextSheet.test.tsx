@@ -134,6 +134,19 @@ describe('ContextSheet', () => {
     ).toBe(true)
   })
 
+  it('键盘聚焦卡片内按钮时，Enter 只作用于按钮、不会顺带停用卡片', async () => {
+    const user = userEvent.setup()
+    const doc = makeCtxDoc()
+    openSheet(doc, [noteCard()])
+    render(<ContextSheet />)
+
+    screen.getByRole('button', { name: '编辑「人物设定」' }).focus()
+    await user.keyboard('{Enter}')
+    // 编辑态打开、卡片仍然启用（外层卡片的 keydown 不能抢这个 Enter）
+    expect(screen.getByLabelText('备注内容')).toBeTruthy()
+    expect(state().contextCards[0].enabled).toBe(true)
+  })
+
   it('点 ✕ 删除卡片需要确认', async () => {
     const user = userEvent.setup()
     vi.spyOn(window, 'confirm').mockReturnValue(true)

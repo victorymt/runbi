@@ -672,9 +672,17 @@ select {
   line-height: 1;
 }
 
+.card-tool:hover {
+  opacity: 0.9;
+}
+
+.card-tool:active {
+  opacity: 1;
+}
+
 .card-tool:disabled {
   opacity: 0.2;
-  cursor: default;
+  cursor: not-allowed;
 }
 
 .badge {

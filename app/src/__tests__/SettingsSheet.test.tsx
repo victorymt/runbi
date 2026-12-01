@@ -81,14 +81,23 @@ describe('SettingsSheet · FIM', () => {
     expect(screen.getByText('测试失败：boom')).toBeTruthy()
   })
 
-  it('自动上下文窗口输入会写进 settings 并被夹到范围内', () => {
+  it('自动窗口输入支持清空重输，失焦时才夹取写回', async () => {
+    const user = userEvent.setup()
     render(<SettingsSheet />)
 
-    // 数字输入框是受控的：用 change 事件模拟「选中后整体替换」，避免受控回写干扰逐字输入
-    fireEvent.change(screen.getByLabelText('自动带上前几段'), { target: { value: '2' } })
-    expect(useApp.getState().settings.autoPrev).toBe(2)
+    const prev = screen.getByLabelText('自动带上前几段') as HTMLInputElement
+    // 受控数字框如果在 onChange 就夹取/拒绝空串，清空会被旧值回填，「3 改成 0」会变成 30 → 9
+    await user.clear(prev)
+    expect(prev.value).toBe('')
+    await user.type(prev, '0')
+    await user.tab()
+    expect(useApp.getState().settings.autoPrev).toBe(0)
+    expect((screen.getByLabelText('自动带上前几段') as HTMLInputElement).value).toBe('0')
 
-    fireEvent.change(screen.getByLabelText('自动带上后几段'), { target: { value: '9' } }) // 上限 5
+    // 多位数越界：失焦后夹到上限
+    const next = screen.getByLabelText('自动带上后几段') as HTMLInputElement
+    fireEvent.change(next, { target: { value: '12' } })
+    fireEvent.blur(next)
     expect(useApp.getState().settings.autoNext).toBe(5)
   })
 

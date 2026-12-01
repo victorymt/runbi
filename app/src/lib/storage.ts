@@ -10,6 +10,15 @@ const K_INDEX = 'runbi:docs:index'
 const docKey = (id: string) => `runbi:doc:${id}`
 const ctxKey = (id: string) => `runbi:doc-context:${id}`
 
+/**
+ * 自动上下文窗口的默认值与上限：设置清洗、store 重建、设置面板三处共用这一份，
+ * 避免「输入框允许填、保存时被夹回」的不一致。
+ */
+export const AUTO_PREV_DEFAULT = 3
+export const AUTO_PREV_MAX = 9
+export const AUTO_NEXT_DEFAULT = 1
+export const AUTO_NEXT_MAX = 5
+
 export const DEFAULT_SETTINGS: AiSettings = {
   baseUrl: '',
   apiKey: '',
@@ -17,8 +26,8 @@ export const DEFAULT_SETTINGS: AiSettings = {
   temperature: 0.8,
   maxTokens: 2000,
   contextWindow: 32000,
-  autoPrev: 3,
-  autoNext: 1,
+  autoPrev: AUTO_PREV_DEFAULT,
+  autoNext: AUTO_NEXT_DEFAULT,
   systemPrompt: '',
   fim: EMPTY_FIM,
   actions: DEFAULT_ACTIONS,
@@ -76,8 +85,8 @@ function sanitizeSettings(raw: unknown): AiSettings {
     maxTokens: pickPositiveInt(r.maxTokens, d.maxTokens),
     contextWindow: pickPositiveInt(r.contextWindow, d.contextWindow),
     // 自动上下文窗口允许 0（=不自动带），但不能是负数/小数；上限防止把整篇文档塞进预算
-    autoPrev: pickRange(r.autoPrev, d.autoPrev, 0, 9),
-    autoNext: pickRange(r.autoNext, d.autoNext, 0, 5),
+    autoPrev: pickRange(r.autoPrev, d.autoPrev, 0, AUTO_PREV_MAX),
+    autoNext: pickRange(r.autoNext, d.autoNext, 0, AUTO_NEXT_MAX),
     systemPrompt: typeof r.systemPrompt === 'string' ? r.systemPrompt : d.systemPrompt,
     // actions / fim 有各自的清洗函数（老版本没有这些字段时回退默认）
     actions: normalizeActions(r.actions),

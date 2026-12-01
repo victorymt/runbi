@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useApp } from '../store'
-import { PROVIDER_PRESETS } from '../lib/storage'
+import { AUTO_NEXT_MAX, AUTO_PREV_MAX, PROVIDER_PRESETS } from '../lib/storage'
 import { testConnection, testFimConnection } from '../lib/ai'
 import { DEEPSEEK_FIM_ENDPOINT, DEEPSEEK_FIM_MODEL, fimModelOf, isFimActive } from '../lib/fim'
 import { DEFAULT_SYSTEM_PROMPT } from '../lib/context'
@@ -26,6 +26,63 @@ interface TestResult {
   message: string
   advice?: string
   detail?: string
+}
+
+/** 整数输入框的 props：值由外部受控，输入过程中的草稿放在组件内部 */
+interface NumberFieldProps {
+  id: string
+  label: string
+  value: number
+  min: number
+  max: number
+  onChange: (value: number) => void
+}
+
+/**
+ * 受控数字输入 + 本地草稿。不能在 onChange 里直接夹取写回：
+ * 受控 value 会把「清空」立刻回填成旧值，于是「3 改成 0」会变成 30 → 被夹成 9，
+ * 输入 12 也会在中途被改成 9。这里只在失焦 / 回车时提交夹取后的结果。
+ */
+function NumberField({ id, label, value, min, max, onChange }: NumberFieldProps) {
+  const [draft, setDraft] = useState(String(value))
+  // 外部（比如恢复设置、调用 updateSettings 夹取后）改了值：同步草稿
+  useEffect(() => {
+    setDraft(String(value))
+  }, [value])
+
+  function commit(): void {
+    const n = Number(draft)
+    if (draft.trim() === '' || !Number.isFinite(n)) {
+      setDraft(String(value))
+      return
+    }
+    const clamped = Math.min(max, Math.max(min, Math.round(n)))
+    setDraft(String(clamped))
+    if (clamped !== value) onChange(clamped)
+  }
+
+  return (
+    <input
+      id={id}
+      className="input input--num"
+      type="number"
+      inputMode="numeric"
+      min={min}
+      max={max}
+      step={1}
+      aria-label={label}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          commit()
+        }
+      }}
+    />
+  )
 }
 
 /** 设置面板：BYOK（用户自己的 baseURL + Key + 模型）。改动即时保存到 IndexedDB。 */
@@ -111,17 +168,6 @@ export function SettingsSheet() {
       okToast: 'FIM 接口连接成功',
       failPrefix: 'FIM 连接失败',
     })
-  }
-
-  /** 自动上下文窗口：允许 0（不自动带），上限防止把整篇文档塞进预算 */
-  function setAutoWindow(patch: 'autoPrev' | 'autoNext', raw: string) {
-    if (raw.trim() === '') return
-    const n = Number(raw)
-    if (!Number.isFinite(n)) return
-    const max = patch === 'autoPrev' ? 9 : 5
-    const value = Math.min(max, Math.max(0, Math.round(n)))
-    if (patch === 'autoPrev') updateSettings({ autoPrev: value })
-    else updateSettings({ autoNext: value })
   }
 
   function setNumber(patch: 'temperature' | 'maxTokens' | 'contextWindow', raw: string) {
@@ -433,37 +479,25 @@ export function SettingsSheet() {
             <label className="field-hint" htmlFor="st-autoprev">
               前
             </label>
-            <input
+            <NumberField
               id="st-autoprev"
-              className="input input--num"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={9}
-              step={1}
-              aria-label="自动带上前几段"
-              onFocus={(e) => e.currentTarget.select()}
+              label="自动带上前几段"
               value={settings.autoPrev}
-              onChange={(e) => setAutoWindow('autoPrev', e.target.value)}
-              onBlur={(e) => setAutoWindow('autoPrev', e.target.value)}
+              min={0}
+              max={AUTO_PREV_MAX}
+              onChange={(value) => updateSettings({ autoPrev: value })}
             />
             <span className="field-hint">段</span>
             <label className="field-hint" htmlFor="st-autonext">
               后
             </label>
-            <input
+            <NumberField
               id="st-autonext"
-              className="input input--num"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={5}
-              step={1}
-              aria-label="自动带上后几段"
-              onFocus={(e) => e.currentTarget.select()}
+              label="自动带上后几段"
               value={settings.autoNext}
-              onChange={(e) => setAutoWindow('autoNext', e.target.value)}
-              onBlur={(e) => setAutoWindow('autoNext', e.target.value)}
+              min={0}
+              max={AUTO_NEXT_MAX}
+              onChange={(value) => updateSettings({ autoNext: value })}
             />
             <span className="field-hint">段</span>
           </div>

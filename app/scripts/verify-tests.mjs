@@ -590,6 +590,51 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
   },
   {
+    name: '自动上下文窗口使用设置值（前文）',
+    file: 'src/store.ts',
+    search:
+      '    const prevCount = Number.isInteger(settings.autoPrev)\n      ? Math.max(0, settings.autoPrev)\n      : AUTO_PREV_DEFAULT',
+    replace: '    const prevCount = AUTO_PREV_DEFAULT',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
+  },
+  {
+    name: '备注加入时就按上限截断',
+    file: 'src/store.ts',
+    search: '    const t = text.trim().slice(0, CARD_TEXT_MAX)',
+    replace: '    const t = text.trim()',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
+  },
+  {
+    name: '清空备注标题回退到默认标题',
+    file: 'src/store.ts',
+    search:
+      "      label = patch.label.trim().slice(0, CARD_LABEL_MAX) || (card.kind === 'note' ? '备注' : '上下文')",
+    replace: '      label = patch.label.trim().slice(0, CARD_LABEL_MAX) || card.label',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
+  },
+  {
+    name: '排除列表用独立上限（不复用单卡 50 段上限）',
+    file: 'src/lib/context-cards.ts',
+    search:
+      '  return { version: 1, cards, autoExcluded: cleanIds(r.autoExcluded, AUTO_EXCLUDED_MAX) }',
+    replace: '  return { version: 1, cards, autoExcluded: cleanIds(r.autoExcluded, CARD_PARAGRAPHS_MAX) }',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '自动窗口数字框失焦时夹取范围',
+    file: 'src/components/SettingsSheet.tsx',
+    search: '    const clamped = Math.min(max, Math.max(min, Math.round(n)))',
+    replace: '    const clamped = Math.round(n)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/SettingsSheet.test.tsx'] },
+  },
+  {
+    name: '卡片内按钮的键盘事件不冒泡成切换',
+    file: 'src/components/ContextSheet.tsx',
+    search: '                          if (e.target !== e.currentTarget) return',
+    replace: '                          // 变异：不区分事件来源',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx'] },
+  },
+  {
     name: '改自动窗口后立即重建当前段落的自动卡',
     file: 'src/store.ts',
     search: '    if (patch.autoPrev !== undefined || patch.autoNext !== undefined) {',
@@ -599,14 +644,15 @@ const MUTATIONS = [
   {
     name: '自动上下文窗口使用设置值（后文）',
     file: 'src/store.ts',
-    search: '    const nextCount = Number.isInteger(settings.autoNext) ? Math.max(0, settings.autoNext) : AUTO_NEXT',
-    replace: '    const nextCount = AUTO_NEXT',
+    search:
+      '    const nextCount = Number.isInteger(settings.autoNext)\n      ? Math.max(0, settings.autoNext)\n      : AUTO_NEXT_DEFAULT',
+    replace: '    const nextCount = AUTO_NEXT_DEFAULT',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
   },
   {
     name: '自动窗口设置越界时夹到范围内',
     file: 'src/lib/storage.ts',
-    search: '    autoPrev: pickRange(r.autoPrev, d.autoPrev, 0, 9),',
+    search: '    autoPrev: pickRange(r.autoPrev, d.autoPrev, 0, AUTO_PREV_MAX),',
     replace: '    autoPrev: r.autoPrev as number,',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
   },
