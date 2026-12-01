@@ -33,6 +33,14 @@ import {
   testFimConnection,
 } from '../src/lib/ai.ts'
 import {
+  CARD_LABEL_MAX,
+  emptyStoredContext,
+  moveUserCard,
+  normalizeStoredContext,
+  pruneStoredContext,
+  userCardsOf,
+} from '../src/lib/context-cards.ts'
+import {
   HISTORY_COALESCE_MS,
   HISTORY_LIMIT,
   emptyHistory,
@@ -1917,6 +1925,103 @@ test('history: 重做时撤销栈超过上限会丢掉最老的一条', () => {
 test('history: 没有可撤销 / 可重做时返回 null', () => {
   eq(undoStep(emptyHistory(), snapshotOf(makeHistDoc(), 'p1')), null)
   eq(redoStep(emptyHistory(), snapshotOf(makeHistDoc(), 'p1')), null)
+})
+
+
+// ============================================================
+// context-cards.ts —— 上下文持久化清洗 / 悬空引用裁剪 / 手动卡片排序
+// ============================================================
+
+const noteCard = (over = {}) => ({
+  id: 'n1',
+  kind: 'note',
+  label: '人物设定',
+  text: '主角是女性，三十岁。',
+  source: 'user',
+  enabled: true,
+  ...over,
+})
+
+test('context-cards: 读回无效数据时返回空配置，不抛错', () => {
+  eq(normalizeStoredContext(undefined), emptyStoredContext())
+  eq(normalizeStoredContext('nope'), emptyStoredContext())
+  eq(normalizeStoredContext({ cards: 'bad', autoExcluded: 3 }), emptyStoredContext())
+})
+
+test('context-cards: 丢掉坏卡片，强制 source=user，去重段落引用', () => {
+  const normalized = normalizeStoredContext({
+    cards: [
+      noteCard(),
+      { id: 'no-text', kind: 'note', text: '   ' },
+      { id: 'no-ids', kind: 'paragraphs', label: '第 1 段' },
+      { kind: 'note', text: '没有 id 的卡' },
+      noteCard({ id: 'n1', text: '重复 id 的卡' }),
+      {
+        id: 'p1',
+        kind: 'paragraphs',
+        label: '第 2 段',
+        paragraphIds: ['a', 'a', '', 42, 'b'],
+        source: 'auto',
+        enabled: false,
+      },
+    ],
+    autoExcluded: ['x', 'x', '', 7],
+  })
+  eq(normalized.cards.length, 2)
+  eq(normalized.cards[0].id, 'n1')
+  eq(normalized.cards[1].id, 'p1')
+  // 段落卡一律按手动卡恢复（自动卡是派生数据，不落盘）
+  eq(normalized.cards[1].source, 'user')
+  eq(normalized.cards[1].enabled, false)
+  eq(normalized.cards[1].paragraphIds, ['a', 'b'])
+  eq(normalized.autoExcluded, ['x'])
+})
+
+test('context-cards: 超长标题按上限截断，备注正文保留', () => {
+  const normalized = normalizeStoredContext({
+    cards: [noteCard({ label: '标'.repeat(CARD_LABEL_MAX + 20) })],
+  })
+  eq(Array.from(normalized.cards[0].label).length, CARD_LABEL_MAX)
+  includes(normalized.cards[0].text, '主角是女性')
+})
+
+test('context-cards: 清理指向不存在段落的引用，全失效的段落卡整张丢弃', () => {
+  const stored = normalizeStoredContext({
+    cards: [
+      noteCard(),
+      { id: 'p1', kind: 'paragraphs', label: '第 1 段', paragraphIds: ['a', 'gone'] },
+      { id: 'p2', kind: 'paragraphs', label: '第 2 段', paragraphIds: ['gone'] },
+    ],
+    autoExcluded: ['a', 'gone'],
+  })
+  const pruned = pruneStoredContext(stored, (id) => id === 'a')
+  eq(pruned.cards.map((c) => c.id), ['n1', 'p1'])
+  eq(pruned.cards[1].paragraphIds, ['a'])
+  eq(pruned.autoExcluded, ['a'])
+})
+
+test('context-cards: 手动卡片排序只在手动卡之间交换，自动卡始终在前', () => {
+  const cards = [
+    { id: 'auto-1', kind: 'paragraphs', label: '前文 · 第 1 段', paragraphIds: ['p1'], source: 'auto', enabled: true },
+    noteCard({ id: 'u1' }),
+    noteCard({ id: 'u2' }),
+    noteCard({ id: 'u3' }),
+  ]
+  const moved = moveUserCard(cards, 'u2', -1)
+  eq(moved.map((c) => c.id), ['auto-1', 'u2', 'u1', 'u3'])
+  // 边界 / 找不到：原样返回（store 据此判断「没变化，不写盘」）
+  eq(moveUserCard(cards, 'u1', -1), cards)
+  eq(moveUserCard(cards, 'u3', 1), cards)
+  eq(moveUserCard(cards, 'nope', 1), cards)
+  eq(moveUserCard(cards, 'auto-1', 1), cards)
+})
+
+test('context-cards: 持久化只取手动卡', () => {
+  const cards = [
+    { id: 'auto-1', kind: 'paragraphs', label: '自动', paragraphIds: ['p1'], source: 'auto', enabled: true },
+    noteCard({ id: 'u1' }),
+  ]
+  eq(userCardsOf(cards).map((c) => c.id), ['u1'])
 })
 
 // ---------------- 执行 ----------------

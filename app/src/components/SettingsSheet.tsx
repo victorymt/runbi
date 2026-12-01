@@ -113,6 +113,17 @@ export function SettingsSheet() {
     })
   }
 
+  /** 自动上下文窗口：允许 0（不自动带），上限防止把整篇文档塞进预算 */
+  function setAutoWindow(patch: 'autoPrev' | 'autoNext', raw: string) {
+    if (raw.trim() === '') return
+    const n = Number(raw)
+    if (!Number.isFinite(n)) return
+    const max = patch === 'autoPrev' ? 9 : 5
+    const value = Math.min(max, Math.max(0, Math.round(n)))
+    if (patch === 'autoPrev') updateSettings({ autoPrev: value })
+    else updateSettings({ autoNext: value })
+  }
+
   function setNumber(patch: 'temperature' | 'maxTokens' | 'contextWindow', raw: string) {
     if (raw.trim() === '') return
     const n = Number(raw)
@@ -414,6 +425,49 @@ export function SettingsSheet() {
             }}
           />
           <div className="field-hint">用来算上下文预算条。不确定就按厂商文档填，8k / 32k / 128k。</div>
+        </div>
+
+        <div className="field">
+          <div className="field-label">自动上下文窗口</div>
+          <div className="row">
+            <label className="field-hint" htmlFor="st-autoprev">
+              前
+            </label>
+            <input
+              id="st-autoprev"
+              className="input input--num"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={9}
+              step={1}
+              aria-label="自动带上前几段"
+              value={settings.autoPrev}
+              onChange={(e) => setAutoWindow('autoPrev', e.target.value)}
+              onBlur={(e) => setAutoWindow('autoPrev', e.target.value)}
+            />
+            <span className="field-hint">段</span>
+            <label className="field-hint" htmlFor="st-autonext">
+              后
+            </label>
+            <input
+              id="st-autonext"
+              className="input input--num"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={5}
+              step={1}
+              aria-label="自动带上后几段"
+              value={settings.autoNext}
+              onChange={(e) => setAutoWindow('autoNext', e.target.value)}
+              onBlur={(e) => setAutoWindow('autoNext', e.target.value)}
+            />
+            <span className="field-hint">段</span>
+          </div>
+          <div className="field-hint">
+            切段落时自动带上的相邻段落数（默认前 3 后 1，0 表示不自动带）。改完下一段生效。
+          </div>
         </div>
 
         <div className="divider" />

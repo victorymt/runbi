@@ -1,12 +1,14 @@
 import { get, set, del } from 'idb-keyval'
-import type { AiSettings, Doc, DocMeta, ID } from '../types'
+import type { AiSettings, Doc, DocMeta, ID, StoredContext } from '../types'
 import { DEFAULT_ACTIONS, normalizeActions } from './actions.ts'
+import { normalizeStoredContext } from './context-cards.ts'
 import { EMPTY_FIM, normalizeFim } from './fim.ts'
 
 const K_SETTINGS = 'runbi:settings'
 const K_OPEN_TABS = 'runbi:open-tabs'
 const K_INDEX = 'runbi:docs:index'
 const docKey = (id: string) => `runbi:doc:${id}`
+const ctxKey = (id: string) => `runbi:doc-context:${id}`
 
 export const DEFAULT_SETTINGS: AiSettings = {
   baseUrl: '',
@@ -15,6 +17,8 @@ export const DEFAULT_SETTINGS: AiSettings = {
   temperature: 0.8,
   maxTokens: 2000,
   contextWindow: 32000,
+  autoPrev: 3,
+  autoNext: 1,
   systemPrompt: '',
   fim: EMPTY_FIM,
   actions: DEFAULT_ACTIONS,
@@ -48,6 +52,12 @@ function pickPositiveInt(v: unknown, fallback: number): number {
   return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : fallback
 }
 
+/** 0 也合法的整数配置（自动上下文窗口）：越界夹到区间内，脏类型回退默认值 */
+function pickRange(v: unknown, fallback: number, min: number, max: number): number {
+  if (typeof v !== 'number' || !Number.isInteger(v)) return fallback
+  return Math.min(max, Math.max(min, v))
+}
+
 /**
  * 把 IndexedDB 里读出来的设置洗干净。
  * 不能直接 `{...默认, ...s}`：`s` 是任意值（可能被手改、可能是老版本结构、甚至被写成字符串），
@@ -65,6 +75,9 @@ function sanitizeSettings(raw: unknown): AiSettings {
     temperature: Math.min(2, Math.max(0, pickNumber(r.temperature, d.temperature))),
     maxTokens: pickPositiveInt(r.maxTokens, d.maxTokens),
     contextWindow: pickPositiveInt(r.contextWindow, d.contextWindow),
+    // 自动上下文窗口允许 0（=不自动带），但不能是负数/小数；上限防止把整篇文档塞进预算
+    autoPrev: pickRange(r.autoPrev, d.autoPrev, 0, 9),
+    autoNext: pickRange(r.autoNext, d.autoNext, 0, 5),
     systemPrompt: typeof r.systemPrompt === 'string' ? r.systemPrompt : d.systemPrompt,
     // actions / fim 有各自的清洗函数（老版本没有这些字段时回退默认）
     actions: normalizeActions(r.actions),
@@ -156,8 +169,23 @@ export async function saveDoc(doc: Doc): Promise<DocMeta[]> {
   return next
 }
 
+/** 读某篇文档持久化的上下文配置；读不到 / 数据坏了都返回空配置，不会 throw */
+export async function loadDocContext(id: string): Promise<StoredContext> {
+  try {
+    return normalizeStoredContext(await get<unknown>(ctxKey(id)))
+  } catch {
+    return normalizeStoredContext(undefined)
+  }
+}
+
+export async function saveDocContext(id: string, ctx: StoredContext): Promise<void> {
+  await set(ctxKey(id), ctx)
+}
+
 export async function deleteDocData(id: string): Promise<DocMeta[]> {
   await del(docKey(id))
+  // 文档没了，它的上下文配置也必须一起删，否则同 id 重建（几乎不会但别留垃圾）会读到旧上下文
+  await del(ctxKey(id))
   const metas = await loadDocMetas()
   const next = metas.filter((m) => m.id !== id)
   await writeIndex(next)

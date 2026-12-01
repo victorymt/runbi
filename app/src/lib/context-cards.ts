@@ -1,0 +1,114 @@
+// ============================================================
+// 上下文卡片的纯逻辑：持久化数据清洗、段落引用裁剪、手动卡片排序。
+//
+// 为什么单独一层：上下文卡片会从 IndexedDB 读回来（可能是旧版本/被手改坏的数据），
+// 也可能因为删段/撤销而指向不存在的段落。这些规则必须能脱离 store 单测，
+// 否则只能在浏览器里碰运气发现脏数据把候选卡变成空卡。
+// ============================================================
+
+import type { ContextCard, ContextKind, ID, StoredContext } from '../types.ts'
+
+/** 卡片标题的长度上限：上下文标题只是 prompt 里的一行标记，超长会让卡片列表和 prompt 一起变难读 */
+export const CARD_LABEL_MAX = 60
+/** 一张段落卡最多引用多少段：正常场景一张卡就是一段，留一点余量兼容旧数据 */
+export const CARD_PARAGRAPHS_MAX = 50
+/** 备注正文的长度上限（和导入/分段逻辑无关，纯粹是别让一条笔记顶掉整次预算） */
+export const CARD_TEXT_MAX = 20000
+
+const KINDS: ContextKind[] = ['paragraphs', 'document', 'note']
+
+export function emptyStoredContext(): StoredContext {
+  return { version: 1, cards: [], autoExcluded: [] }
+}
+
+function cleanIds(raw: unknown): ID[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const id = item.trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push(id)
+    if (out.length >= CARD_PARAGRAPHS_MAX) break
+  }
+  return out
+}
+
+function normalizeCard(raw: unknown): ContextCard | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Partial<ContextCard>
+  const id = typeof r.id === 'string' ? r.id.trim() : ''
+  if (!id) return null
+  const kind = KINDS.includes(r.kind as ContextKind) ? (r.kind as ContextKind) : 'note'
+  const label = (typeof r.label === 'string' ? r.label.trim() : '').slice(0, CARD_LABEL_MAX)
+  const text = (typeof r.text === 'string' ? r.text : '').slice(0, CARD_TEXT_MAX)
+  const paragraphIds = cleanIds(r.paragraphIds)
+  if (kind === 'note') {
+    if (!text.trim()) return null
+    return { id, kind, label: label || '备注', text, source: 'user', enabled: r.enabled !== false }
+  }
+  // 段落类卡片没有段落引用就是一张永远发不出内容的空卡
+  if (paragraphIds.length === 0) return null
+  return { id, kind, label: label || '上下文', paragraphIds, source: 'user', enabled: r.enabled !== false }
+}
+
+/**
+ * 把 IndexedDB 里读出来的上下文配置洗干净。
+ * 任何一条坏数据都不该让应用崩，也不该变成「看起来有、实际发不出去」的空卡。
+ */
+export function normalizeStoredContext(raw: unknown): StoredContext {
+  if (!raw || typeof raw !== 'object') return emptyStoredContext()
+  const r = raw as Partial<StoredContext>
+  const seen = new Set<string>()
+  const cards: ContextCard[] = []
+  for (const item of Array.isArray(r.cards) ? r.cards : []) {
+    const card = normalizeCard(item)
+    if (!card || seen.has(card.id)) continue
+    seen.add(card.id)
+    cards.push(card)
+  }
+  return { version: 1, cards, autoExcluded: cleanIds(r.autoExcluded) }
+}
+
+/**
+ * 清掉指向不存在段落的引用（文档被删过段、撤销过、或者上下文存下来之后段落又变了）。
+ * 段落卡引用全没了就整张丢弃；备注卡没有段落引用，原样保留。
+ */
+export function pruneStoredContext(ctx: StoredContext, exists: (id: ID) => boolean): StoredContext {
+  const cards: ContextCard[] = []
+  for (const card of ctx.cards) {
+    if (card.kind === 'note') {
+      cards.push(card)
+      continue
+    }
+    const ids = (card.paragraphIds ?? []).filter((id) => exists(id))
+    if (ids.length === 0) continue
+    cards.push({ ...card, paragraphIds: ids })
+  }
+  return { version: 1, cards, autoExcluded: ctx.autoExcluded.filter((id) => exists(id)) }
+}
+
+/**
+ * 手动卡片上移 / 下移。自动卡片始终排在前面（它们由 rebuildAutoContext 重建，顺序由文档位置决定），
+ * 这里只在手动卡片之间交换，并返回「自动卡 + 新顺序手动卡」，避免调用方再拼一次。
+ */
+export function moveUserCard(cards: ContextCard[], id: ID, dir: -1 | 1): ContextCard[] {
+  const auto = cards.filter((c) => c.source === 'auto')
+  const users = cards.filter((c) => c.source !== 'auto')
+  const index = users.findIndex((c) => c.id === id)
+  if (index < 0) return cards
+  const target = index + dir
+  if (target < 0 || target >= users.length) return cards
+  const next = users.slice()
+  const moved = next[index]
+  next[index] = next[target]
+  next[target] = moved
+  return [...auto, ...next]
+}
+
+/** 从当前卡片列表里取出要持久化的部分（只存手动卡） */
+export function userCardsOf(cards: ContextCard[]): ContextCard[] {
+  return cards.filter((c) => c.source === 'user')
+}

@@ -37,12 +37,20 @@ export function ContextSheet() {
   const addNoteToContext = useApp((s) => s.addNoteToContext)
   const removeContextCard = useApp((s) => s.removeContextCard)
   const toggleContextCard = useApp((s) => s.toggleContextCard)
+  const updateContextCard = useApp((s) => s.updateContextCard)
+  const moveContextCard = useApp((s) => s.moveContextCard)
+  const resetAutoExcluded = useApp((s) => s.resetAutoExcluded)
+  const autoExcluded = useApp((s) => s.autoExcluded)
   const toast = useApp((s) => s.toast)
 
   const [pickerOpen, setPickerOpen] = useState(false)
   const [picked, setPicked] = useState<string[]>([])
   const [note, setNote] = useState('')
   const [noteLabel, setNoteLabel] = useState('')
+  // 正在编辑的手动卡片（目前只支持备注：段落卡内容跟着文档走，改标题意义不大）
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editText, setEditText] = useState('')
+  const [editLabel, setEditLabel] = useState('')
 
   const paragraphs = doc?.paragraphs ?? []
   const targetIndex = useMemo(() => {
@@ -104,6 +112,26 @@ export function ContextSheet() {
   function removeCard(card: ContextCard) {
     if (!window.confirm(`从这次请求里移除「${card.label}」？`)) return
     removeContextCard(card.id)
+  }
+
+  function startEdit(card: ContextCard) {
+    setEditingId(card.id)
+    setEditText(card.text ?? '')
+    setEditLabel(card.label)
+  }
+
+  function saveEdit(card: ContextCard) {
+    if (!editText.trim()) {
+      toast('备注内容不能为空', 'error')
+      return
+    }
+    updateContextCard(card.id, { label: editLabel, text: editText })
+    setEditingId(null)
+  }
+
+  const userCards = cards.filter((c) => c.source === 'user')
+  function userIndexOf(card: ContextCard): number {
+    return userCards.findIndex((c) => c.id === card.id)
   }
 
   return (
@@ -169,10 +197,19 @@ export function ContextSheet() {
         {/* 自动上下文的规则说明（不是空态才说，一直可见） */}
         <div className="card card--muted">
           <div className="card-list">
-            <div className="small">相邻段落会自动加入：前 3 段、后 1 段。切换段落时按新位置重新生成。</div>
-            <div className="field-hint">
-              点卡片可以临时停用（不发送），✕ 删掉；只有「已启用」的卡片会真的发给 AI。
+            <div className="small">
+              相邻段落会自动加入：前 {settings.autoPrev} 段、后 {settings.autoNext} 段（设置里可改）。
+              切换段落时按新位置重新生成。
             </div>
+            <div className="field-hint">
+              手动卡片点一下可临时停用（不发送），✕ 删掉，↑↓ 调整顺序；自动卡片点 ✕ 移除后，
+              可以用下面的「恢复自动上下文」加回来。这些配置会跟着文档保存。
+            </div>
+            {autoExcluded.length > 0 && (
+              <button type="button" className="btn btn--sm" onClick={resetAutoExcluded}>
+                恢复自动上下文（已排除 {autoExcluded.length} 段）
+              </button>
+            )}
           </div>
         </div>
 
@@ -196,47 +233,141 @@ export function ContextSheet() {
           <div className="card-list">
             {cards.map((card) => {
               const text = cardText(card, paragraphs)
+              const isUser = card.source === 'user'
+              const editing = editingId === card.id
+              const indexInUser = userIndexOf(card)
+              // 自动卡片的具体内容由文档和当前段落决定，点卡片不做任何操作：
+              // 之前点一下就删掉并加入排除列表，用户很容易误触，又找不到恢复入口。
+              const interactive = isUser && !editing
               return (
                 <div
                   key={card.id}
                   className="card"
-                  role="button"
-                  tabIndex={0}
-                  aria-pressed={card.enabled}
-                  aria-label={`${card.label}，${card.enabled ? '已启用' : '已停用'}，点击切换`}
-                  onClick={() => toggleContextCard(card.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      toggleContextCard(card.id)
-                    }
-                  }}
+                  role={interactive ? 'button' : undefined}
+                  tabIndex={interactive ? 0 : undefined}
+                  aria-pressed={interactive ? card.enabled : undefined}
+                  aria-label={
+                    interactive
+                      ? `${card.label}，${card.enabled ? '已启用' : '已停用'}，点击切换`
+                      : `${card.label}（${card.source === 'auto' ? '自动上下文' : '手动上下文'}）`
+                  }
+                  onClick={interactive ? () => toggleContextCard(card.id) : undefined}
+                  onKeyDown={
+                    interactive
+                      ? (e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            toggleContextCard(card.id)
+                          }
+                        }
+                      : undefined
+                  }
                 >
-                  <div className="card-list">
-                    <div className="row row--wrap">
-                      <span className={card.source === 'auto' ? 'chip chip--auto' : 'chip'}>{card.label}</span>
-                      <span className="badge">{card.source === 'auto' ? '自动' : '手动'}</span>
-                      <span className="badge">≈ {estimateTokens(text).toLocaleString()} tok</span>
-                      <span className="badge">{text.trim().length} 字</span>
-                      {!card.enabled && <span className="badge">已停用</span>}
+                  {editing ? (
+                    <div className="card-list">
+                      <div className="row row--wrap">
+                        <span className="chip chip--auto">编辑备注</span>
+                      </div>
+                      <textarea
+                        className="textarea"
+                        rows={3}
+                        aria-label="备注内容"
+                        value={editText}
+                        onChange={(e) => setEditText(e.target.value)}
+                      />
+                      <input
+                        className="input"
+                        aria-label="备注标题"
+                        value={editLabel}
+                        placeholder="标题（可选）"
+                        onChange={(e) => setEditLabel(e.target.value)}
+                      />
+                      <div className="row">
+                        <button
+                          type="button"
+                          className="btn btn--sm btn--primary"
+                          onClick={() => saveEdit(card)}
+                        >
+                          保存
+                        </button>
+                        <button type="button" className="btn btn--sm" onClick={() => setEditingId(null)}>
+                          取消
+                        </button>
+                      </div>
                     </div>
-                    <div className="row row--between">
-                      <span className={card.enabled ? 'small muted' : 'small muted chip--off'}>
-                        {oneLine(text) || '（空内容）'}
-                      </span>
-                      <button
-                        type="button"
-                        className="chip-x"
-                        aria-label={`删除「${card.label}」`}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          removeCard(card)
-                        }}
-                      >
-                        ✕
-                      </button>
+                  ) : (
+                    <div className="card-list">
+                      <div className="row row--wrap">
+                        <span className={card.source === 'auto' ? 'chip chip--auto' : 'chip'}>{card.label}</span>
+                        <span className="badge">{card.source === 'auto' ? '自动' : '手动'}</span>
+                        <span className="badge">≈ {estimateTokens(text).toLocaleString()} tok</span>
+                        <span className="badge">{text.trim().length} 字</span>
+                        {!card.enabled && <span className="badge">已停用</span>}
+                      </div>
+                      <div className="row row--between">
+                        <span className={card.enabled ? 'small muted' : 'small muted chip--off'}>
+                          {oneLine(text) || '（空内容）'}
+                        </span>
+                        <div className="card-tools">
+                          {isUser && card.kind === 'note' && (
+                            <button
+                              type="button"
+                              className="card-tool"
+                              aria-label={`编辑「${card.label}」`}
+                              title="编辑备注"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                startEdit(card)
+                              }}
+                            >
+                              ✎
+                            </button>
+                          )}
+                          {isUser && (
+                            <>
+                              <button
+                                type="button"
+                                className="card-tool"
+                                aria-label={`「${card.label}」上移`}
+                                title="上移（影响发送顺序）"
+                                disabled={indexInUser <= 0}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  moveContextCard(card.id, -1)
+                                }}
+                              >
+                                ↑
+                              </button>
+                              <button
+                                type="button"
+                                className="card-tool"
+                                aria-label={`「${card.label}」下移`}
+                                title="下移（影响发送顺序）"
+                                disabled={indexInUser >= userCards.length - 1}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  moveContextCard(card.id, 1)
+                                }}
+                              >
+                                ↓
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            className="chip-x"
+                            aria-label={`删除「${card.label}」`}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              removeCard(card)
+                            }}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               )
             })}

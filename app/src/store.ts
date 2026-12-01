@@ -16,6 +16,7 @@ import type {
   Paragraph,
   ParkedTab,
   SheetKind,
+  StoredContext,
   Toast,
 } from './types'
 import { actionMeta, createAction, normalizeActions } from './lib/actions'
@@ -23,6 +24,7 @@ import { makeParagraph, newId, paragraphsFromText, docTitleFromText } from './li
 import { buildFimPrompt, buildPrompt } from './lib/context'
 import { chatConfigError, fimConfigError, streamChat, streamFim } from './lib/ai'
 import { shouldUseFim } from './lib/fim'
+import { CARD_LABEL_MAX, CARD_TEXT_MAX, moveUserCard, pruneStoredContext, userCardsOf } from './lib/context-cards'
 import {
   emptyHistory,
   pushSnapshot,
@@ -39,7 +41,9 @@ import {
   loadDocMetas,
   loadOpenTabs,
   loadSettings,
+  loadDocContext,
   saveDoc,
+  saveDocContext,
   saveOpenTabs,
   saveSettings,
 } from './lib/storage'
@@ -127,6 +131,10 @@ interface AppState {
   rebuildAutoContext: (targetIndex: number) => void
   addParagraphsToContext: (ids: ID[]) => void
   addNoteToContext: (text: string, label?: string) => void
+  /** 编辑手动卡片：备注可改正文与标题，段落卡只改标题（正文跟着文档走） */
+  updateContextCard: (id: ID, patch: { label?: string; text?: string }) => void
+  /** 手动卡片上移 / 下移（自动卡片顺序由文档位置决定，不参与排序） */
+  moveContextCard: (id: ID, dir: -1 | 1) => void
   removeContextCard: (id: ID) => void
   toggleContextCard: (id: ID) => void
   resetAutoExcluded: () => void
@@ -297,6 +305,20 @@ function captureHistory(kind: CaptureMeta['kind'], key: string, snapshotDoc?: Do
   })
 }
 
+/**
+ * 把当前文档的「用户上下文」写回 IndexedDB。
+ * 自动卡片不落盘：它们是按当前段落重建出来的派生数据，存下来只会在刷新后变成过期快照。
+ * 写失败不打断用户操作：上下文只影响下一次请求，刷新后退回自动重建 + 空手动卡。
+ */
+function persistUserContext(): void {
+  const { doc, contextCards, autoExcluded } = useApp.getState()
+  if (!doc) return
+  const stored: StoredContext = { version: 1, cards: userCardsOf(contextCards), autoExcluded }
+  void enqueueWrite(() => saveDocContext(doc.id, stored)).catch(() => {
+    // 存不下就算了：不能因为存储异常把编辑流程打断
+  })
+}
+
 /** 断开合并窗口：切段落 / 切标签 / 撤销重做之后调用，别把两段无关的输入并成一步 */
 function resetHistoryMeta(): void {
   useApp.setState({ historyMeta: null })
@@ -332,7 +354,9 @@ function pruneContextRefs(isGone: (id: ID) => boolean): void {
   }
   const keptExcluded = autoExcluded.filter((id) => !isGone(id))
   if (keptExcluded.length !== autoExcluded.length) changed = true
-  if (changed) useApp.setState({ contextCards: cards, autoExcluded: keptExcluded })
+  if (!changed) return
+  useApp.setState({ contextCards: cards, autoExcluded: keptExcluded })
+  persistUserContext()
 }
 
 /**
@@ -376,7 +400,7 @@ function parkActiveTab(): Record<ID, ParkedTab> {
 }
 
 /** 把一篇文档作为新标签打开；当前文档自动转入后台（内容仍在内存里，不会丢） */
-function attachTab(doc: Doc): void {
+function attachTab(doc: Doc, stored?: StoredContext): void {
   const state = useApp.getState()
   stopStream()
   const parkedTabs = parkActiveTab()
@@ -384,7 +408,7 @@ function attachTab(doc: Doc): void {
   const tabIds = state.tabIds.includes(doc.id) ? state.tabIds : [...state.tabIds, doc.id]
   const first = doc.paragraphs[0]?.id ?? null
   useApp.setState({
-    ...tabRestorePatch(parkedEntryOf(doc)),
+    ...tabRestorePatch(parkedEntryOf(doc, stored)),
     tabIds,
     parkedTabs,
   })
@@ -395,13 +419,19 @@ function attachTab(doc: Doc): void {
   persistTabsSnapshot()
 }
 
-/** 构造一个后台标签条目：默认停在首段、上下文为空 */
-function parkedEntryOf(doc: Doc): ParkedTab {
+/**
+ * 构造一个标签条目：默认停在首段。
+ * stored 是这篇文档持久化的用户上下文（打开旧文档 / 刷新恢复时传入）；自动卡片稍后由
+ * rebuildAutoContext 按当前段落补上，所以这里只放手动卡。
+ */
+function parkedEntryOf(doc: Doc, stored?: StoredContext): ParkedTab {
+  const exists = new Set(doc.paragraphs.map((p) => p.id))
+  const ctx = stored ? pruneStoredContext(stored, (id) => exists.has(id)) : undefined
   return {
     doc,
     activeParagraphId: doc.paragraphs[0]?.id ?? null,
-    contextCards: [],
-    autoExcluded: [],
+    contextCards: ctx?.cards ?? [],
+    autoExcluded: ctx?.autoExcluded ?? [],
     history: emptyHistory(),
   }
 }
@@ -427,11 +457,16 @@ async function restoreTabs(): Promise<void> {
   if (ids.length === 0) return
 
   // 各篇互不依赖，并行读：restoreTabs 是在放开渲染之前 await 的，串行读会让首屏白等
-  const docs = await Promise.all(ids.map((id) => loadDoc(id)))
+  const [docs, contexts] = await Promise.all([
+    Promise.all(ids.map((id) => loadDoc(id))),
+    Promise.all(ids.map((id) => loadDocContext(id))),
+  ])
   const loaded = new Map<ID, Doc>()
+  const storedById = new Map<ID, StoredContext>()
   ids.forEach((id, index) => {
     const doc = docs[index]
     if (doc) loaded.set(id, doc)
+    storedById.set(id, contexts[index])
   })
 
   const tabIds = ids.filter((id) => loaded.has(id))
@@ -445,11 +480,11 @@ async function restoreTabs(): Promise<void> {
   for (const id of tabIds) {
     const doc = loaded.get(id)
     if (!doc || id === activeId) continue
-    parkedTabs[id] = parkedEntryOf(doc)
+    parkedTabs[id] = parkedEntryOf(doc, storedById.get(id))
   }
 
   useApp.setState({
-    ...tabRestorePatch(parkedEntryOf(active)),
+    ...tabRestorePatch(parkedEntryOf(active, storedById.get(activeId))),
     tabIds,
     parkedTabs,
     listOpen: saved.listOpen,
@@ -492,9 +527,10 @@ function activateTab(id: ID): void {
     ...tabRestorePatch(target),
     parkedTabs,
   })
-  // 刷新恢复出来的标签，上下文卡片是空的（parkedEntryOf 存的是空数组）。
-  // 切过去时按当前段落补一次自动上下文，否则直接点润色只会带目标段、不带前后文。
-  if (target.contextCards.length === 0 && target.activeParagraphId) {
+  // 自动卡片是「按当前段落算出来的」派生数据，切过去时统一重建一次：
+  // 既补上刷新恢复后缺失的自动卡，也保证后台期间删/改过的段落不会留下过期自动卡。
+  // rebuildAutoContext 会保留所有手动卡，所以不会冲掉用户自己配的上下文。
+  if (target.activeParagraphId) {
     const idx = target.doc.paragraphs.findIndex((p) => p.id === target.activeParagraphId)
     if (idx >= 0) useApp.getState().rebuildAutoContext(idx)
   }
@@ -569,7 +605,9 @@ export const useApp = create<AppState>((set, get) => ({
       get().toast('文档读取失败', 'error')
       return
     }
-    attachTab(doc)
+    // 上下文配置和文档一起读：等标签挂上再异步补上下文，用户在这段时间里的编辑会被覆盖
+    const stored = await loadDocContext(id)
+    attachTab(doc, stored)
   },
 
   switchTab: (id) => {
@@ -825,6 +863,10 @@ export const useApp = create<AppState>((set, get) => ({
     if (!doc) return
     const kept = get().contextCards.filter((c) => c.source === 'user')
     const excluded = new Set(get().autoExcluded)
+    // 自动上下文窗口是可配置的（设置 → 上下文窗口）；脏值/老数据回退到内置默认
+    const settings = get().settings
+    const prevCount = Number.isInteger(settings.autoPrev) ? Math.max(0, settings.autoPrev) : AUTO_PREV
+    const nextCount = Number.isInteger(settings.autoNext) ? Math.max(0, settings.autoNext) : AUTO_NEXT
     const auto: ContextCard[] = []
     const push = (i: number, role: string) => {
       const p = doc.paragraphs[i]
@@ -839,8 +881,8 @@ export const useApp = create<AppState>((set, get) => ({
         enabled: true,
       })
     }
-    for (let i = Math.max(0, targetIndex - AUTO_PREV); i < targetIndex; i++) push(i, '前文')
-    for (let i = targetIndex + 1; i <= Math.min(doc.paragraphs.length - 1, targetIndex + AUTO_NEXT); i++)
+    for (let i = Math.max(0, targetIndex - prevCount); i < targetIndex; i++) push(i, '前文')
+    for (let i = targetIndex + 1; i <= Math.min(doc.paragraphs.length - 1, targetIndex + nextCount); i++)
       push(i, '后文')
     set({ contextCards: [...auto, ...kept] })
   },
@@ -870,6 +912,7 @@ export const useApp = create<AppState>((set, get) => ({
       return
     }
     set({ contextCards: cards })
+    persistUserContext()
     get().toast('已加入上下文', 'success')
   },
 
@@ -889,6 +932,36 @@ export const useApp = create<AppState>((set, get) => ({
         },
       ],
     })
+    persistUserContext()
+  },
+
+  updateContextCard: (id, patch) => {
+    const card = get().contextCards.find((c) => c.id === id)
+    // 自动卡片的内容由文档和当前段落决定，不开放编辑
+    if (!card || card.source !== 'user') return
+    let label = card.label
+    if (typeof patch.label === 'string') label = patch.label.trim().slice(0, CARD_LABEL_MAX) || card.label
+    let text = card.text
+    if (card.kind === 'note' && typeof patch.text === 'string') {
+      const trimmed = patch.text.trim().slice(0, CARD_TEXT_MAX)
+      if (!trimmed) {
+        get().toast('备注内容不能为空', 'error')
+        return
+      }
+      text = trimmed
+    }
+    if (label === card.label && text === card.text) return
+    set({ contextCards: get().contextCards.map((c) => (c.id === id ? { ...c, label, text } : c)) })
+    persistUserContext()
+  },
+
+  moveContextCard: (id, dir) => {
+    const cards = get().contextCards
+    const next = moveUserCard(cards, id, dir)
+    // 已经在边界 / 找不到卡片：不动也不写盘
+    if (next === cards) return
+    set({ contextCards: next })
+    persistUserContext()
   },
 
   removeContextCard: (id) => {
@@ -898,9 +971,11 @@ export const useApp = create<AppState>((set, get) => ({
       // 自动卡被删掉 = 用户明确不要这段，记下来，切段落重建时不要再塞回来
       const merged = new Set([...get().autoExcluded, ...card.paragraphIds])
       set({ contextCards: cards, autoExcluded: [...merged] })
+      persistUserContext()
       return
     }
     set({ contextCards: cards })
+    persistUserContext()
   },
 
   toggleContextCard: (id) => {
@@ -914,6 +989,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({
       contextCards: get().contextCards.map((c) => (c.id === id ? { ...c, enabled: !c.enabled } : c)),
     })
+    persistUserContext()
   },
 
   resetAutoExcluded: () => {
@@ -923,6 +999,7 @@ export const useApp = create<AppState>((set, get) => ({
       const idx = doc.paragraphs.findIndex((p) => p.id === activeParagraphId)
       if (idx >= 0) get().rebuildAutoContext(idx)
     }
+    persistUserContext()
     get().toast('已恢复自动上下文', 'success')
   },
 

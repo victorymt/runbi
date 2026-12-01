@@ -4,7 +4,7 @@
 // 地址没填时不能让人误以为已经启用。
 // ============================================================
 
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SettingsSheet } from '../components/SettingsSheet'
@@ -79,6 +79,17 @@ describe('SettingsSheet · FIM', () => {
       expect(useApp.getState().toasts.some((t) => t.text.includes('FIM 连接失败：boom'))).toBe(true)
     })
     expect(screen.getByText('测试失败：boom')).toBeTruthy()
+  })
+
+  it('自动上下文窗口输入会写进 settings 并被夹到范围内', () => {
+    render(<SettingsSheet />)
+
+    // 数字输入框是受控的：用 change 事件模拟「选中后整体替换」，避免受控回写干扰逐字输入
+    fireEvent.change(screen.getByLabelText('自动带上前几段'), { target: { value: '2' } })
+    expect(useApp.getState().settings.autoPrev).toBe(2)
+
+    fireEvent.change(screen.getByLabelText('自动带上后几段'), { target: { value: '9' } }) // 上限 5
+    expect(useApp.getState().settings.autoNext).toBe(5)
   })
 
   it('手动改地址会写进 settings（不是只改界面）', async () => {

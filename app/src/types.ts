@@ -104,6 +104,19 @@ export interface FimSettings {
 /** 生成结果的应用方式 */
 export type ApplyMode = 'replace' | 'append'
 
+/**
+ * 按文档持久化到 IndexedDB 的「用户自选上下文」。
+ * 只存手动卡片和自动排除列表：自动卡片（相邻段落）由 rebuildAutoContext 按当前段落重建，
+ * 存下来只会变成过期的快照。
+ */
+export interface StoredContext {
+  version: 1
+  /** 只含 source === 'user' 的卡片；数组顺序即发 prompt 的顺序 */
+  cards: ContextCard[]
+  /** 用户删掉的自动卡片对应段落 id，切换段落重建时不再加回来 */
+  autoExcluded: ID[]
+}
+
 export interface AiSettings {
   /** OpenAI 兼容 baseURL，例如 https://api.deepseek.com/v1 */
   baseUrl: string
@@ -113,6 +126,10 @@ export interface AiSettings {
   maxTokens: number
   /** 模型上下文窗口，用于 token 预算提示 */
   contextWindow: number
+  /** 自动上下文：目标段落之前自动带几段（0–9，默认 3） */
+  autoPrev: number
+  /** 自动上下文：目标段落之后自动带几段（0–5，默认 1） */
+  autoNext: number
   /** 自定义系统提示词；留空则用内置默认 */
   systemPrompt?: string
   /** 可选：FIM 补全接口（默认关闭） */
