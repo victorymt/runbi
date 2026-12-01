@@ -368,6 +368,8 @@ export function estimateBudget(input: BuildPromptInput): {
   // 已知偏差：FIM 前文为空（空文档第一段续写）时 startRun 会回退普通对话，这里仍按 FIM 估算；
   // 那种情况下用户面前也没有可裁的上下文，误差只影响提示数字。当前 UI 的调用方固定传 'polish'，
   // 走的是普通对话口径；这个分支是给「按真实动作估算」的调用方准备的。
+  // 另一处已知偏差：used / segments 仍按普通对话拼装（含 system 提示词、【任务】指令与消息开销），
+  // 而 FIM 请求只发前文/后文，所以对真实 FIM 动作估算的 used 会偏高（偏保守，只会多提示超预算）。
   const fim = shouldUseFim(metaOf(input), input.settings)
   const { usable: total } = budgetOf(input.settings, fim ? fimReserveOf(input.settings) : undefined)
   const context = prepared.cards.reduce((n, c) => n + c.tokens, 0)
