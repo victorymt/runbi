@@ -1654,7 +1654,7 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx'] },
   },
   {
-    name: '倒入上下文：prune 保留大纲卡（刷新后不消失）',
+    name: '导入上下文：prune 保留大纲卡（刷新后不消失）',
     file: 'src/lib/context-cards.ts',
     search: "    if (card.kind === 'note' || card.kind === 'outline') {",
     replace: "    if (card.kind === 'note') {",

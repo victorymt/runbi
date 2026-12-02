@@ -416,7 +416,6 @@ test('context: 大纲单独成段，排在任务之后、上下文之前', () =>
   })
   const user = buildPrompt(input).messages[1].content
   includes(user, '【大纲】')
-  // 删层优先于驱逐卡片：备注卡必须还在（砍一层结构的损失比整张卡被丢小得多）
   includes(user, '保持口语化')
   includes(user, '1 第一章 深夜')
   includes(user, '  1.1 豆浆摊')
@@ -442,8 +441,9 @@ test('context: 空大纲自动跳过，不发空的【大纲】段', () => {
 })
 
 test('context: 超预算时从最深层砍大纲，并说明省略了第几层', () => {
-  // 造一份三层大纲 + 刚好需要砍两层才能装下的窗口（900 窗口 / 400 预留 = 500 可用）。
-  // 20 章太多会连卡片一起被驱逐，12 章正好能验证「删层优先于驱逐卡片」。
+  // 造一份三层大纲 + 需要砍两层才装得下的窗口（1000 窗口 / 400 预留 = 600 可用，
+  // 砍到第 1 层后约 474 token，留了 100+ 余量）。余量不能省：贴着 token 边界写，
+  // 系统提示词或段头文案一改就会误红，而失败原因和「删层优先」毫无关系。
   const many = []
   for (let i = 1; i <= 12; i++) {
     many.push(olNode(`第 ${i} 章 标题写得长一点占更多 token`, 1))
@@ -456,7 +456,7 @@ test('context: 超预算时从最深层砍大纲，并说明省略了第几层',
       card({ id: 'n1', kind: 'note', label: '写作要求', text: '保持口语化', source: 'user' }),
     ],
     outlineNodes: many,
-    settings: settings({ contextWindow: 900, maxTokens: 400 }),
+    settings: settings({ contextWindow: 1000, maxTokens: 400 }),
   })
   const built = buildPrompt(input)
   const user = built.messages[1].content
@@ -468,8 +468,10 @@ test('context: 超预算时从最深层砍大纲，并说明省略了第几层',
   excludes(user, '同样很长很占地方')
   excludes(user, '节的标题也写长一些')
   includes(user, '【大纲】')
-  // 删层优先于驱逐卡片：备注卡必须还在（砍一层结构的损失比整张卡被丢小得多）
+  // 删层优先于驱逐卡片：备注卡必须还在（砍一层结构的损失比整张卡被丢小得多）。
+  // 同时用 trimmed 断言行为，避免只靠 token 边界兜住这个意图。
   includes(user, '保持口语化')
+  ok(!built.trimmed.some((t) => t.includes('写作要求')), '删层应优先于驱逐卡片')
 })
 
 test('fim: 大纲不会被注入，并明确提示原因', () => {
