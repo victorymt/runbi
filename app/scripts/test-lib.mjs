@@ -51,9 +51,15 @@ import {
   fitParagraphs,
   mapParagraphIndexes,
   nodesFromModelJson,
-  parseOutlineJson,
   extractOutline,
 } from '../src/lib/outline-extract.ts'
+import { parseModelJson } from '../src/lib/model-json.ts'
+import {
+  buildOutlineCheckMessages,
+  checkOutlineDeviation,
+  deviatingNodeIds,
+  normalizeCheckPayload,
+} from '../src/lib/outline-check.ts'
 import {
   OUTLINE_MAX_LEVEL,
   clampLevel,
@@ -2907,19 +2913,19 @@ test('outline-extract: 正文超长时截断并标记，不静默丢内容', () 
 })
 
 test('outline-extract: 从带说明文字 / 代码块的返回里抠出 JSON', () => {
-  eq(parseOutlineJson('{"nodes":[]}'), { nodes: [] })
-  eq(parseOutlineJson('好的，结果如下：\n{"nodes":[{"title":"A"}]}\n以上。'), { nodes: [{ title: 'A' }] })
-  eq(parseOutlineJson('```json\n{"nodes":[{"title":"B"}]}\n```'), { nodes: [{ title: 'B' }] })
+  eq(parseModelJson('{"nodes":[]}'), { nodes: [] })
+  eq(parseModelJson('好的，结果如下：\n{"nodes":[{"title":"A"}]}\n以上。'), { nodes: [{ title: 'A' }] })
+  eq(parseModelJson('```json\n{"nodes":[{"title":"B"}]}\n```'), { nodes: [{ title: 'B' }] })
   // 代码块 + 前后说明同时出现时，优先用代码块里的 JSON
-  eq(parseOutlineJson('说明\n```json\n{"nodes":[{"title":"C"}]}\n```\n结尾'), { nodes: [{ title: 'C' }] })
+  eq(parseModelJson('说明\n```json\n{"nodes":[{"title":"C"}]}\n```\n结尾'), { nodes: [{ title: 'C' }] })
   // 没有代码块但 JSON 前面有 `{` 以外的花括号干扰：仍能取到最外层对象
-  eq(parseOutlineJson('前缀 {"nodes":[]} 后缀'), { nodes: [] })
-  eq(parseOutlineJson('完全不是 JSON'), null)
-  eq(parseOutlineJson(''), null)
+  eq(parseModelJson('前缀 {"nodes":[]} 后缀'), { nodes: [] })
+  eq(parseModelJson('完全不是 JSON'), null)
+  eq(parseModelJson(''), null)
   // 模型直接返回顶层数组时也要能解析（nodesFromModelJson 支持数组）
-  eq(parseOutlineJson('[{"title":"A"}]'), [{ title: 'A' }])
+  eq(parseModelJson('[{"title":"A"}]'), [{ title: 'A' }])
   // 截断的 JSON 不能崩
-  eq(parseOutlineJson('{"nodes":[{"title":'), null)
+  eq(parseModelJson('{"nodes":[{"title":'), null)
 })
 
 test('outline-extract: 段落序号转 id（越界 / 重复 / 非数字都丢掉）', () => {
@@ -3021,6 +3027,241 @@ test('outline-extract: 主动取消与超时的提示不同', async () => {
   } finally {
     restoreFetch()
   }
+})
+
+// ---------------- 语义偏离检查 ----------------
+
+test('outline-check: 提示词带条目编号与正文段号，并声明检查规则', () => {
+  const nodes = [olNode('第一章 清晨', 1), olNode('豆浆摊', 2), olNode('第二章 归途', 1)]
+  const paragraphs = [olPara('p1', '甲段'), olPara('p2', '乙段')]
+  const [system, user] = buildOutlineCheckMessages(nodes, paragraphs)
+  eq(system.role, 'system')
+  eq(user.role, 'user')
+  // 条目编号是模型回指「哪一条」的唯一坐标系，必须显式出现
+  includes(user.content, '#1 第一章 清晨')
+  includes(user.content, '  #2 豆浆摊')
+  includes(user.content, '#3 第二章 归途')
+  includes(user.content, '【第 1 段】甲段')
+  includes(user.content, '【第 2 段】乙段')
+  // 规则：只判内容一致性、不给改写稿、没偏离就别硬找
+  includes(system.content, '不要评判文笔')
+  includes(system.content, '空数组')
+  includes(system.content, '不要给改写稿')
+  includes(system.content, 'severity')
+})
+
+test('outline-check: 清洗模型返回（序号映射 / 越界丢弃 / severity 归一 / 截断）', () => {
+  const nodes = [olNode('第一章', 1), olNode('第二章', 1)]
+  const [firstId, secondId] = nodes.map((n) => n.id)
+  const payload = normalizeCheckPayload(
+    {
+      summary: '总体还行',
+      issues: [
+        { node: 2, severity: 'major', detail: '第二节写成了心理活动' },
+        { node: 0, severity: 'minor', detail: '一二章之间转折偏快' },
+        // 越界 / 非整数 / 缺说明：都丢掉
+        { node: 9, severity: 'major', detail: '不该出现' },
+        { node: 1.5, severity: 'major', detail: '不该出现' },
+        { node: 1, severity: 'major' },
+        // severity 非法 → 按 minor
+        { node: 1, severity: '严重', detail: '措辞偏书面' },
+      ],
+    },
+    nodes,
+  )
+  eq(payload.summary, '总体还行')
+  eq(payload.issues.map((i) => [i.nodeId, i.severity]), [
+    [secondId, 'major'],
+    [null, 'minor'],
+    [firstId, 'minor'],
+  ])
+  eq(payload.issues[0].nodeTitle, '第二章')
+  // 0 表示整体问题，没有关联节点
+  eq(payload.issues[1].nodeTitle, '')
+})
+
+test('outline-check: 脏输入不崩，空结果也能识别', () => {
+  const nodes = [olNode('第一章', 1)]
+  eq(normalizeCheckPayload(null, nodes), { summary: '', issues: [] })
+  eq(normalizeCheckPayload({ issues: 'nope' }, nodes), { summary: '', issues: [] })
+  // 超长 summary / detail 截断
+  const clipped = normalizeCheckPayload(
+    { summary: 'x'.repeat(500), issues: [{ node: 1, detail: 'y'.repeat(500) }] },
+    nodes,
+  )
+  ok(Array.from(clipped.summary).length <= 300, 'summary 应截断到 300 字')
+  ok(Array.from(clipped.issues[0].detail).length <= 200, 'detail 应截断到 200 字')
+  // 条数上限
+  const many = normalizeCheckPayload(
+    { issues: Array.from({ length: 40 }, () => ({ node: 1, detail: '偏了' })) },
+    nodes,
+  )
+  eq(many.issues.length, 20)
+})
+
+test('outline-check: 没有大纲 / 正文为空 / 没配置时不发请求', async () => {
+  const calls = stubFetch(() => jsonResponse({ choices: [{ message: { content: '{}' } }] }))
+  try {
+    const noNodes = await checkOutlineDeviation({
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' }),
+      nodes: [],
+      paragraphs: [olPara('p1', '正文')],
+    })
+    eq(noNodes.ok, false)
+    includes(noNodes.error?.message ?? '', '还没有大纲')
+
+    const emptyBody = await checkOutlineDeviation({
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' }),
+      nodes: [olNode('第一章', 1)],
+      paragraphs: [olPara('p1', '   ')],
+    })
+    eq(emptyBody.ok, false)
+    includes(emptyBody.error?.message ?? '', '正文还是空的')
+
+    const noConfig = await checkOutlineDeviation({
+      settings: settings({ baseUrl: '', apiKey: '', model: '' }),
+      nodes: [olNode('第一章', 1)],
+      paragraphs: [olPara('p1', '正文')],
+    })
+    eq(noConfig.ok, false)
+    includes(noConfig.error?.message ?? '', '还没有配置')
+    // 三条守卫都必须在发请求之前返回
+    eq(calls.length, 0)
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('outline-check: 正常返回解析出结论与问题', async () => {
+  const calls = stubFetch(() =>
+    jsonResponse({
+      choices: [
+        {
+          message: {
+            content: '检查完毕：\n```json\n{"summary":"第二节偏了","issues":[{"node":2,"severity":"major","detail":"写成了心理活动"}]}\n```',
+          },
+        },
+      ],
+    }),
+  )
+  try {
+    const result = await checkOutlineDeviation({
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' }),
+      nodes: [olNode('第一章', 1), olNode('豆浆摊', 2)],
+      paragraphs: [olPara('p1', '正文一'), olPara('p2', '正文二')],
+    })
+    eq(calls.length, 1)
+    eq(result.ok, true)
+    eq(result.summary, '第二节偏了')
+    eq(result.issues?.[0].nodeTitle, '豆浆摊')
+    eq(result.issues?.[0].severity, 'major')
+    eq(result.truncated, false)
+    // 非流式：请求体里 stream 必须是 false，否则拿到的是 SSE
+    const body = JSON.parse(calls[0].init.body)
+    eq(body.stream, false)
+    eq(body.model, 'm')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('outline-check: 长文按段落截断并如实报告覆盖范围', async () => {
+  const calls = stubFetch(() =>
+    jsonResponse({ choices: [{ message: { content: '{"summary":"ok","issues":[]}' } }] }),
+  )
+  try {
+    const many = Array.from({ length: 30 }, (_, i) => olPara(`p${i}`, 'x'.repeat(2000)))
+    const result = await checkOutlineDeviation({
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' }),
+      nodes: [olNode('第一章', 1)],
+      paragraphs: many,
+    })
+    eq(result.ok, true)
+    eq(result.truncated, true)
+    ok(result.covered.used < result.covered.total, '应只覆盖前面若干段')
+    eq(result.covered.total, 30)
+    // 发出去的请求里不能出现没覆盖到的段落
+    const sent = JSON.parse(calls[0].init.body).messages[1].content
+    ok(!sent.includes(`【第 ${result.covered.used + 1} 段】`), '未覆盖的段落不该出现在请求里')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('outline-check: 返回不可解析时给出 parse 错误，不假装通过', async () => {
+  stubFetch(() => jsonResponse({ choices: [{ message: { content: '我觉得还行' } }] }))
+  try {
+    const result = await checkOutlineDeviation({
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' }),
+      nodes: [olNode('第一章', 1)],
+      paragraphs: [olPara('p1', '正文')],
+    })
+    eq(result.ok, false)
+    eq(result.error?.kind, 'parse')
+  } finally {
+    restoreFetch()
+  }
+  // 空对象（既没 summary 也没 issues）不能当成「一切正常」
+  stubFetch(() => jsonResponse({ choices: [{ message: { content: '{}' } }] }))
+  try {
+    const result = await checkOutlineDeviation({
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' }),
+      nodes: [olNode('第一章', 1)],
+      paragraphs: [olPara('p1', '正文')],
+    })
+    eq(result.ok, false)
+    eq(result.error?.kind, 'parse')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('outline-check: 超时与主动取消的提示不同', async () => {
+  stubFetch((_url, init) => {
+    return new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
+    })
+  })
+  try {
+    const result = await checkOutlineDeviation({
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' }),
+      nodes: [olNode('第一章', 1)],
+      paragraphs: [olPara('p1', '正文')],
+      timeoutMs: 30,
+    })
+    eq(result.ok, false)
+    includes(result.error?.message ?? '', '超时')
+  } finally {
+    restoreFetch()
+  }
+
+  const controller = new AbortController()
+  controller.abort()
+  stubFetch((_url, init) => {
+    if (init?.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError')
+    return jsonResponse({ choices: [{ message: { content: '{}' } }] })
+  })
+  try {
+    const result = await checkOutlineDeviation({
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' }),
+      nodes: [olNode('第一章', 1)],
+      paragraphs: [olPara('p1', '正文')],
+      signal: controller.signal,
+    })
+    eq(result.ok, false)
+    includes(result.error?.message ?? '', '取消')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('outline-check: 被忽略的问题不再让节点显示「跑偏」', () => {
+  const issues = [
+    { id: 'i-0', nodeId: 'o-第一章', nodeTitle: '第一章', severity: 'major', detail: '偏了' },
+    { id: 'i-1', nodeId: null, nodeTitle: '', severity: 'minor', detail: '整体略快' },
+  ]
+  eq([...deviatingNodeIds(issues, [])], ['o-第一章'])
+  eq([...deviatingNodeIds(issues, ['i-0'])], [])
 })
 
 // ---------------- 执行 ----------------

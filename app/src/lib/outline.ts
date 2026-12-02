@@ -79,6 +79,14 @@ export function sourceSignature(paragraphs: Paragraph[]): string {
 }
 
 /** 大纲是否需要提示「正文已变」 */
+/**
+ * 大纲的轻量指纹：只含「结构 + 标题」，不含正文。
+ * 用来判断检查结论是否还配得上当前大纲（改个标题就算变），O(n) 只做字符串拼接。
+ */
+export function outlineSignature(nodes: OutlineNode[]): string {
+  return nodes.map((n) => `${n.level}:${n.title}`).join('|')
+}
+
 export function isOutlineStale(outline: StoredOutline, paragraphs: Paragraph[]): boolean {
   if (!outline.nodes.length) return false
   return outline.sourceSig !== sourceSignature(paragraphs)

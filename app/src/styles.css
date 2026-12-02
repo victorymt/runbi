@@ -1954,3 +1954,57 @@ select {
   border-color: var(--ink-soft);
   color: var(--ink);
 }
+
+/* ============================================================
+   语义偏离检查（显式触发，结果只在内存）
+   ============================================================ */
+
+.check-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  width: 100%;
+  border-top: 1px solid var(--line);
+}
+
+.check-issue {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.check-issue-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.check-issue-node {
+  font: 400 14px/1.5 var(--serif);
+  color: var(--ink);
+}
+
+.check-tag {
+  padding: 1px 5px;
+  border: 1px solid var(--line-strong);
+  font: 600 9px/1.5 var(--mono);
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+/* 明显跑偏用砖红描边，与「待同步」同一层次但不混：一个说结构、一个说内容 */
+.check-tag--major {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.check-issue-text {
+  margin: 5px 0 8px;
+  font: 400 13px/1.65 var(--font);
+  color: var(--ink-soft);
+  word-break: break-word;
+}
+
+.outline-tag--deviate {
+  border-color: var(--accent);
+  color: var(--accent);
+}

@@ -11,6 +11,7 @@ import {
   OUTLINE_MAX_LEVEL,
 } from '../lib/outline'
 import type { OutlineNode } from '../types'
+import { deviatingNodeIds } from '../lib/outline-check'
 import { Sheet } from './Sheet'
 import { useDragSort } from './useDragSort'
 
@@ -41,6 +42,14 @@ export function OutlineSheet() {
   const changeLevel = useApp((s) => s.changeOutlineLevel)
   const markSynced = useApp((s) => s.markOutlineNodeSynced)
   const clearOutline = useApp((s) => s.clearOutline)
+  const check = useApp((s) => s.outlineCheck)
+  const checkLoading = useApp((s) => s.outlineCheckLoading)
+  const dismissed = useApp((s) => s.outlineCheckDismissed)
+  const runCheck = useApp((s) => s.checkOutlineDeviation)
+  const dismissIssue = useApp((s) => s.dismissOutlineIssue)
+  const dismissAll = useApp((s) => s.dismissAllOutlineIssues)
+  const applyIssueToNote = useApp((s) => s.applyOutlineIssueToNote)
+  const isCheckStale = useApp((s) => s.isOutlineCheckStale)
 
   /** 正在编辑的节点 id（行内输入） */
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -56,6 +65,12 @@ export function OutlineSheet() {
 
   const open = sheet === 'outline'
   const nodes = outline.nodes
+  /** 本轮还没被忽略的问题 */
+  const visibleIssues = useMemo(
+    () => (check?.issues ?? []).filter((i) => !dismissed.includes(i.id)),
+    [check, dismissed],
+  )
+  const deviateIds = useMemo(() => deviatingNodeIds(check?.issues ?? [], dismissed), [check, dismissed])
   // 同级内拖拽：只在面板打开、非只读、且整份大纲不止一个条目时启用
   const drag = useDragSort({
     enabled: open && !readOnly && nodes.length > 1,
@@ -224,6 +239,83 @@ export function OutlineSheet() {
           </div>
         )}
 
+        {/* 语义偏离检查：显式触发，不自动。结果是一段可读说明，不自动标红 */}
+        {nodes.length > 0 && outline.adopted && (
+          <div className="note-block">
+            <p className="kicker">合理性检查</p>
+            {checkLoading ? (
+              <p className="note-block-text">
+                <span className="spinner" /> 正在对照大纲读一遍正文…
+              </p>
+            ) : !check ? (
+              <>
+                <p className="note-block-text">
+                  对照大纲通读一遍正文，指出哪些地方写得偏离了对应条目。
+                  这是结构标注之外的另一条线：会发起一次请求，结果只在本机内存里。
+                </p>
+                <button type="button" className="btn btn--sm" onClick={() => void runCheck()} disabled={readOnly}>
+                  检查是否跑偏
+                </button>
+              </>
+            ) : (
+              <>
+                <p className="note-block-text">
+                  {check.summary || (visibleIssues.length ? '发现下面这些地方可能偏离了大纲。' : '没有发现明显偏离。')}
+                </p>
+                {check.covered && check.covered.used < check.covered.total && (
+                  <p className="field-hint">
+                    正文较长，只检查了前 {check.covered.used}/{check.covered.total} 段
+                  </p>
+                )}
+                {visibleIssues.length > 0 && (
+                  <ul className="check-list">
+                    {visibleIssues.map((issue) => (
+                      <li key={issue.id} className="check-issue">
+                        <div className="check-issue-head">
+                          <span className="check-issue-node">{issue.nodeTitle || '整体'}</span>
+                          <span className={issue.severity === 'major' ? 'check-tag check-tag--major' : 'check-tag'}>
+                            {issue.severity === 'major' ? '明显跑偏' : '略有出入'}
+                          </span>
+                        </div>
+                        <p className="check-issue-text">{issue.detail}</p>
+                        <div className="row">
+                          {issue.nodeId && (
+                            <button
+                              type="button"
+                              className="btn btn--sm"
+                              onClick={() => applyIssueToNote(issue.id)}
+                              disabled={readOnly}
+                              title="把这条建议追加到该条目的要点里"
+                            >
+                              写进要点
+                            </button>
+                          )}
+                          <button type="button" className="btn btn--sm" onClick={() => dismissIssue(issue.id)}>
+                            忽略
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {isCheckStale() && (
+                  <p className="field-hint">大纲或正文在检查后改过，这条结论可能已经过期。</p>
+                )}
+                <div className="row">
+                  <button type="button" className="btn btn--sm" onClick={() => void runCheck()} disabled={readOnly}>
+                    {visibleIssues.length || isCheckStale() ? '重新检查' : '再检查一次'}
+                  </button>
+                  {visibleIssues.length > 1 && (
+                    <button type="button" className="btn btn--sm" onClick={dismissAll}>
+                      全部忽略
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
         {nodes.length === 0 ? (
           <div className="empty">
             {/* 清空后 previous 还在：这时空态必须指向「恢复上一版」，否则用户以为内容没了 */}
@@ -343,6 +435,7 @@ export function OutlineSheet() {
                           </button>
                         </>
                       )}
+                      {deviateIds.has(node.id) && <span className="outline-tag outline-tag--deviate">跑偏</span>}
                       <span className="outline-count">{node.paragraphIds.length} 段</span>
                     </div>
                   </div>

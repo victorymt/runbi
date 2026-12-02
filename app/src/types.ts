@@ -203,6 +203,33 @@ export interface ContextCard {
   enabled: boolean
 }
 
+/**
+ * 语义偏离检查的一条结论。
+ * 结果只在内存里（与当次大纲 + 当次正文强绑定），不落盘。
+ */
+export interface OutlineCheckIssue {
+  /** 本轮结果内的稳定标识，用于「忽略」 */
+  id: string
+  /** 关联的大纲节点；null 表示整体性问题 */
+  nodeId: ID | null
+  /** 节点标题快照：节点之后被删掉，这条结论仍然读得懂 */
+  nodeTitle: string
+  severity: 'major' | 'minor'
+  detail: string
+}
+
+/** 一次语义偏离检查的结果（只在内存里，切标签即丢弃） */
+export interface OutlineCheckResult {
+  summary: string
+  issues: OutlineCheckIssue[]
+  /** 正文被截断时如实记录覆盖范围 */
+  covered?: { used: number; total: number }
+  /** 检查时的正文指纹与大纲指纹：任一变化即视为过期（派生判断，不落盘） */
+  docSig: string
+  outlineSig: string
+  at: number
+}
+
 // ---------------- AI 调用 ----------------
 
 export type ChatRole = 'system' | 'user' | 'assistant'

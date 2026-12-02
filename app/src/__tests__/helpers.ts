@@ -55,6 +55,10 @@ export function seedState(patch: Partial<ReturnType<typeof useApp.getState>> = {
     // 大纲也要归零：它按文档存，残留会让「过期判定 / 采纳态」类用例互相污染
     outline: emptyOutline(),
     outlineLoading: false,
+    // 检查结果同样是按「当次大纲+正文」的结论：残留会让下一个用例读到上一个的结论
+    outlineCheck: null,
+    outlineCheckLoading: false,
+    outlineCheckDismissed: [],
     // 历史也要归零，否则上一个用例的撤销栈会漏到下一个用例
     history: emptyHistory(),
     historyMeta: null,

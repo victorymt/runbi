@@ -15,6 +15,7 @@ import type {
   ID,
   Paragraph,
   ParkedTab,
+  OutlineCheckResult,
   SheetKind,
   StoredContext,
   StoredOutline,
@@ -38,6 +39,8 @@ import {
   emptyOutline,
   insertNode,
   isOutlineStale,
+  OUTLINE_NOTE_MAX,
+  outlineSignature,
   markNodeSynced,
   moveNode,
   removeNode,
@@ -46,6 +49,7 @@ import {
   updateNode,
 } from './lib/outline'
 import { extractOutline } from './lib/outline-extract'
+import { checkOutlineDeviation as runOutlineCheck, deviatingNodeIds } from './lib/outline-check'
 import {
   CARD_LABEL_MAX,
   CARD_TEXT_MAX,
@@ -113,6 +117,12 @@ interface AppState {
   outline: StoredOutline
   /** 正在提取大纲（用于面板按钮的 loading 态） */
   outlineLoading: boolean
+  /** 最近一次语义偏离检查的结果（只在内存：与当次大纲+正文强绑定） */
+  outlineCheck: OutlineCheckResult | null
+  /** 正在做语义偏离检查 */
+  outlineCheckLoading: boolean
+  /** 本轮被用户忽略的问题 id */
+  outlineCheckDismissed: ID[]
   /** 用户手动删掉/停用的自动上下文段落 id，切换段落重建时不再加回来 */
   autoExcluded: ID[]
 
@@ -207,6 +217,16 @@ interface AppState {
   clearOutline: () => void
   /** 当前大纲相对正文是否已过期（派生，不存字段） */
   isOutlineOutdated: () => boolean
+  /** 对照大纲检查正文是否写偏（显式触发，一次非流式请求）；返回是否成功 */
+  checkOutlineDeviation: () => Promise<boolean>
+  /** 忽略一条检查结论（仅本轮） */
+  dismissOutlineIssue: (id: string) => void
+  /** 忽略本轮全部结论 */
+  dismissAllOutlineIssues: () => void
+  /** 把一条结论写进对应节点的要点（持久化，用户之后仍可编辑） */
+  applyOutlineIssueToNote: (id: string) => void
+  /** 检查结果相对当前大纲 / 正文是否已过期（派生） */
+  isOutlineCheckStale: () => boolean
 
   // ---- settings ----
   updateSettings: (patch: Partial<AiSettings>) => void
@@ -398,8 +418,12 @@ function persistUserContext(): void {
  * 把当前文档的大纲写回 IndexedDB。
  * 写失败不打断用户操作：大纲丢了还能重新提取，比卡住编辑流程好。
  */
-/** 进行中的大纲提取（切标签时用来取消，避免白烧 token） */
-let outlineAbort: AbortController | null = null
+/**
+ * 进行中的大纲相关请求（提取 / 语义检查）。
+ * 切标签时整组取消：结果已注定被丢弃，继续等只是白烧 token。
+ * 用集合而不是两个变量：以后再加请求类型不用改取消链路。
+ */
+const outlineRequests = new Set<AbortController>()
 
 function persistOutline(): void {
   const { doc, outline } = useApp.getState()
@@ -409,12 +433,23 @@ function persistOutline(): void {
   })
 }
 
-/** 取消进行中的大纲提取：切标签 / 关闭面板时调用，别让已无意义的请求继续烧 token */
-function abortOutlineExtract(): void {
-  if (!outlineAbort) return
-  outlineAbort.abort()
-  outlineAbort = null
-  useApp.setState({ outlineLoading: false })
+/** 取消进行中的大纲请求：切标签 / 关闭面板时调用，别让已无意义的请求继续烧 token */
+function abortOutlineRequests(): void {
+  for (const controller of outlineRequests) controller.abort()
+  outlineRequests.clear()
+  useApp.setState({ outlineLoading: false, outlineCheckLoading: false })
+}
+
+/** 登记一个可取消的请求，返回它的 controller */
+function trackOutlineRequest(): AbortController {
+  const controller = new AbortController()
+  outlineRequests.add(controller)
+  return controller
+}
+
+/** 请求结束后注销（成功/失败/取消都要走），避免集合无限增长 */
+function untrackOutlineRequest(controller: AbortController): void {
+  outlineRequests.delete(controller)
 }
 
 /** 断开合并窗口：切段落 / 切标签 / 撤销重做之后调用，别把两段无关的输入并成一步 */
@@ -502,7 +537,7 @@ function attachTab(doc: Doc, stored?: StoredContext, outline?: StoredOutline): v
   const state = useApp.getState()
   stopStream()
   // 切文档就取消进行中的大纲提取：结果已注定被丢弃，继续读流只是白烧 token
-  abortOutlineExtract()
+  abortOutlineRequests()
   const parkedTabs = parkActiveTab()
   delete parkedTabs[doc.id]
   const tabIds = state.tabIds.includes(doc.id) ? state.tabIds : [...state.tabIds, doc.id]
@@ -613,6 +648,10 @@ function tabRestorePatch(tab: ParkedTab) {
     // 旧结构 / 外部构造的 ParkedTab 可能没有 outline / history：补默认值，别让切过去后一操作就抛错
     outline: tab.outline ?? emptyOutline(),
     outlineLoading: false,
+    // 检查结果是「当次大纲 + 当次正文」的结论，跨标签切换一律丢弃，不随 parked 带走
+    outlineCheck: null,
+    outlineCheckLoading: false,
+    outlineCheckDismissed: [],
     history: tab.history ?? emptyHistory(),
     historyMeta: null,
     run: null,
@@ -653,6 +692,9 @@ export const useApp = create<AppState>((set, get) => ({
   autoExcluded: [],
   outline: emptyOutline(),
   outlineLoading: false,
+  outlineCheck: null,
+  outlineCheckLoading: false,
+  outlineCheckDismissed: [],
   history: emptyHistory(),
   historyMeta: null,
   run: null,
@@ -724,7 +766,7 @@ export const useApp = create<AppState>((set, get) => ({
     // 不该顺手把正在进行的提取杀掉（那还会多弹一句「提取被取消了」）
     if (state.doc?.id === id) return
     if (!state.parkedTabs[id]) return
-    abortOutlineExtract()
+    abortOutlineRequests()
     activateTab(id)
   },
 
@@ -734,7 +776,7 @@ export const useApp = create<AppState>((set, get) => ({
     const isActive = state.doc?.id === id
     // 只有「关掉当前标签」才算离开当前文档：关后台标签、或传进来的 id 不存在时
     // 都不该顺手杀掉正在进行的提取（那还会多弹一句「提取被取消了」）
-    if (isActive) abortOutlineExtract()
+    if (isActive) abortOutlineRequests()
     const tabIds = state.tabIds.filter((t) => t !== id)
     const parkedTabs = { ...state.parkedTabs }
     delete parkedTabs[id]
@@ -780,7 +822,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   backToList: () => {
-    abortOutlineExtract()
+    abortOutlineRequests()
     // 回列表后 Editor 会卸载，但 SSE 不会自己停：不中断的话请求会在后台继续读流、
     // 白烧 token，用户还看不到任何进度
     stopStream()
@@ -1071,6 +1113,121 @@ export const useApp = create<AppState>((set, get) => ({
     get().toast('已标记为同步', 'success')
   },
 
+  checkOutlineDeviation: async () => {
+    const { doc, outline, settings, run, readOnly } = get()
+    if (!doc) return false
+    if (readOnly) {
+      get().toast('只读模式下不能做检查', 'error')
+      return false
+    }
+    if (!outline.nodes.length) {
+      get().toast('还没有大纲，先提取一份再检查', 'error')
+      return false
+    }
+    if (!outline.adopted) {
+      get().toast('先采纳这份大纲再检查', 'error')
+      return false
+    }
+    // 正在流式生成时不允许并发：两个请求都容易超时，而且检查读到的是生成中的半成品正文
+    if (run?.status === 'streaming') {
+      get().toast('等当前生成结束再检查', 'error')
+      return false
+    }
+    // 并发守卫：一次检查最长 60s，连点会打出多个请求且后到的覆盖先到的
+    if (get().outlineCheckLoading) return false
+
+    const startedDocId = doc.id
+    // 指纹在请求前就固定下来：之后用户改大纲/正文，结果会被标成过期而不是悄悄失准
+    const docSig = sourceSignature(doc.paragraphs)
+    const outlineSig = outlineSignature(outline.nodes)
+    set({ outlineCheckLoading: true })
+    const controller = trackOutlineRequest()
+    let result: Awaited<ReturnType<typeof runOutlineCheck>>
+    try {
+      result = await runOutlineCheck({
+        settings,
+        nodes: outline.nodes,
+        paragraphs: doc.paragraphs,
+        signal: controller.signal,
+      })
+    } finally {
+      set({ outlineCheckLoading: false })
+      untrackOutlineRequest(controller)
+    }
+    // await 期间切了文档：结果属于上一篇，整体丢弃（不 toast、不写入）
+    if (get().doc?.id !== startedDocId) return false
+    // 失败时保留上一次结果：用户可能正看着上一轮的结论，清空反而丢掉信息
+    if (!result.ok) {
+      get().toast(result.error?.message ?? '检查失败', 'error')
+      return false
+    }
+    set({
+      outlineCheck: {
+        summary: result.summary ?? '',
+        issues: result.issues ?? [],
+        covered: result.covered,
+        docSig,
+        outlineSig,
+        at: Date.now(),
+      },
+      // 新一轮结果 → 上一轮的「忽略」作废
+      outlineCheckDismissed: [],
+    })
+    if (result.truncated && result.covered) {
+      get().toast(`正文较长，只检查了前 ${result.covered.used}/${result.covered.total} 段`, 'info')
+    } else if (!(result.issues ?? []).length) {
+      get().toast('没有发现明显偏离', 'success')
+    } else {
+      get().toast(`发现 ${result.issues?.length ?? 0} 处可能偏离`, 'info')
+    }
+    return true
+  },
+
+  dismissOutlineIssue: (id) => {
+    const { outlineCheckDismissed, outlineCheck } = get()
+    if (!outlineCheck) return
+    if (!outlineCheck.issues.some((i) => i.id === id)) return
+    if (outlineCheckDismissed.includes(id)) return
+    set({ outlineCheckDismissed: [...outlineCheckDismissed, id] })
+  },
+
+  dismissAllOutlineIssues: () => {
+    const { outlineCheck } = get()
+    if (!outlineCheck?.issues.length) return
+    set({ outlineCheckDismissed: outlineCheck.issues.map((i) => i.id) })
+  },
+
+  applyOutlineIssueToNote: (id) => {
+    const { outlineCheck, outline, readOnly } = get()
+    if (readOnly) return
+    const issue = outlineCheck?.issues.find((i) => i.id === id)
+    if (!issue) return
+    // 整体性问题没有对应节点，没有可写的地方
+    if (!issue.nodeId) {
+      get().toast('这条是整体问题，没有对应条目可写', 'info')
+      return
+    }
+    const node = outline.nodes.find((n) => n.id === issue.nodeId)
+    if (!node) {
+      get().toast('这条对应的条目已经不存在了', 'error')
+      return
+    }
+    // 追加而不是覆盖：用户可能自己写过要点；同一节点多次写入会累积，之后仍可编辑
+    const line = `（检查建议）${issue.detail}`
+    const merged = node.note ? `${node.note}\n${line}` : line
+    const clipped = Array.from(merged).slice(0, OUTLINE_NOTE_MAX).join('')
+    if (clipped.length < merged.length) get().toast(`要点已截断到 ${OUTLINE_NOTE_MAX} 字`, 'info')
+    get().updateOutlineNode(node.id, { note: clipped })
+    get().toast('已写进要点', 'success')
+  },
+
+  isOutlineCheckStale: () => {
+    const { doc, outline, outlineCheck } = get()
+    if (!outlineCheck || !doc) return false
+    if (outlineCheck.docSig !== sourceSignature(doc.paragraphs)) return true
+    return outlineCheck.outlineSig !== outlineSignature(outline.nodes)
+  },
+
   addOutlineToContext: () => {
     const { contextCards, readOnly } = get()
     if (readOnly) return false
@@ -1171,14 +1328,13 @@ export const useApp = create<AppState>((set, get) => ({
     // 记下发起时的文档：await 期间用户可能切标签，A 的结果不能写进 B
     const startedDocId = doc.id
     // 切标签 / 关面板时用这个 signal 取消请求，别白烧 token
-    const controller = new AbortController()
-    outlineAbort = controller
+    const controller = trackOutlineRequest()
     let result: Awaited<ReturnType<typeof extractOutline>>
     try {
       result = await extractOutline({ settings, paragraphs: doc.paragraphs, signal: controller.signal })
     } finally {
       set({ outlineLoading: false })
-      if (outlineAbort === controller) outlineAbort = null
+      untrackOutlineRequest(controller)
     }
     // await 期间用户可能切了文档：这时结果属于上一篇，必须整体丢弃 ——
     // 既不能弹 toast（不是失败），也不能 set({outline})（persistOutline 会按当前 doc.id 写盘，
@@ -1205,6 +1361,9 @@ export const useApp = create<AppState>((set, get) => ({
         adopted: false,
         previous,
       },
+      // 大纲整体换掉了：上一轮的检查结论已无对应关系，直接作废
+      outlineCheck: null,
+      outlineCheckDismissed: [],
     })
     persistOutline()
     if (result.truncated && result.covered) {
@@ -1295,6 +1454,9 @@ export const useApp = create<AppState>((set, get) => ({
     }
     const prev = outline.previous
     set({
+      // 换回旧版大纲：检查结论的节点对应关系已失效
+      outlineCheck: null,
+      outlineCheckDismissed: [],
       outline: {
         version: 1,
         nodes: prev.nodes,
@@ -1315,7 +1477,7 @@ export const useApp = create<AppState>((set, get) => ({
     const previous = outline.nodes.length
       ? { nodes: outline.nodes, sourceSig: outline.sourceSig, extractedAt: outline.extractedAt, adopted: outline.adopted }
       : outline.previous
-    set({ outline: { ...emptyOutline(), previous } })
+    set({ outline: { ...emptyOutline(), previous }, outlineCheck: null, outlineCheckDismissed: [] })
     persistOutline()
     get().toast('已清空大纲（正文未改动）', 'success')
   },

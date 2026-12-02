@@ -10,6 +10,7 @@
 
 import type { AiErrorInfo, AiSettings, ChatMessage, OutlineNode, Paragraph } from '../types.ts'
 import { chatCompletionsUrl, classifyHttpError, normalizeBaseUrl } from './ai.ts'
+import { parseModelJson } from './model-json.ts'
 import { normalizeOutlineNodes, OUTLINE_MAX_NODES } from './outline.ts'
 
 /** 提取请求的超时：大纲请求比普通生成短，超时给 60s 足够 */
@@ -87,43 +88,6 @@ export function fitParagraphs(paragraphs: Paragraph[]): { used: Paragraph[]; tru
     total += cost
   }
   return { used, truncated }
-}
-
-/**
- * 从模型返回里抠出 JSON 对象。
- * 真实模型经常在 JSON 前后带说明文字或 ```json 代码块，这里做宽松提取；
- * 抠不出来就返回 null（调用方给出「没能识别出结构」）。
- */
-export function parseOutlineJson(raw: string): unknown | null {
-  const text = (raw ?? '').trim()
-  if (!text) return null
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i)
-  const candidates = [fenced?.[1], text]
-  for (const candidate of candidates) {
-    if (!candidate) continue
-    const trimmed = candidate.trim()
-    // 1) 先试整个 candidate：模型经常就是纯 JSON，直接解析最准
-    try {
-      return JSON.parse(trimmed)
-    } catch {
-      // 继续尝试抠出 JSON 片段
-    }
-    // 2) 再按最外层括号抠：{} 优先（标准形状），模型直接返回顶层数组时用 []
-    for (const [open, close] of [
-      ['{', '}'],
-      ['[', ']'],
-    ]) {
-      const start = trimmed.indexOf(open)
-      const end = trimmed.lastIndexOf(close)
-      if (start < 0 || end <= start) continue
-      try {
-        return JSON.parse(trimmed.slice(start, end + 1))
-      } catch {
-        // 试下一个边界
-      }
-    }
-  }
-  return null
 }
 
 /** 模型返回的 paragraphs 是「第几段」序号数组 → 转成段落 id */
@@ -227,7 +191,7 @@ export async function extractOutline(opts: ExtractOutlineOptions): Promise<Extra
       return { ok: false, error: { kind: 'parse', message: '返回的不是 OpenAI 兼容格式，检查 baseURL。', detail: body.slice(0, 400) } }
     }
 
-    const parsed = parseOutlineJson(content)
+    const parsed = parseModelJson(content)
     if (!parsed) {
       return {
         ok: false,

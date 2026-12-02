@@ -56,10 +56,32 @@ function buildOutlineReply(payload) {
   return JSON.stringify({ nodes })
 }
 
+/**
+ * 语义偏离检查：识别到「对照大纲」提示词时返回结构化结论。
+ * 条目编号从请求里的 #N 里挑第二个（不足则用 0 表示整体问题），
+ * 这样端到端验证能走通「映射回节点 → 跑偏徽标」这条链路。
+ */
+function buildCheckReply(payload) {
+  const user = (payload.messages || []).find((m) => m.role === 'user')?.content || ''
+  const nums = [...user.matchAll(/#(\d+)\s/g)].map((m) => Number(m[1]))
+  const target = nums.length >= 2 ? nums[1] : 0
+  return JSON.stringify({
+    summary: '（mock）整体与大纲一致，第二节略有出入。',
+    issues: [
+      {
+        node: target,
+        severity: 'major',
+        detail: '（mock）这一节写成了心理活动，而大纲约定的是场景与价钱。',
+      },
+    ],
+  })
+}
+
 function buildReply(payload) {
   const text = extractTarget(payload.messages || [])
   const sys = (payload.messages || []).find((m) => m.role === 'system')?.content || ''
   if (/结构化大纲/.test(sys)) return buildOutlineReply(payload)
+  if (/对照大纲/.test(sys)) return buildCheckReply(payload)
   const isContinue = /续写|接着往下写/.test(JSON.stringify(payload.messages || []))
   if (isContinue) {
     return `（mock 续写）接着上一段，故事继续往下走：${text.slice(0, 20)}……风吹过来，纸页翻了一下。`

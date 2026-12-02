@@ -453,6 +453,310 @@ describe('大纲 store（阶段一）', () => {
     expect(state().outline.adopted).toBe(false)
   })
 
+  it('语义检查：草稿态 / 空大纲 / 只读都拒绝，不发请求', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const doc = docWith(['甲段'])
+    seedState({
+      doc,
+      activeParagraphId: doc.paragraphs[0].id,
+      settings: { ...DEFAULT_SETTINGS, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' },
+    })
+
+    // 空大纲
+    expect(await state().checkOutlineDeviation()).toBe(false)
+    expect(state().toasts.some((t) => t.text.includes('还没有大纲'))).toBe(true)
+
+    // 草稿态
+    seedOutline(doc, [node('第一章')], false)
+    expect(await state().checkOutlineDeviation()).toBe(false)
+    expect(state().toasts.some((t) => t.text.includes('先采纳'))).toBe(true)
+
+    // 只读
+    useApp.setState({ readOnly: true })
+    expect(await state().checkOutlineDeviation()).toBe(false)
+    expect(state().toasts.some((t) => t.text.includes('只读'))).toBe(true)
+
+    expect(fetchSpy).not.toHaveBeenCalled()
+    fetchSpy.mockRestore()
+  })
+
+  it('语义检查：成功后写入结果，并清空上一轮的忽略列表', async () => {
+    const doc = docWith(['甲段', '乙段'])
+    seedState({
+      doc,
+      activeParagraphId: doc.paragraphs[0].id,
+      settings: { ...DEFAULT_SETTINGS, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' },
+    })
+    seedOutline(doc, [node('第一章', 1, [doc.paragraphs[0].id]), node('第二章', 1, [doc.paragraphs[1].id])])
+    useApp.setState({ outlineCheckDismissed: ['i-0'] })
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: '{"summary":"第二节偏了","issues":[{"node":2,"severity":"major","detail":"写成心理活动了"}]}',
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    )
+
+    expect(await state().checkOutlineDeviation()).toBe(true)
+    const check = state().outlineCheck
+    expect(check?.summary).toBe('第二节偏了')
+    expect(check?.issues).toHaveLength(1)
+    expect(check?.issues[0].nodeTitle).toBe('第二章')
+    // 新结果 → 上一轮忽略作废
+    expect(state().outlineCheckDismissed).toEqual([])
+    expect(state().outlineCheckLoading).toBe(false)
+    fetchSpy.mockRestore()
+  })
+
+  it('语义检查：进行中重复点击不会再发一个请求', async () => {
+    const doc = docWith(['甲段'])
+    seedState({
+      doc,
+      activeParagraphId: doc.paragraphs[0].id,
+      settings: { ...DEFAULT_SETTINGS, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' },
+    })
+    seedOutline(doc, [node('第一章', 1, [doc.paragraphs[0].id])])
+
+    let calls = 0
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      calls += 1
+      await sleep(30)
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"summary":"ok","issues":[]}' } }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+    const first = state().checkOutlineDeviation()
+    const second = state().checkOutlineDeviation()
+    await Promise.all([first, second])
+    expect(calls).toBe(1)
+    fetchSpy.mockRestore()
+  })
+
+  it('语义检查：失败时保留上一次结果，只 toast 原因', async () => {
+    const doc = docWith(['甲段'])
+    seedState({
+      doc,
+      activeParagraphId: doc.paragraphs[0].id,
+      settings: { ...DEFAULT_SETTINGS, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' },
+    })
+    seedOutline(doc, [node('第一章', 1, [doc.paragraphs[0].id])])
+    const old = {
+      summary: '上一轮的结论',
+      issues: [],
+      docSig: '',
+      outlineSig: '',
+      at: 1,
+    }
+    useApp.setState({ outlineCheck: old })
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('boom', { status: 500 }),
+    )
+    expect(await state().checkOutlineDeviation()).toBe(false)
+    // 失败不清空旧结论：用户可能正看着它
+    expect(state().outlineCheck).toBe(old)
+    expect(state().toasts.some((t) => t.kind === 'error')).toBe(true)
+    fetchSpy.mockRestore()
+  })
+
+  it('语义检查：期间切文档则结果不写进新文档', async () => {
+    const a = docWith(['A 段'], '文档 A')
+    const b = docWith(['B 段'], '文档 B')
+    await saveDoc(a)
+    await saveDoc(b)
+    seedState({ settings: { ...DEFAULT_SETTINGS, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' } })
+    await state().openDoc(a.id)
+    seedOutline(a, [node('A 章', 1, [a.paragraphs[0].id])])
+
+    let release: (v: unknown) => void = () => {}
+    const gate = new Promise((resolve) => {
+      release = resolve
+    })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      await gate
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"summary":"A 的结论","issues":[]}' } }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+
+    const checking = state().checkOutlineDeviation()
+    await sleep(10)
+    await state().openDoc(b.id)
+    release(null)
+    await checking
+
+    expect(state().outlineCheck).toBeNull()
+    fetchSpy.mockRestore()
+  })
+
+  it('语义检查：忽略 / 全部忽略 / 写进要点', async () => {
+    const doc = docWith(['甲段', '乙段'])
+    seedState({
+      doc,
+      activeParagraphId: doc.paragraphs[0].id,
+      settings: { ...DEFAULT_SETTINGS, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' },
+    })
+    seedOutline(doc, [node('第一章', 1, [doc.paragraphs[0].id]), node('第二章', 1, [doc.paragraphs[1].id])])
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content:
+                  '{"summary":"有两处","issues":[{"node":1,"severity":"minor","detail":"开头略慢"},{"node":2,"severity":"major","detail":"写成心理活动了"}]}',
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    )
+    await state().checkOutlineDeviation()
+    const [first, second] = state().outlineCheck!.issues
+
+    // 忽略单条
+    state().dismissOutlineIssue(first.id)
+    expect(state().outlineCheckDismissed).toEqual([first.id])
+    // 重复忽略不叠加
+    state().dismissOutlineIssue(first.id)
+    expect(state().outlineCheckDismissed).toEqual([first.id])
+
+    // 写进要点：追加到对应节点
+    state().applyOutlineIssueToNote(second.id)
+    expect(state().outline.nodes[1].note).toContain('写成心理活动了')
+
+    // 全部忽略
+    state().dismissAllOutlineIssues()
+    expect(state().outlineCheckDismissed).toHaveLength(2)
+    fetchSpy.mockRestore()
+  })
+
+  it('写进要点时超长会截断到上限', async () => {
+    const doc = docWith(['甲段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    seedOutline(doc, [{ ...node('第一章', 1, [doc.paragraphs[0].id]), note: '原要点'.repeat(200) }])
+    useApp.setState({
+      outlineCheck: {
+        summary: '',
+        issues: [{ id: 'i-0', nodeId: 'n-第一章', nodeTitle: '第一章', severity: 'major', detail: '偏了' }],
+        docSig: '',
+        outlineSig: '',
+        at: 1,
+      },
+    })
+    state().applyOutlineIssueToNote('i-0')
+    const note = state().outline.nodes[0].note ?? ''
+    expect(Array.from(note).length).toBeLessThanOrEqual(500)
+    expect(state().toasts.some((t) => t.text.includes('截断'))).toBe(true)
+  })
+
+  it('检查结果在换版大纲时作废：重新提取 / 恢复上一版 / 清空', async () => {
+    const doc = docWith(['甲段'])
+    seedState({
+      doc,
+      activeParagraphId: doc.paragraphs[0].id,
+      settings: { ...DEFAULT_SETTINGS, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' },
+    })
+    seedOutline(doc, [node('第一章', 1, [doc.paragraphs[0].id])])
+    const planted = () =>
+      useApp.setState({
+        outlineCheck: { summary: '结论', issues: [], docSig: '', outlineSig: '', at: 1 },
+      })
+
+    planted()
+    state().clearOutline()
+    expect(state().outlineCheck).toBeNull()
+
+    // 重新提取：整份大纲被换掉，结论的节点对应关系已失效
+    planted()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"nodes":[{"title":"重新提取的第一章","level":1,"paragraphs":[1]}]}' } }],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    )
+    await state().extractDocOutline()
+    expect(state().outlineCheck).toBeNull()
+    fetchSpy.mockRestore()
+
+    planted()
+    useApp.setState({
+      outline: { ...state().outline, nodes: [node('旧版')], previous: { nodes: [node('更新的')], sourceSig: '', extractedAt: 1, adopted: true } },
+    })
+    state().restoreOutlinePrevious()
+    expect(state().outlineCheck).toBeNull()
+  })
+
+  it('检查结果过期：改大纲标题或改正文都会判定过期', async () => {
+    const doc = docWith(['甲段'])
+    seedState({
+      doc,
+      activeParagraphId: doc.paragraphs[0].id,
+      settings: { ...DEFAULT_SETTINGS, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' },
+    })
+    seedOutline(doc, [node('第一章', 1, [doc.paragraphs[0].id])])
+    // 每次调用都要新建 Response：body 只能被读一次，复用会让第二次检查直接失败
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: '{"summary":"没问题","issues":[]}' } }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    )
+    expect(await state().checkOutlineDeviation()).toBe(true)
+    // 没有结果时「过期」也返回 false，先确认真的拿到结果，否则后面全是假通过
+    expect(state().outlineCheck).not.toBeNull()
+    expect(state().isOutlineCheckStale()).toBe(false)
+
+    state().updateOutlineNode('n-第一章', { title: '改个名' })
+    expect(state().isOutlineCheckStale()).toBe(true)
+
+    // 重新检查后又不旧了
+    await state().checkOutlineDeviation()
+    expect(state().isOutlineCheckStale()).toBe(false)
+    state().setParagraphText(doc.paragraphs[0].id, '改过正文')
+    expect(state().isOutlineCheckStale()).toBe(true)
+    fetchSpy.mockRestore()
+  })
+
+  it('语义检查：生成中拒绝并发', async () => {
+    const doc = docWith(['甲段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    seedOutline(doc, [node('第一章', 1, [doc.paragraphs[0].id])])
+    useApp.setState({
+      run: {
+        id: 'r1',
+        actionId: 'polish',
+        actionLabel: '润色',
+        targetParagraphId: doc.paragraphs[0].id,
+        mode: 'replace',
+        status: 'streaming',
+        text: '',
+        promptTokens: 0,
+        promptPreview: '',
+        trimmed: [],
+        startedAt: Date.now(),
+      },
+    })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    expect(await state().checkOutlineDeviation()).toBe(false)
+    expect(state().toasts.some((t) => t.text.includes('等当前生成结束'))).toBe(true)
+    expect(fetchSpy).not.toHaveBeenCalled()
+    fetchSpy.mockRestore()
+  })
+
   it('只读模式下拖拽不生效', () => {
     const doc = docWith(['甲'])
     seedState({ doc, activeParagraphId: doc.paragraphs[0].id, readOnly: true })
