@@ -33,8 +33,32 @@ function extractTarget(messages) {
   return c.slice(-200).trim()
 }
 
+/**
+ * 大纲提取：识别到「结构化大纲」提示词时返回 JSON 节点数组。
+ * 段落序号直接从【第 N 段】标签里读，按每 2 段一组做平铺一级大纲 ——
+ * 够用于端到端验证「提取 → 面板 → 注入」，不需要真模型。
+ */
+function buildOutlineReply(payload) {
+  const user = (payload.messages || []).find((m) => m.role === 'user')?.content || ''
+  const numbers = [...user.matchAll(/【第 (\d+) 段】/g)].map((m) => Number(m[1]))
+  if (!numbers.length) return JSON.stringify({ nodes: [] })
+  const nodes = []
+  for (let i = 0; i < numbers.length; i += 2) {
+    const group = numbers.slice(i, i + 2)
+    nodes.push({
+      title: `第 ${Math.floor(i / 2) + 1} 部分（第 ${group[0]}–${group[group.length - 1]} 段）`,
+      level: 1,
+      paragraphs: group,
+      note: i === 0 ? '开篇，交代场景与人物' : undefined,
+    })
+  }
+  return JSON.stringify({ nodes })
+}
+
 function buildReply(payload) {
   const text = extractTarget(payload.messages || [])
+  const sysText = (payload.messages || []).find((m) => m.role === 'system')?.content || ''
+  if (/结构化大纲/.test(sysText)) return buildOutlineReply(payload)
   const sys = (payload.messages || []).find((m) => m.role === 'system')?.content || ''
   const isContinue = /续写|接着往下写/.test(JSON.stringify(payload.messages || []))
   if (isContinue) {
