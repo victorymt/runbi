@@ -1635,8 +1635,7 @@ select {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 0 4px;
-  border-bottom: 1px solid var(--line);
+  padding: 10px 0 8px;
 }
 
 .action-sort-list {
@@ -1654,7 +1653,7 @@ select {
   padding: 15px 2px;
   border-bottom: 1px solid var(--line);
   background: var(--paper);
-  transition: background 0.12s, opacity 0.12s, transform 0.12s;
+  transition: background 0.12s, opacity 0.12s;
 }
 
 /* 被拖动的那一行：抬起（底色 + 内描边 + 轻微阴影），并用半透明表示「暂时离开原位」 */

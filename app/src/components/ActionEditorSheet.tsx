@@ -90,6 +90,12 @@ export function ActionEditorSheet() {
   let sheetTitle = '动作与提示词'
   if (draft) sheetTitle = isNew ? '新增动作' : '编辑动作'
 
+  // 「恢复默认排序」的禁用态与 tooltip：只算一次，别在 JSX 里嵌套三元
+  const orderIsDefault = isDefaultActionOrder(actions)
+  let resetOrderTitle: string | undefined
+  if (sorting) resetOrderTitle = '先完成排序'
+  else if (orderIsDefault) resetOrderTitle = '已经是默认排序'
+
   return (
     <Sheet
       open={sheet === 'actions'}
@@ -272,8 +278,9 @@ export function ActionEditorSheet() {
               className={sorting ? 'btn btn--sm btn--primary' : 'btn btn--sm'}
               aria-pressed={sorting}
               onClick={() => setSorting((v) => !v)}
-              // 只有一个动作时没有可排的东西：直接禁用并说明原因
-              disabled={actions.length < 2}
+              // 只有一个动作时没有可排的东西；但已经进了排序模式就必须能退出来，
+              // 否则动作数量因外部变化降到 1 时用户会卡在排序模式里
+              disabled={!sorting && actions.length < 2}
               title={actions.length < 2 ? '只有一个动作，不需要排序' : undefined}
             >
               {sorting ? '完成排序' : '排序'}
@@ -295,14 +302,15 @@ export function ActionEditorSheet() {
                   ]
                     .filter(Boolean)
                     .join(' ')}
-                  aria-label={`${action.label}${sorting ? `，第 ${index + 1} 个` : ''}`}
                 >
                   {sorting && (
                     <span
                       className="action-drag-handle"
                       role="button"
                       tabIndex={0}
-                      aria-label={`拖动《${action.label}》调整顺序`}
+                      aria-label={`拖动《${action.label}》调整顺序（键盘可用上下键，Home/End 到两端）`}
+                      aria-keyshortcuts="ArrowUp ArrowDown Home End"
+                      title="拖动排序，或用上下键移动"
                       onPointerDown={(e) => drag.onHandlePointerDown(index, e)}
                       onPointerMove={drag.onHandlePointerMove}
                       onPointerUp={drag.onHandlePointerUp}
@@ -378,14 +386,8 @@ export function ActionEditorSheet() {
               type="button"
               className="btn btn--sm"
               onClick={resetActionOrder}
-              disabled={sorting || isDefaultActionOrder(actions)}
-              title={
-                sorting
-                  ? '先完成排序'
-                  : isDefaultActionOrder(actions)
-                    ? '已经是默认排序'
-                    : undefined
-              }
+              disabled={sorting || orderIsDefault}
+              title={resetOrderTitle}
             >
               恢复默认排序
             </button>

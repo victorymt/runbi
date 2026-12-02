@@ -2178,22 +2178,21 @@ test('context-cards: 持久化只取手动卡', () => {
 // ============================================================
 
 const namedActions = (...names) => names.map((name, i) => createAction({ id: `a${i}-${name}`, label: name }))
+const actionLabels = (arr) => arr.map((a) => a.label)
 
 test('actions: moveActionOrder 把动作移到目标下标（前移 / 后移 / 相邻）', () => {
   const list = namedActions('A', 'B', 'C', 'D')
-  const ids = (arr) => arr.map((a) => a.label)
-  eq(ids(moveActionOrder(list, list[0].id, 2)), ['B', 'C', 'A', 'D'])
-  eq(ids(moveActionOrder(list, list[3].id, 1)), ['A', 'D', 'B', 'C'])
-  eq(ids(moveActionOrder(list, list[1].id, 2)), ['A', 'C', 'B', 'D'])
+  eq(actionLabels(moveActionOrder(list, list[0].id, 2)), ['B', 'C', 'A', 'D'])
+  eq(actionLabels(moveActionOrder(list, list[3].id, 1)), ['A', 'D', 'B', 'C'])
+  eq(actionLabels(moveActionOrder(list, list[1].id, 2)), ['A', 'C', 'B', 'D'])
   // 位置相同：原样返回同一个引用（store 靠 === 跳过写盘）
   ok(moveActionOrder(list, list[1].id, 1) === list)
 })
 
 test('actions: moveActionOrder 越界夹取，找不到 id 时原样返回', () => {
   const list = namedActions('A', 'B', 'C')
-  const ids = (arr) => arr.map((a) => a.label)
-  eq(ids(moveActionOrder(list, list[0].id, 99)), ['B', 'C', 'A'])
-  eq(ids(moveActionOrder(list, list[2].id, -5)), ['C', 'A', 'B'])
+  eq(actionLabels(moveActionOrder(list, list[0].id, 99)), ['B', 'C', 'A'])
+  eq(actionLabels(moveActionOrder(list, list[2].id, -5)), ['C', 'A', 'B'])
   ok(moveActionOrder(list, 'nope', 1) === list)
   // 只有一个动作：任何移动都是原样
   const single = namedActions('只有一个')
@@ -2214,9 +2213,8 @@ test('actions: dropIndex 换算拖动落点（往后拖要修正移走造成的�
 
 test('actions: moveActionStep 到边界时不动，否则移动一格', () => {
   const list = namedActions('A', 'B', 'C')
-  const ids = (arr) => arr.map((a) => a.label)
-  eq(ids(moveActionStep(list, list[1].id, -1)), ['B', 'A', 'C'])
-  eq(ids(moveActionStep(list, list[1].id, 1)), ['A', 'C', 'B'])
+  eq(actionLabels(moveActionStep(list, list[1].id, -1)), ['B', 'A', 'C'])
+  eq(actionLabels(moveActionStep(list, list[1].id, 1)), ['A', 'C', 'B'])
   ok(moveActionStep(list, list[0].id, -1) === list)
   ok(moveActionStep(list, list[2].id, 1) === list)
   ok(moveActionStep(list, 'nope', 1) === list)

@@ -131,6 +131,41 @@ describe('useDragSort', () => {
     expect((screen.getByTestId('state-0') as HTMLElement).textContent).toBe('')
   })
 
+  it('拖动中 enabled 变 false（退出排序）会取消拖动，不留残留状态', () => {
+    stubGeometry(5)
+    const { rerender } = render(<Harness count={5} />)
+    const handle = screen.getByTestId('handle-0')
+    fireEvent.pointerDown(handle, { clientY: 50, clientX: 0, button: 0, pointerId: 1 })
+    expect((screen.getByTestId('state-0') as HTMLElement).textContent).toBe('dragging')
+
+    // 退出排序模式：enabled=false
+    rerender(<Harness count={5} enabled={false} />)
+    expect((screen.getByTestId('state-0') as HTMLElement).textContent).toBe('')
+    // 之后再划过手柄也不该出现幽灵占位
+    fireEvent.pointerMove(handle, { clientY: 280, clientX: 0, pointerId: 1 })
+    expect((screen.getByTestId('state-2') as HTMLElement).textContent).toBe('')
+  })
+
+  it('setPointerCapture 不可用时，window 上的兜底 pointerup 仍能收尾（不会永久冻结）', () => {
+    stubGeometry(5)
+    // 模拟不支持/抛错的浏览器
+    Object.defineProperty(Element.prototype, 'setPointerCapture', {
+      configurable: true,
+      writable: true,
+      value: () => {
+        throw new Error('no pointer capture')
+      },
+    })
+    render(<Harness count={5} />)
+    const handle = screen.getByTestId('handle-0')
+    fireEvent.pointerDown(handle, { clientY: 50, clientX: 0, button: 0, pointerId: 1 })
+    expect((screen.getByTestId('state-0') as HTMLElement).textContent).toBe('dragging')
+
+    // 手指/鼠标在手柄外松开：window 上的监听负责复位
+    fireEvent.pointerUp(window, { clientY: 50, clientX: 0, pointerId: 1 })
+    expect((screen.getByTestId('state-0') as HTMLElement).textContent).toBe('')
+  })
+
   it('拖动中给出落点反馈：被拖行标 dragging，目标行给出 before / after 占位', () => {
     stubGeometry(5)
     render(<Harness count={5} />)

@@ -46,21 +46,22 @@ interface UseDragSortOptions {
   onDrop: (from: number, to: number) => void
 }
 
-/** elementFromPoint 反查行下标：行上带 data-drag-row，子元素也能 closest 找到 */
-function indexAtPoint(clientX: number, clientY: number): number | null {
+/**
+ * elementFromPoint 反查落点：行上带 data-drag-row，子元素也能 closest 找到。
+ * 顺手把行元素一起返回，落点的「上半/下半」判定复用同一个元素（少一次查询 + 布局读取）。
+ */
+function rowAtPoint(clientX: number, clientY: number): { index: number; rect: DOMRect } | null {
   const el = document.elementFromPoint(clientX, clientY)
   const row = el instanceof Element ? el.closest('[data-drag-row]') : null
   if (!row) return null
   const raw = row.getAttribute('data-drag-row')
   const index = raw === null ? Number.NaN : Number(raw)
-  return Number.isInteger(index) ? index : null
+  if (!Number.isInteger(index)) return null
+  return { index, rect: row.getBoundingClientRect() }
 }
 
 /** 指针落在该行的上半还是下半 → 插到前面还是后面 */
-function positionInRow(clientY: number, index: number): 'before' | 'after' {
-  const row = document.querySelector(`[data-drag-row="${index}"]`)
-  if (!(row instanceof Element)) return 'before'
-  const rect = row.getBoundingClientRect()
+function positionInRow(clientY: number, rect: DOMRect): 'before' | 'after' {
   return clientY > rect.top + rect.height / 2 ? 'after' : 'before'
 }
 
@@ -72,15 +73,25 @@ export function useDragSort({ enabled, count, onDrop }: UseDragSortOptions): Dra
   })
   const fromIndexRef = useRef<number | null>(null)
 
+  // window 上兜底监听的解绑函数（用 ref 间接引用，避免 cancel 与它互相依赖）
+  const detachWindowEndRef = useRef<(() => void) | null>(null)
+
   const cancel = useCallback(() => {
     fromIndexRef.current = null
+    detachWindowEndRef.current?.()
+    detachWindowEndRef.current = null
     setState({ draggingIndex: null, overIndex: null, overPosition: 'before' })
   }, [])
 
-  // 列表长度变了（增删动作）：进行中的下标已失效，直接取消
+  // 组件卸载时也要解绑，别把监听留在 window 上
+  useEffect(() => cancel, [cancel])
+
+  // 列表长度变了（增删动作）或不再允许拖动（退出排序 / 关闭面板 / 进入编辑）：
+  // 下标和手势都已失效，必须复位。否则残留的 fromIndexRef 会让下次「只是划过手柄」就
+  // 出现幽灵占位线，残留的 draggingIndex 会让某行一直停在拖动态。
   useEffect(() => {
     cancel()
-  }, [count, cancel])
+  }, [count, enabled, cancel])
 
   // Esc 取消拖动：拖动中用户可能想放弃
   useEffect(() => {
@@ -103,21 +114,29 @@ export function useDragSort({ enabled, count, onDrop }: UseDragSortOptions): Dra
       try {
         e.currentTarget.setPointerCapture(e.pointerId)
       } catch {
-        // 个别浏览器在合成事件里会抛；没有捕获也能靠冒泡走完
+        // 捕获失败也没关系：下面 window 上的兜底监听会负责收尾
+      }
+      const finish = () => cancel()
+      window.addEventListener('pointerup', finish)
+      window.addEventListener('pointercancel', finish)
+      detachWindowEndRef.current = () => {
+        window.removeEventListener('pointerup', finish)
+        window.removeEventListener('pointercancel', finish)
       }
     },
-    [enabled],
+    [enabled, cancel],
   )
 
   const onHandlePointerMove = useCallback((e: ReactPointerEvent<HTMLElement>) => {
     if (fromIndexRef.current === null) return
     e.preventDefault()
-    const overIndex = indexAtPoint(e.clientX, e.clientY)
-    if (overIndex === null) {
+    const hit = rowAtPoint(e.clientX, e.clientY)
+    if (!hit) {
       setState((prev) => (prev.overIndex === null ? prev : { ...prev, overIndex: null }))
       return
     }
-    const overPosition = positionInRow(e.clientY, overIndex)
+    const { index: overIndex, rect } = hit
+    const overPosition = positionInRow(e.clientY, rect)
     setState((prev) =>
       prev.overIndex === overIndex && prev.overPosition === overPosition
         ? prev
@@ -133,11 +152,11 @@ export function useDragSort({ enabled, count, onDrop }: UseDragSortOptions): Dra
         setState({ draggingIndex: null, overIndex: null, overPosition: 'before' })
         return
       }
-      const overIndex = indexAtPoint(e.clientX, e.clientY)
+      const hit = rowAtPoint(e.clientX, e.clientY)
       setState({ draggingIndex: null, overIndex: null, overPosition: 'before' })
-      if (overIndex === null) return // 松手在列表外：当作取消
-      const position = positionInRow(e.clientY, overIndex)
-      const to = dropIndex(from, overIndex, position)
+      if (!hit) return // 松手在列表外：当作取消
+      const position = positionInRow(e.clientY, hit.rect)
+      const to = dropIndex(from, hit.index, position)
       if (to !== from) onDrop(from, to)
     },
     [onDrop],

@@ -39,7 +39,7 @@ describe('动作排序模式', () => {
     render(<ActionEditorSheet />)
     await user.click(screen.getByRole('button', { name: '排序' }))
 
-    expect(screen.getByRole('button', { name: '拖动《润色》调整顺序' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /拖动《润色》调整顺序/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: '编辑动作《润色》' })).toBeNull()
     expect(screen.queryByRole('button', { name: '删除动作《润色》' })).toBeNull()
     // 排序模式里也提示了删除暂时不可用
@@ -54,7 +54,7 @@ describe('动作排序模式', () => {
     render(<ActionEditorSheet />)
     await user.click(screen.getByRole('button', { name: '排序' }))
 
-    const handle = screen.getByRole('button', { name: '拖动《改写》调整顺序' })
+    const handle = screen.getByRole('button', { name: /拖动《改写》调整顺序/ })
     handle.focus()
     await user.keyboard('{ArrowUp}')
     expect(labels().slice(0, 3)).toEqual(['改写', '润色', '续写'])
@@ -105,12 +105,28 @@ describe('动作排序模式', () => {
     await user.click(screen.getByRole('button', { name: '排序' }))
 
     // 自定义动作同样有手柄，且能移到最前
-    const mine = screen.getByRole('button', { name: '拖动《客户版》调整顺序' })
+    const mine = screen.getByRole('button', { name: /拖动《客户版》调整顺序/ })
     mine.focus()
     await user.keyboard('{Home}')
     expect(labels()[0]).toBe('客户版')
     // 内置动作的手柄也还在
-    expect(screen.getByRole('button', { name: '拖动《润色》调整顺序' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /拖动《润色》调整顺序/ })).toBeTruthy()
+  })
+
+  it('排序模式中动作降到 1 个时，「完成排序」仍可点（不能把用户卡在排序模式）', async () => {
+    const user = userEvent.setup()
+    render(<ActionEditorSheet />)
+    await user.click(screen.getByRole('button', { name: '排序' }))
+    // 外部把动作删到只剩一个（面板内删除入口在排序模式下是收起的）
+    act(() => {
+      useApp.setState({
+        settings: { ...state().settings, actions: [createAction({ id: 'only', label: '唯一', instruction: 'x' })] },
+      })
+    })
+    const done = screen.getByRole('button', { name: '完成排序' }) as HTMLButtonElement
+    expect(done.disabled).toBe(false)
+    await user.click(done)
+    expect(screen.getByRole('button', { name: '排序' })).toBeTruthy()
   })
 
   it('面板关闭后退出排序模式（下次打开是干净的列表）', async () => {
