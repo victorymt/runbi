@@ -1152,11 +1152,11 @@ const MUTATIONS = [
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
-    name: '提取不会在没有配置时发请求',
-    file: 'src/lib/outline-extract.ts',
+    name: '没有配置时不发请求（提取与检查共用的请求层）',
+    file: 'src/lib/chat-once.ts',
     search: '  if (!normalizeBaseUrl(settings.baseUrl) || !settings.apiKey.trim() || !settings.model.trim()) {',
     replace: '  if (false) {',
-    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
     name: '生成中不允许并发提取大纲',
@@ -1217,7 +1217,7 @@ const MUTATIONS = [
   {
     name: '提取进行中重复点击被挡住',
     file: 'src/store.ts',
-    search: '    if (get().outlineLoading) return false',
+    search: '    if (get().outlineLoading || get().outlineCheckLoading) return false',
     replace: '    // 变异：允许并发提取',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
@@ -1339,13 +1339,7 @@ const MUTATIONS = [
     replace: "    for (const [open, close] of [\n      ['{', '}'],\n    ]) {",
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
-  {
-    name: '超时与主动取消的提示要区分',
-    file: 'src/lib/outline-extract.ts',
-    search: '      if (timedOut) {\n        return {',
-    replace: '      if (false) {\n        return {',
-    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
-  },
+
   {
     name: '大纲面板：正文改过后过期提示会实时更新',
     file: 'src/components/OutlineSheet.tsx',
@@ -1803,8 +1797,8 @@ const MUTATIONS = [
   {
     name: '语义检查：空对象不能当成「一切正常」',
     file: 'src/lib/outline-check.ts',
-    search: '    if (!payload.summary && !payload.issues.length) {',
-    replace: '    if (false) {',
+    search: '  if (!payload.summary && !payload.issues.length) {',
+    replace: '  if (false) {',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -1815,8 +1809,8 @@ const MUTATIONS = [
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
-    name: '语义检查：超时与取消区分',
-    file: 'src/lib/outline-check.ts',
+    name: '共享请求层：超时与取消区分',
+    file: 'src/lib/chat-once.ts',
     search: '      if (timedOut) {',
     replace: '      if (false) {',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
@@ -1838,7 +1832,7 @@ const MUTATIONS = [
   {
     name: 'store：检查并发守卫',
     file: 'src/store.ts',
-    search: '    if (get().outlineCheckLoading) return false',
+    search: '    if (get().outlineCheckLoading || get().outlineLoading) return false',
     replace: '    // 变异：允许并发检查',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
@@ -1910,6 +1904,55 @@ const MUTATIONS = [
     file: 'src/components/OutlineSheet.tsx',
     search: '                          {issue.nodeId && (',
     replace: '                          {true && (',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineCheck.test.tsx'] },
+  },
+  {
+    name: '恢复上一版大纲时检查结论作废',
+    file: 'src/store.ts',
+    search: '      // 换回旧版大纲：检查结论的节点对应关系已失效\n      outlineCheck: null,',
+    replace: '      // 变异：保留旧结论',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
+  },
+  {
+    name: '清空大纲时检查结论作废',
+    file: 'src/store.ts',
+    search: "    set({ outline: { ...emptyOutline(), previous }, outlineCheck: null, outlineCheckDismissed: [] })",
+    replace: '    set({ outline: { ...emptyOutline(), previous } })',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
+  },
+  {
+    name: '切标签时检查结论作废',
+    file: 'src/store.ts',
+    search: '    // 检查结果是「当次大纲 + 当次正文」的结论，跨标签切换一律丢弃，不随 parked 带走\n    outlineCheck: null,',
+    replace: '    // 变异：结论跟着 parked 带走',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
+  },
+  {
+    name: '提取在途时不允许检查（避免基于旧大纲）',
+    file: 'src/store.ts',
+    search: '    if (get().outlineCheckLoading || get().outlineLoading) return false',
+    replace: '    if (get().outlineCheckLoading) return false',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
+  },
+  {
+    name: '写进要点是幂等的（同一条不叠加）',
+    file: 'src/store.ts',
+    search: "    if (node.note && node.note.split('\\n').includes(line)) {",
+    replace: '    if (false) {',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
+  },
+  {
+    name: '问题都被忽略时文案不说成「没发现偏离」',
+    file: 'src/components/OutlineSheet.tsx',
+    search: "  if (check.issues.length > 0) return '本轮发现的问题都已忽略。'",
+    replace: "  if (check.issues.length > 0) return '没有发现明显偏离。'",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineCheck.test.tsx'] },
+  },
+  {
+    name: '写进要点后按钮变成「已写入」',
+    file: 'src/components/OutlineSheet.tsx',
+    search: "                              disabled={readOnly || appliedIssues.includes(issue.id)}",
+    replace: '                              disabled={readOnly}',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineCheck.test.tsx'] },
   },
 ]

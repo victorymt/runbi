@@ -541,6 +541,60 @@ describe('大纲 store（阶段一）', () => {
     fetchSpy.mockRestore()
   })
 
+  it('语义检查：切标签会丢弃结论（不跟着 parked 带走）', async () => {
+    const a = docWith(['A 段'], '文档 A')
+    const b = docWith(['B 段'], '文档 B')
+    await saveDoc(a)
+    await saveDoc(b)
+    seedState({ settings: { ...DEFAULT_SETTINGS, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' } })
+    await state().openDoc(a.id)
+    seedOutline(a, [node('A 章', 1, [a.paragraphs[0].id])])
+    await state().openDoc(b.id)
+    state().switchTab(a.id)
+    seedOutline(a, [node('A 章', 1, [a.paragraphs[0].id])])
+    useApp.setState({
+      outlineCheck: { summary: 'A 的结论', issues: [], docSig: '', outlineSig: '', at: 1 },
+    })
+
+    state().switchTab(b.id)
+    expect(state().outlineCheck).toBeNull()
+  })
+
+  it('语义检查：提取在途时不允许检查，避免基于旧大纲发起', async () => {
+    const doc = docWith(['甲段'])
+    seedState({
+      doc,
+      activeParagraphId: doc.paragraphs[0].id,
+      settings: { ...DEFAULT_SETTINGS, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' },
+    })
+    seedOutline(doc, [node('第一章', 1, [doc.paragraphs[0].id])])
+    useApp.setState({ outlineLoading: true })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    expect(await state().checkOutlineDeviation()).toBe(false)
+    expect(fetchSpy).not.toHaveBeenCalled()
+    fetchSpy.mockRestore()
+  })
+
+  it('写进要点是幂等的：同一条建议重复写不会叠加', () => {
+    const doc = docWith(['甲段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    seedOutline(doc, [node('第一章', 1, [doc.paragraphs[0].id])])
+    useApp.setState({
+      outlineCheck: {
+        summary: '',
+        issues: [{ id: 'i-0', nodeId: 'n-第一章', nodeTitle: '第一章', severity: 'major', detail: '偏了' }],
+        docSig: '',
+        outlineSig: '',
+        at: 1,
+      },
+    })
+    state().applyOutlineIssueToNote('i-0')
+    const once = state().outline.nodes[0].note ?? ''
+    state().applyOutlineIssueToNote('i-0')
+    expect(state().outline.nodes[0].note).toBe(once)
+    expect(state().toasts.some((t) => t.text.includes('已经写进要点'))).toBe(true)
+  })
+
   it('语义检查：失败时保留上一次结果，只 toast 原因', async () => {
     const doc = docWith(['甲段'])
     seedState({

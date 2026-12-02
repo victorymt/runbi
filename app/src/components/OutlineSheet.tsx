@@ -12,6 +12,7 @@ import {
 } from '../lib/outline'
 import type { OutlineNode } from '../types'
 import { deviatingNodeIds } from '../lib/outline-check'
+import type { OutlineCheckIssue, OutlineCheckResult } from '../types'
 import { Sheet } from './Sheet'
 import { useDragSort } from './useDragSort'
 
@@ -25,6 +26,23 @@ import { useDragSort } from './useDragSort'
  * - 草稿态（AI 刚提取、用户还没碰）不标正文，面板里明确提示「编辑任一节点即视为采纳」。
  * - 阶段三才做层级升降与拖拽排序，这里只把「增 / 删 / 改 + 采纳 + 恢复上一版」做扎实。
  */
+/** 严重度 → 文案与样式：只在这里定义一次，扩展取值不会静默降级 */
+function severityMeta(severity: OutlineCheckIssue['severity']): { label: string; tone: string } {
+  // 修饰类要和节点徽标（outline-tag--deviate）区分开：两者视觉一样，但选择器不能撞
+  return severity === 'major' ? { label: '明显跑偏', tone: 'outline-tag--major' } : { label: '略有出入', tone: '' }
+}
+
+/**
+ * 结果块的总体文案。三种「没问题」要分开说：
+ * 真的没发现问题 / 本轮问题都被忽略了 —— 后者说成「没有发现明显偏离」会自相矛盾。
+ */
+function checkSummaryText(check: OutlineCheckResult, visible: OutlineCheckIssue[]): string {
+  if (check.summary) return check.summary
+  if (visible.length > 0) return '发现下面这些地方可能偏离了大纲。'
+  if (check.issues.length > 0) return '本轮发现的问题都已忽略。'
+  return '没有发现明显偏离。'
+}
+
 export function OutlineSheet() {
   const sheet = useApp((s) => s.sheet)
   const doc = useApp((s) => s.doc)
@@ -50,6 +68,8 @@ export function OutlineSheet() {
   const dismissAll = useApp((s) => s.dismissAllOutlineIssues)
   const applyIssueToNote = useApp((s) => s.applyOutlineIssueToNote)
   const isCheckStale = useApp((s) => s.isOutlineCheckStale)
+  /** 已写进要点的结论 id：避免连点重复追加 */
+  const [appliedIssues, setAppliedIssues] = useState<string[]>([])
 
   /** 正在编辑的节点 id（行内输入） */
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -71,6 +91,12 @@ export function OutlineSheet() {
     [check, dismissed],
   )
   const deviateIds = useMemo(() => deviatingNodeIds(check?.issues ?? [], dismissed), [check, dismissed])
+  // 面板关闭时 Sheet 不卸载子节点，而本组件订阅了整个 doc：正文每敲一个字都会重渲染。
+  // 不过期判断会做一次全篇指纹扫描，所以用 open 短路 + 记忆化（与 outdated 同一处理）。
+  const checkStale = useMemo(
+    () => (open && check ? isCheckStale() : false),
+    [open, check, doc, outline, isCheckStale],
+  )
   // 同级内拖拽：只在面板打开、非只读、且整份大纲不止一个条目时启用
   const drag = useDragSort({
     enabled: open && !readOnly && nodes.length > 1,
@@ -259,9 +285,7 @@ export function OutlineSheet() {
               </>
             ) : (
               <>
-                <p className="note-block-text">
-                  {check.summary || (visibleIssues.length ? '发现下面这些地方可能偏离了大纲。' : '没有发现明显偏离。')}
-                </p>
+                <p className="note-block-text">{checkSummaryText(check, visibleIssues)}</p>
                 {check.covered && check.covered.used < check.covered.total && (
                   <p className="field-hint">
                     正文较长，只检查了前 {check.covered.used}/{check.covered.total} 段
@@ -273,9 +297,10 @@ export function OutlineSheet() {
                       <li key={issue.id} className="check-issue">
                         <div className="check-issue-head">
                           <span className="check-issue-node">{issue.nodeTitle || '整体'}</span>
-                          <span className={issue.severity === 'major' ? 'check-tag check-tag--major' : 'check-tag'}>
-                            {issue.severity === 'major' ? '明显跑偏' : '略有出入'}
-                          </span>
+                          {(() => {
+                            const meta = severityMeta(issue.severity)
+                            return <span className={`outline-tag ${meta.tone}`.trim()}>{meta.label}</span>
+                          })()}
                         </div>
                         <p className="check-issue-text">{issue.detail}</p>
                         <div className="row">
@@ -283,11 +308,14 @@ export function OutlineSheet() {
                             <button
                               type="button"
                               className="btn btn--sm"
-                              onClick={() => applyIssueToNote(issue.id)}
-                              disabled={readOnly}
+                              onClick={() => {
+                                applyIssueToNote(issue.id)
+                                setAppliedIssues((prev) => (prev.includes(issue.id) ? prev : [...prev, issue.id]))
+                              }}
+                              disabled={readOnly || appliedIssues.includes(issue.id)}
                               title="把这条建议追加到该条目的要点里"
                             >
-                              写进要点
+                              {appliedIssues.includes(issue.id) ? '已写入' : '写进要点'}
                             </button>
                           )}
                           <button type="button" className="btn btn--sm" onClick={() => dismissIssue(issue.id)}>
@@ -298,12 +326,12 @@ export function OutlineSheet() {
                     ))}
                   </ul>
                 )}
-                {isCheckStale() && (
+                {checkStale && (
                   <p className="field-hint">大纲或正文在检查后改过，这条结论可能已经过期。</p>
                 )}
                 <div className="row">
                   <button type="button" className="btn btn--sm" onClick={() => void runCheck()} disabled={readOnly}>
-                    {visibleIssues.length || isCheckStale() ? '重新检查' : '再检查一次'}
+                    {visibleIssues.length > 0 || checkStale ? '重新检查' : '再检查一次'}
                   </button>
                   {visibleIssues.length > 1 && (
                     <button type="button" className="btn btn--sm" onClick={dismissAll}>

@@ -49,7 +49,7 @@ import {
   updateNode,
 } from './lib/outline'
 import { extractOutline } from './lib/outline-extract'
-import { checkOutlineDeviation as runOutlineCheck, deviatingNodeIds } from './lib/outline-check'
+import { checkOutlineDeviation as runOutlineCheck } from './lib/outline-check'
 import {
   CARD_LABEL_MAX,
   CARD_TEXT_MAX,
@@ -1133,8 +1133,9 @@ export const useApp = create<AppState>((set, get) => ({
       get().toast('等当前生成结束再检查', 'error')
       return false
     }
-    // 并发守卫：一次检查最长 60s，连点会打出多个请求且后到的覆盖先到的
-    if (get().outlineCheckLoading) return false
+    // 并发守卫：一次检查最长 60s，连点会打出多个请求且后到的覆盖先到的。
+    // 提取在途时同样不允许检查：否则检查基于旧大纲发起，提取落地后结论与面板对不上
+    if (get().outlineCheckLoading || get().outlineLoading) return false
 
     const startedDocId = doc.id
     // 指纹在请求前就固定下来：之后用户改大纲/正文，结果会被标成过期而不是悄悄失准
@@ -1212,8 +1213,13 @@ export const useApp = create<AppState>((set, get) => ({
       get().toast('这条对应的条目已经不存在了', 'error')
       return
     }
-    // 追加而不是覆盖：用户可能自己写过要点；同一节点多次写入会累积，之后仍可编辑
     const line = `（检查建议）${issue.detail}`
+    // 同一条建议重复点击不该重复追加：note 有长度上限，重复文案会把真正的内容挤掉
+    if (node.note && node.note.split('\n').includes(line)) {
+      get().toast('这条建议已经写进要点了', 'info')
+      return
+    }
+    // 追加而不是覆盖：用户可能自己写过要点
     const merged = node.note ? `${node.note}\n${line}` : line
     const clipped = Array.from(merged).slice(0, OUTLINE_NOTE_MAX).join('')
     if (clipped.length < merged.length) get().toast(`要点已截断到 ${OUTLINE_NOTE_MAX} 字`, 'info')
@@ -1322,8 +1328,9 @@ export const useApp = create<AppState>((set, get) => ({
       get().toast('等当前生成结束再提取大纲', 'error')
       return false
     }
-    // 并发守卫：一次提取最长 60s，快速连点会打出多个请求且后到的覆盖先到的
-    if (get().outlineLoading) return false
+    // 并发守卫：一次提取最长 60s，快速连点会打出多个请求且后到的覆盖先到的。
+    // 检查在途时也不允许提取：检查结果基于旧大纲，新大纲落地后结论就对不上了
+    if (get().outlineLoading || get().outlineCheckLoading) return false
     set({ outlineLoading: true })
     // 记下发起时的文档：await 期间用户可能切标签，A 的结果不能写进 B
     const startedDocId = doc.id

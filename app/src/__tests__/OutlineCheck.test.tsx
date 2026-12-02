@@ -181,6 +181,28 @@ describe('语义偏离检查（UI）', () => {
     expect(screen.getByText('写成了心理活动')).toBeTruthy()
   })
 
+  it('问题都被忽略时文案说「都已忽略」，不能说成「没发现偏离」', async () => {
+    const user = userEvent.setup()
+    openPanel([node('第一章'), node('第二章')])
+    plantCheck({ summary: '' })
+    render(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '全部忽略' }))
+    expect(screen.getByText('本轮发现的问题都已忽略。')).toBeTruthy()
+    expect(screen.queryByText(/没有发现明显偏离/)).toBeNull()
+  })
+
+  it('「写进要点」点过之后按钮变成「已写入」并禁用', async () => {
+    const user = userEvent.setup()
+    openPanel([node('第一章'), node('第二章')])
+    plantCheck()
+    render(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '写进要点' }))
+    const btn = screen.getByRole('button', { name: '已写入' }) as HTMLButtonElement
+    expect(btn.disabled).toBe(true)
+  })
+
   it('结果为空问题时显示「没有发现明显偏离」', () => {
     openPanel([node('第一章')])
     plantCheck({ summary: '', issues: [] })

@@ -63,15 +63,21 @@ function buildOutlineReply(payload) {
  */
 function buildCheckReply(payload) {
   const user = (payload.messages || []).find((m) => m.role === 'user')?.content || ''
-  const nums = [...user.matchAll(/#(\d+)\s/g)].map((m) => Number(m[1]))
+  // 只在【大纲】区块里数编号：正文里若出现 "#1 " 之类的文本（markdown 标题、编号列表）
+  // 会把目标挤偏，联调时会误以为是映射实现错了
+  const outlineBlock = user.split('【正文】')[0]
+  const nums = [...outlineBlock.matchAll(/#(\d+)\s/g)].map((m) => Number(m[1]))
   const target = nums.length >= 2 ? nums[1] : 0
+  // target 为 0 是整体问题，措辞不能说「这一节」，否则 UI 上「整体」配「第二节」自相矛盾
   return JSON.stringify({
-    summary: '（mock）整体与大纲一致，第二节略有出入。',
+    summary: target ? '（mock）整体与大纲一致，第二条略有出入。' : '（mock）整体与大纲略有出入。',
     issues: [
       {
         node: target,
         severity: 'major',
-        detail: '（mock）这一节写成了心理活动，而大纲约定的是场景与价钱。',
+        detail: target
+          ? '（mock）这一条写成了心理活动，而大纲约定的是场景与价钱。'
+          : '（mock）整体节奏偏慢，但大纲要求的是快节奏推进。',
       },
     ],
   })

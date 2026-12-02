@@ -9,7 +9,7 @@
 // ============================================================
 
 import type { AiErrorInfo, AiSettings, ChatMessage, OutlineNode, Paragraph } from '../types.ts'
-import { chatCompletionsUrl, classifyHttpError, normalizeBaseUrl } from './ai.ts'
+import { requestChatOnce } from './chat-once.ts'
 import { parseModelJson } from './model-json.ts'
 import { normalizeOutlineNodes, OUTLINE_MAX_NODES } from './outline.ts'
 
@@ -142,93 +142,32 @@ export async function extractOutline(opts: ExtractOutlineOptions): Promise<Extra
   if (!paragraphs.length || paragraphs.every((p) => !(p.text ?? '').trim())) {
     return { ok: false, error: { kind: 'unknown', message: '正文还是空的，先写几段再提取。' } }
   }
-  if (!normalizeBaseUrl(settings.baseUrl) || !settings.apiKey.trim() || !settings.model.trim()) {
-    return { ok: false, error: { kind: 'unknown', message: '还没有配置 AI 接口，先去设置里填地址和 Key。' } }
-  }
-
   const { used, truncated } = fitParagraphs(paragraphs)
   const covered = { used: used.length, total: paragraphs.length }
   const messages = buildOutlineMessages(used)
 
-  const controller = new AbortController()
-  // 区分「超时」和「用户主动取消」：都走 AbortError，但提示语完全不同
-  let timedOut = false
-  const timer = setTimeout(() => {
-    timedOut = true
-    controller.abort()
-  }, opts.timeoutMs ?? OUTLINE_TIMEOUT_MS)
-  // 外部取消（用户关面板 / 切文档）也要能中断。
-  // 注意要检查 aborted：已经取消过的 signal 不会再触发 abort 事件，
-  // 只挂监听会让请求照常发出、白烧一次额度
-  const onAbort = () => controller.abort()
-  if (opts.signal?.aborted) controller.abort()
-  else opts.signal?.addEventListener('abort', onAbort, { once: true })
-
-  try {
-    const res = await fetch(chatCompletionsUrl(settings.baseUrl), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${settings.apiKey.trim()}` },
-      body: JSON.stringify({
-        model: settings.model.trim(),
-        messages,
-        stream: false,
-        temperature: 0.2,
-      }),
-      signal: controller.signal,
-    })
-    const body = await res.text()
-    if (!res.ok) return { ok: false, error: classifyHttpError(res.status, body), covered, truncated }
-
-    let content = ''
-    try {
-      const json = JSON.parse(body) as {
-        choices?: { message?: { content?: unknown }; text?: unknown }[]
-      }
-      const first = json.choices?.[0]
-      if (typeof first?.message?.content === 'string') content = first.message.content
-      else if (typeof first?.text === 'string') content = first.text
-    } catch {
-      return { ok: false, error: { kind: 'parse', message: '返回的不是 OpenAI 兼容格式，检查 baseURL。', detail: body.slice(0, 400) } }
-    }
-
-    const parsed = parseModelJson(content)
-    if (!parsed) {
-      return {
-        ok: false,
-        error: { kind: 'parse', message: '模型没有返回可解析的大纲，重试一次或换一个模型。', detail: content.slice(0, 400) },
-        covered,
-        truncated,
-      }
-    }
-    const nodes = nodesFromModelJson(parsed, used)
-    if (!nodes.length) {
-      return { ok: false, error: { kind: 'parse', message: '没能从这段正文里识别出结构，可以先手动加几条。' }, covered, truncated }
-    }
-    return { ok: true, nodes, covered, truncated }
-  } catch (e) {
-    if (e instanceof DOMException && e.name === 'AbortError') {
-      if (timedOut) {
-        return {
-          ok: false,
-          error: {
-            kind: 'network',
-            message: `提取超时（${Math.round((opts.timeoutMs ?? OUTLINE_TIMEOUT_MS) / 1000)} 秒），重试一次或换个更快的模型。`,
-          },
-          covered,
-          truncated,
-        }
-      }
-      return { ok: false, error: { kind: 'aborted', message: '提取被取消了。' }, covered, truncated }
-    }
-    const raw = e instanceof Error ? e.message : String(e)
+  const res = await requestChatOnce({
+    settings,
+    messages,
+    temperature: 0.2,
+    timeoutMs: opts.timeoutMs ?? OUTLINE_TIMEOUT_MS,
+    label: '提取',
+    signal: opts.signal,
+  })
+  if (!res.ok) return { ok: false, error: res.error, covered, truncated }
+  const content = res.content ?? ''
+  const parsed = parseModelJson(content)
+  if (!parsed) {
     return {
       ok: false,
-      error: { kind: 'network', message: '网络不通，检查接口地址和网络。', detail: raw.slice(0, 400) },
+      error: { kind: 'parse', message: '模型没有返回可解析的大纲，重试一次或换一个模型。', detail: content.slice(0, 400) },
       covered,
       truncated,
     }
-  } finally {
-    clearTimeout(timer)
-    opts.signal?.removeEventListener('abort', onAbort)
   }
+  const nodes = nodesFromModelJson(parsed, used)
+  if (!nodes.length) {
+    return { ok: false, error: { kind: 'parse', message: '没能从这段正文里识别出结构，可以先手动加几条。' }, covered, truncated }
+  }
+  return { ok: true, nodes, covered, truncated }
 }
