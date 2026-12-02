@@ -1,0 +1,345 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useApp } from '../store'
+import { countWithDescendants, isOutlineStale, nodeSyncState, OUTLINE_MAX_LEVEL } from '../lib/outline'
+import type { OutlineNode } from '../types'
+import { Sheet } from './Sheet'
+
+/**
+ * 大纲面板（阶段二：展示 + 行内编辑 + 增删节点）。
+ *
+ * 设计取舍（详见 01-大纲功能需求.md）：
+ * - 复用 Sheet，与上下文面板同构，手机端不再叠一层。
+ * - 编辑一律**行内**进行，不弹二次对话框：改标题、改要点都是就地输入。
+ * - 层级用左缩进 + mono 编号表达，视觉跟随 Editorial 规范（衬线标题 + 发丝线）。
+ * - 草稿态（AI 刚提取、用户还没碰）不标正文，面板里明确提示「编辑任一节点即视为采纳」。
+ * - 阶段三才做层级升降与拖拽排序，这里只把「增 / 删 / 改 + 采纳 + 恢复上一版」做扎实。
+ */
+export function OutlineSheet() {
+  const sheet = useApp((s) => s.sheet)
+  const doc = useApp((s) => s.doc)
+  const outline = useApp((s) => s.outline)
+  const loading = useApp((s) => s.outlineLoading)
+  const readOnly = useApp((s) => s.readOnly)
+  const closeSheet = useApp((s) => s.closeSheet)
+  const extract = useApp((s) => s.extractDocOutline)
+  const adopt = useApp((s) => s.adoptOutline)
+  const addNode = useApp((s) => s.addOutlineNode)
+  const removeNodeAction = useApp((s) => s.removeOutlineNode)
+  const updateNodeAction = useApp((s) => s.updateOutlineNode)
+  const restorePrevious = useApp((s) => s.restoreOutlinePrevious)
+  const clearOutline = useApp((s) => s.clearOutline)
+
+  /** 正在编辑的节点 id（行内输入） */
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [draftTitle, setDraftTitle] = useState('')
+  /** 展开要点编辑的节点 id */
+  const [noteId, setNoteId] = useState<string | null>(null)
+  const [draftNote, setDraftNote] = useState('')
+  /** 刚新增的节点：渲染后自动聚焦 */
+  const [justAdded, setJustAdded] = useState<string | null>(null)
+
+  const editingRef = useRef<HTMLInputElement | null>(null)
+  const noteRef = useRef<HTMLTextAreaElement | null>(null)
+
+  const open = sheet === 'outline'
+  const nodes = outline.nodes
+  // 直接算而不是调 store 的 isOutlineOutdated()：后者是普通函数，组件不会因正文变化重渲染，
+  // 过期提示会一直停在打开面板那一刻的状态
+  const outdated = useMemo(
+    () => (doc ? isOutlineStale(outline, doc.paragraphs) : false),
+    [doc, outline],
+  )
+
+  // 关闭时清掉临时编辑态，下次打开是干净的面板
+  useEffect(() => {
+    if (open) return
+    setEditingId(null)
+    setNoteId(null)
+    setJustAdded(null)
+  }, [open])
+
+  // 新增节点后自动进入编辑并聚焦：少一次点击
+  useEffect(() => {
+    if (!justAdded) return
+    const node = nodes.find((n) => n.id === justAdded)
+    if (!node) {
+      setJustAdded(null)
+      return
+    }
+    setEditingId(justAdded)
+    setDraftTitle(node.title)
+    setJustAdded(null)
+  }, [justAdded, nodes])
+
+  useEffect(() => {
+    if (editingId && editingRef.current) {
+      editingRef.current.focus()
+      editingRef.current.select()
+    }
+  }, [editingId])
+
+  useEffect(() => {
+    if (noteId && noteRef.current) noteRef.current.focus()
+  }, [noteId])
+
+  function startEdit(node: OutlineNode) {
+    if (readOnly) return
+    setEditingId(node.id)
+    setDraftTitle(node.title)
+  }
+
+  function commitTitle(node: OutlineNode) {
+    const next = draftTitle.trim()
+    setEditingId(null)
+    // 空标题不接受（标题是大纲唯一的必需内容），store 里同样会拒绝
+    if (!next || next === node.title) return
+    updateNodeAction(node.id, { title: next })
+  }
+
+  function startNote(node: OutlineNode) {
+    if (readOnly) return
+    setNoteId(node.id)
+    setDraftNote(node.note ?? '')
+  }
+
+  function commitNote(node: OutlineNode) {
+    setNoteId(null)
+    const next = draftNote.trim()
+    if (next === (node.note ?? '')) return
+    updateNodeAction(node.id, { note: next })
+  }
+
+  function handleRemove(node: OutlineNode) {
+    const count = countWithDescendants(nodes, node.id)
+    const tip = count > 1 ? `删除「${node.title}」连同 ${count - 1} 个子条目？\n正文不会被改动。` : `删除「${node.title}」？\n正文不会被改动。`
+    if (!window.confirm(tip)) return
+    removeNodeAction(node.id)
+  }
+
+  function handleClear() {
+    if (!window.confirm('清空整份大纲？\n正文不会被改动，清空后可以用「恢复上一版」找回来。')) return
+    clearOutline()
+  }
+
+  const canExtract = Boolean(doc) && !loading && !readOnly
+  const emptyDoc = !doc || doc.paragraphs.every((p) => !p.text.trim())
+
+  return (
+    <Sheet
+      open={open}
+      title="大纲"
+      onClose={closeSheet}
+      foot={
+        <>
+          <button
+            type="button"
+            className="btn btn--primary btn--block"
+            onClick={() => void extract()}
+            disabled={!canExtract || emptyDoc}
+            title={emptyDoc ? '正文还是空的，先写几段再提取' : readOnly ? '只读模式下不能提取' : undefined}
+          >
+            {loading ? (
+              <>
+                <span className="spinner" /> 提取中
+              </>
+            ) : nodes.length ? (
+              '按正文重新提取'
+            ) : (
+              '从当前正文提取大纲'
+            )}
+          </button>
+          <button type="button" className="btn btn--block" onClick={closeSheet}>
+            完成
+          </button>
+        </>
+      }
+    >
+      <div className="card-list">
+        {/* 状态提示：草稿 / 过期 / 已采纳，三者互斥且只在有内容时显示 */}
+        {nodes.length > 0 && !outline.adopted && (
+          <div className="note-block">
+            <p className="kicker">草稿</p>
+            <p className="note-block-text">
+              这是根据当前正文提取的大纲。编辑任一节点即视为采纳，采纳后才会用来自检正文。
+            </p>
+            <button type="button" className="btn btn--sm" onClick={adopt} disabled={readOnly}>
+              采纳这份大纲
+            </button>
+          </div>
+        )}
+
+        {nodes.length > 0 && outline.adopted && outdated && (
+          <div className="note-block">
+            <p className="kicker">正文已修改</p>
+            <p className="note-block-text">
+              提取之后正文变过，这份大纲可能已经过期。可以重新提取，也可以继续按它自检。
+            </p>
+          </div>
+        )}
+
+        {nodes.length === 0 ? (
+          <div className="empty">
+            <div className="empty-title">还没有大纲</div>
+            <div className="empty-hint">
+              点下面的按钮，从当前正文提取一份结构化大纲。
+              <br />
+              提取结果先是草稿，你可以改名、补要点、删改条目，采纳后再用来自检正文。
+            </div>
+          </div>
+        ) : (
+          <ul className="outline-list">
+            {nodes.map((node, index) => {
+              const state = nodeSyncState(node, outline)
+              return (
+                <li
+                  key={node.id}
+                  className="outline-row"
+                  style={{ paddingLeft: `${(node.level - 1) * 18}px` }}
+                  data-level={node.level}
+                >
+                  <span className="outline-no" aria-hidden="true">
+                    {index + 1}
+                  </span>
+                  <div className="outline-main">
+                    {editingId === node.id ? (
+                      <input
+                        ref={editingRef}
+                        className="input outline-title-input"
+                        aria-label={`编辑「${node.title}」的标题`}
+                        value={draftTitle}
+                        onChange={(e) => setDraftTitle(e.target.value)}
+                        onBlur={() => commitTitle(node)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            commitTitle(node)
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault()
+                            setEditingId(null)
+                          }
+                        }}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        className="outline-title"
+                        aria-label={`编辑「${node.title}」`}
+                        onClick={() => startEdit(node)}
+                        disabled={readOnly}
+                      >
+                        {node.title}
+                      </button>
+                    )}
+
+                    {noteId === node.id ? (
+                      <div className="outline-note-edit">
+                        <textarea
+                          ref={noteRef}
+                          className="textarea"
+                          rows={2}
+                          aria-label={`编辑「${node.title}」的要点`}
+                          value={draftNote}
+                          placeholder="这一节要写什么 / 有什么要求（可选）"
+                          onChange={(e) => setDraftNote(e.target.value)}
+                          onBlur={() => commitNote(node)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.preventDefault()
+                              setNoteId(null)
+                            }
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      node.note && <p className="outline-note">{node.note}</p>
+                    )}
+
+                    <div className="outline-meta">
+                      {state === 'unwritten' && <span className="outline-tag">尚无正文</span>}
+                      {state === 'stale' && <span className="outline-tag outline-tag--stale">待同步</span>}
+                      <span className="outline-count">{node.paragraphIds.length} 段</span>
+                    </div>
+                  </div>
+
+                  <div className="outline-tools">
+                    <button
+                      type="button"
+                      className="card-tool"
+                      aria-label={`给「${node.title}」加要点`}
+                      title="要点"
+                      onClick={() => startNote(node)}
+                      disabled={readOnly || noteId === node.id}
+                    >
+                      ✎
+                    </button>
+                    <button
+                      type="button"
+                      className="card-tool"
+                      aria-label={`在「${node.title}」后加一条`}
+                      title="在它后面加一条"
+                      onClick={() => {
+                        const id = addNode(index)
+                        if (id) setJustAdded(id)
+                      }}
+                      disabled={readOnly}
+                    >
+                      ＋
+                    </button>
+                    <button
+                      type="button"
+                      className="chip-x"
+                      aria-label={`删除「${node.title}」`}
+                      onClick={() => handleRemove(node)}
+                      disabled={readOnly}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+
+        {nodes.length > 0 && (
+          <div className="row row--between">
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={() => {
+                const id = addNode()
+                if (id) setJustAdded(id)
+              }}
+              disabled={readOnly}
+            >
+              ＋ 添加条目
+            </button>
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={restorePrevious}
+              disabled={readOnly || !outline.previous}
+              title={outline.previous ? '恢复重新提取 / 清空之前的那一版' : '没有可恢复的上一版'}
+            >
+              恢复上一版
+            </button>
+            <button type="button" className="btn btn--sm" onClick={handleClear} disabled={readOnly}>
+              清空
+            </button>
+          </div>
+        )}
+
+        {nodes.length > 0 && (
+          <div className="card card--muted">
+            <div className="card-list">
+              <div className="field-hint">
+                层级上限 {OUTLINE_MAX_LEVEL} 级（章 / 节 / 条）；删除条目不会改动正文。
+                点标题可以就地改名，点 ✎ 补一句要点。
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </Sheet>
+  )
+}

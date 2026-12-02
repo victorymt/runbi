@@ -180,6 +180,20 @@ export function Editor(): JSX.Element {
                   className="menu-item"
                   onClick={() => {
                     closeMenu()
+                    openSheet('outline')
+                  }}
+                >
+                  大纲
+                </button>
+                <button
+                  ref={(el) => {
+                    menuItemRefs.current[1] = el
+                  }}
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  onClick={() => {
+                    closeMenu()
                     openSheet('context')
                   }}
                 >
@@ -187,7 +201,7 @@ export function Editor(): JSX.Element {
                 </button>
                 <button
                   ref={(el) => {
-                    menuItemRefs.current[1] = el
+                    menuItemRefs.current[2] = el
                   }}
                   type="button"
                   role="menuitemcheckbox"
@@ -207,7 +221,7 @@ export function Editor(): JSX.Element {
                 </button>
                 <button
                   ref={(el) => {
-                    menuItemRefs.current[2] = el
+                    menuItemRefs.current[3] = el
                   }}
                   type="button"
                   role="menuitem"

@@ -1,0 +1,296 @@
+// ============================================================
+// 大纲面板的交互契约（阶段二）：空态 / 提取 / 行内改名 / 补要点 / 增删 / 采纳 / 恢复上一版 / 只读。
+// 纯逻辑在 test-lib.mjs，store 行为在 outline.test.ts；这里只测「用户点的东西真的接上了」。
+// ============================================================
+
+import { act, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { OutlineSheet } from '../components/OutlineSheet'
+import { emptyOutline, sourceSignature } from '../lib/outline'
+import { useApp } from '../store'
+import type { Doc, OutlineNode } from '../types'
+import { makeParagraph } from '../lib/paragraphs'
+import { makeDoc, seedState } from './helpers'
+
+const state = () => useApp.getState()
+const labels = () => state().outline.nodes.map((n) => n.title)
+
+function docWith(texts: string[], title = '大纲面板测试'): Doc {
+  const base = makeDoc(texts[0] ?? '')
+  return { ...base, title, paragraphs: texts.map((t) => makeParagraph(t)) }
+}
+
+const node = (title: string, level = 1, paragraphIds: string[] = []): OutlineNode => ({
+  id: `n-${title}`,
+  title,
+  level,
+  paragraphIds,
+})
+
+/** 种一份大纲并打开面板 */
+function openPanel(nodes: OutlineNode[], opts: { adopted?: boolean; previous?: boolean } = {}): Doc {
+  const doc = docWith(['第一段', '第二段'])
+  seedState({ doc, activeParagraphId: doc.paragraphs[0].id, sheet: 'outline' })
+  useApp.setState({
+    outline: {
+      version: 1,
+      nodes,
+      sourceSig: sourceSignature(doc.paragraphs),
+      extractedAt: Date.now(),
+      adopted: opts.adopted ?? true,
+      previous: opts.previous
+        ? { nodes: [node('更早的一版')], sourceSig: '', extractedAt: 1, adopted: true }
+        : undefined,
+    },
+  })
+  return doc
+}
+
+describe('大纲面板（阶段二）', () => {
+  beforeEach(() => {
+    seedState()
+  })
+
+  it('空态显示提取入口和说明', () => {
+    seedState({ doc: docWith(['第一段']), sheet: 'outline' })
+    render(<OutlineSheet />)
+    expect(screen.getByRole('dialog', { name: '大纲' })).toBeTruthy()
+    expect(screen.getByText('还没有大纲')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '从当前正文提取大纲' })).toBeTruthy()
+  })
+
+  it('空正文时提取按钮禁用并说明原因', () => {
+    seedState({ doc: docWith(['   ']), sheet: 'outline' })
+    render(<OutlineSheet />)
+    const btn = screen.getByRole('button', { name: '从当前正文提取大纲' }) as HTMLButtonElement
+    expect(btn.disabled).toBe(true)
+    expect(btn.title).toContain('正文还是空的')
+  })
+
+  it('草稿态显示采纳入口，采纳后提示消失', async () => {
+    const user = userEvent.setup()
+    openPanel([node('第一章'), node('第二章')], { adopted: false })
+    render(<OutlineSheet />)
+
+    expect(screen.getByText('草稿')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: '采纳这份大纲' }))
+    expect(state().outline.adopted).toBe(true)
+    expect(screen.queryByText('草稿')).toBeNull()
+  })
+
+  it('点标题就地改名，回车提交', async () => {
+    const user = userEvent.setup()
+    openPanel([node('第一章'), node('第二章')])
+    render(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '编辑「第一章」' }))
+    const input = screen.getByLabelText('编辑「第一章」的标题') as HTMLInputElement
+    expect(input.value).toBe('第一章')
+    await user.clear(input)
+    await user.type(input, '开篇{Enter}')
+
+    expect(labels()).toEqual(['开篇', '第二章'])
+    // 提交后回到展示态
+    expect(screen.queryByLabelText('编辑「第一章」的标题')).toBeNull()
+  })
+
+  it('改名按 Esc 取消，不写入 store', async () => {
+    const user = userEvent.setup()
+    openPanel([node('第一章')])
+    render(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '编辑「第一章」' }))
+    const input = screen.getByLabelText('编辑「第一章」的标题') as HTMLInputElement
+    await user.clear(input)
+    await user.type(input, '不该保存{Escape}')
+
+    expect(labels()).toEqual(['第一章'])
+  })
+
+  it('标题改成空白时拒绝提交（标题是大纲的唯一必需内容）', async () => {
+    const user = userEvent.setup()
+    openPanel([node('第一章')])
+    render(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '编辑「第一章」' }))
+    const input = screen.getByLabelText('编辑「第一章」的标题') as HTMLInputElement
+    await user.clear(input)
+    await user.tab() // 失焦提交
+
+    expect(labels()).toEqual(['第一章'])
+  })
+
+  it('点 ✎ 补要点，失焦保存并显示在条目下', async () => {
+    const user = userEvent.setup()
+    openPanel([node('第一章')])
+    render(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '给「第一章」加要点' }))
+    const textarea = screen.getByLabelText('编辑「第一章」的要点') as HTMLTextAreaElement
+    await user.type(textarea, '交代人物与场景')
+    await user.tab()
+
+    expect(state().outline.nodes[0].note).toBe('交代人物与场景')
+    expect(screen.getByText('交代人物与场景')).toBeTruthy()
+  })
+
+  it('行尾 ＋ 在它后面插入同级条目', async () => {
+    const user = userEvent.setup()
+    openPanel([node('第一章'), node('第二章')])
+    render(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '在「第一章」后加一条' }))
+    expect(state().outline.nodes).toHaveLength(3)
+    expect(labels()[1]).toBe('新条目')
+    // 新条目直接进入编辑态（少一次点击）
+    expect(screen.getByLabelText('编辑「新条目」的标题')).toBeTruthy()
+  })
+
+  it('底部「添加条目」追加到末尾', async () => {
+    const user = userEvent.setup()
+    openPanel([node('第一章')])
+    render(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '＋ 添加条目' }))
+    expect(labels()).toEqual(['第一章', '新条目'])
+  })
+
+  it('删除条目需要确认，且不连带删正文', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const doc = openPanel([node('第一章', 1, ['p1']), node('第二章')])
+    const beforeTexts = state().doc!.paragraphs.map((p) => p.text)
+    render(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '删除「第一章」' }))
+    expect(labels()).toEqual(['第二章'])
+    expect(state().doc?.paragraphs.map((p) => p.text)).toEqual(beforeTexts)
+    expect(doc.id).toBe(state().doc?.id)
+    vi.restoreAllMocks()
+  })
+
+  it('删除带子条目的节点时，确认文案说明会连带删几个', async () => {
+    const user = userEvent.setup()
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    openPanel([node('第一章'), node('第一节', 2), node('第二节', 2)])
+    render(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '删除「第一章」' }))
+    expect(confirmSpy).toHaveBeenCalled()
+    expect(confirmSpy.mock.calls[0][0]).toContain('2 个子条目')
+    // 取消后不删
+    expect(labels()).toEqual(['第一章', '第一节', '第二节'])
+    vi.restoreAllMocks()
+  })
+
+  it('清空整份大纲需要确认，且不动正文', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    openPanel([node('第一章'), node('第二章')])
+    const beforeTexts = state().doc!.paragraphs.map((p) => p.text)
+    render(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '清空' }))
+    expect(state().outline.nodes).toHaveLength(0)
+    expect(state().doc?.paragraphs.map((p) => p.text)).toEqual(beforeTexts)
+    vi.restoreAllMocks()
+  })
+
+  it('「恢复上一版」在有快照时可点，恢复后不再保留更早版本', async () => {
+    const user = userEvent.setup()
+    openPanel([node('第一章')], { previous: true })
+    render(<OutlineSheet />)
+
+    const restore = screen.getByRole('button', { name: '恢复上一版' }) as HTMLButtonElement
+    expect(restore.disabled).toBe(false)
+    await user.click(restore)
+    expect(labels()).toEqual(['更早的一版'])
+    expect(state().outline.previous).toBeUndefined()
+  })
+
+  it('没有上一版时「恢复上一版」禁用', () => {
+    openPanel([node('第一章')])
+    render(<OutlineSheet />)
+    expect((screen.getByRole('button', { name: '恢复上一版' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('正文改过之后提示可能过期', () => {
+    const doc = openPanel([node('第一章', 1, [])])
+    render(<OutlineSheet />)
+    expect(screen.queryByText('正文已修改')).toBeNull()
+
+    // 正文是 store 里的数据，改完要让 React 重渲染一次
+    act(() => state().setParagraphText(doc.paragraphs[0].id, '改动很大的一段新文字'))
+    expect(screen.getByText('正文已修改')).toBeTruthy()
+  })
+
+  it('只读模式下不能改名 / 增删 / 提取', () => {
+    openPanel([node('第一章')])
+    useApp.setState({ readOnly: true })
+    render(<OutlineSheet />)
+
+    expect((screen.getByRole('button', { name: '编辑「第一章」' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '在「第一章」后加一条' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '删除「第一章」' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '＋ 添加条目' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '清空' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('点提取按钮会调用 store 的提取动作', async () => {
+    const user = userEvent.setup()
+    seedState({ doc: docWith(['第一段']), sheet: 'outline' })
+    const extractSpy = vi.fn().mockResolvedValue(false)
+    useApp.setState({ extractDocOutline: extractSpy })
+    render(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '从当前正文提取大纲' }))
+    expect(extractSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('提取中按钮显示进行态且不可重复点', () => {
+    seedState({ doc: docWith(['第一段']), sheet: 'outline' })
+    useApp.setState({ outlineLoading: true })
+    render(<OutlineSheet />)
+
+    const btn = screen.getByRole('button', { name: /提取中/ }) as HTMLButtonElement
+    expect(btn.disabled).toBe(true)
+  })
+
+  it('层级用缩进表达（data-level 与左内边距）', () => {
+    openPanel([node('第一章', 1), node('第一节', 2), node('第一条', 3)])
+    render(<OutlineSheet />)
+
+    const rows = document.querySelectorAll('.outline-row')
+    expect(rows).toHaveLength(3)
+    expect(rows[0].getAttribute('data-level')).toBe('1')
+    expect(rows[1].getAttribute('data-level')).toBe('2')
+    expect(rows[2].getAttribute('data-level')).toBe('3')
+    // 二级比一级缩进多
+    const pad = (el: Element) => Number.parseFloat((el as HTMLElement).style.paddingLeft) || 0
+    expect(pad(rows[1])).toBeGreaterThan(pad(rows[0]))
+    expect(pad(rows[2])).toBeGreaterThan(pad(rows[1]))
+  })
+
+  it('未写正文的条目显示「尚无正文」标记', () => {
+    openPanel([node('有正文', 1, ['p1']), node('还没写', 1, [])])
+    render(<OutlineSheet />)
+    expect(screen.getByText('尚无正文')).toBeTruthy()
+  })
+
+  it('面板收起时清掉行内编辑态（下次打开是干净的面板）', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<OutlineSheet />)
+    openPanel([node('第一章')])
+    rerender(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '编辑「第一章」' }))
+    expect(screen.getByLabelText('编辑「第一章」的标题')).toBeTruthy()
+
+    useApp.setState({ sheet: null })
+    rerender(<OutlineSheet />)
+    useApp.setState({ sheet: 'outline' })
+    rerender(<OutlineSheet />)
+    expect(screen.queryByLabelText('编辑「第一章」的标题')).toBeNull()
+  })
+})

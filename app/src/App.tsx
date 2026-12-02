@@ -7,6 +7,7 @@ import { ContextSheet } from './components/ContextSheet'
 import { SettingsSheet } from './components/SettingsSheet'
 import { ActionEditorSheet } from './components/ActionEditorSheet'
 import { ImportSheet } from './components/ImportSheet'
+import { OutlineSheet } from './components/OutlineSheet'
 import { ToastStack } from './components/ToastStack'
 
 export default function App() {
@@ -32,6 +33,7 @@ export default function App() {
       <SettingsSheet />
       <ActionEditorSheet />
       <ImportSheet />
+      <OutlineSheet />
       <ToastStack />
     </>
   )

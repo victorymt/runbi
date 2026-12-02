@@ -66,7 +66,7 @@ describe('Editor 的撤销 / 重做', () => {
     expect(state().doc?.paragraphs[0].text).toBe('改过')
   })
 
-  it('⋯ 菜单收纳上下文 / 只读 / 设置，并保留键盘与焦点可达', async () => {
+  it('⋯ 菜单收纳大纲 / 上下文 / 只读 / 设置，并保留键盘与焦点可达', async () => {
     const user = userEvent.setup()
     seedEditor()
     render(<Editor />)
@@ -76,13 +76,17 @@ describe('Editor 的撤销 / 重做', () => {
     await user.click(more)
 
     expect(more.getAttribute('aria-expanded')).toBe('true')
-    const first = screen.getByRole('menuitem', { name: '上下文' })
+    const first = screen.getByRole('menuitem', { name: '大纲' })
     // 打开后焦点进第一项，menu 语义下方向键要能移动
     expect(document.activeElement).toBe(first)
+    // 方向键逐项移动：大纲 → 上下文 → 只读
+    await user.keyboard('{ArrowDown}')
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: '上下文' }))
     await user.keyboard('{ArrowDown}')
     const readonlyItem = screen.getByRole('menuitemcheckbox', { name: '只读模式' })
     expect(readonlyItem.getAttribute('aria-checked')).toBe('false')
     expect(document.activeElement).toBe(readonlyItem)
+    await user.keyboard('{ArrowUp}')
     await user.keyboard('{ArrowUp}')
     expect(document.activeElement).toBe(first)
 
@@ -104,6 +108,19 @@ describe('Editor 的撤销 / 重做', () => {
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('menu')).toBeNull()
     expect(document.activeElement).toBe(more)
+  })
+
+  it('点「大纲」入口真的打开大纲面板', async () => {
+    const user = userEvent.setup()
+    seedEditor()
+    render(<Editor />)
+    expect(state().sheet).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: '更多' }))
+    await user.click(screen.getByRole('menuitem', { name: '大纲' }))
+
+    expect(state().sheet).toBe('outline')
+    expect(screen.queryByRole('menu')).toBeNull()
   })
 
   it('菜单打开时焦点移到正文，↑/↓ 不被菜单吞掉', async () => {

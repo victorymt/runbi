@@ -1714,3 +1714,114 @@ select {
   outline: 1px solid var(--accent);
   outline-offset: -2px;
 }
+
+/* ============================================================
+   大纲面板
+   层用左缩进 + mono 编号表达；行内编辑；工具按钮沿用 card-tool 的视觉。
+   ============================================================ */
+
+.outline-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.outline-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 0 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+/* 二级 / 三级条目加一条左侧竖线，缩进之外再给一条视觉引导 */
+.outline-row[data-level='2'],
+.outline-row[data-level='3'] {
+  box-shadow: inset 1px 0 0 var(--line);
+}
+
+.outline-no {
+  flex: none;
+  min-width: 16px;
+  padding-top: 2px;
+  font: 400 9.5px/1.8 var(--mono);
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.outline-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.outline-title {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 400 17px/1.4 var(--serif);
+  letter-spacing: 0.01em;
+  text-align: left;
+  cursor: text;
+  word-break: break-word;
+}
+
+.outline-title:disabled {
+  cursor: default;
+}
+
+.outline-title-input {
+  font-family: var(--serif);
+  font-size: 17px;
+  padding: 2px 0;
+}
+
+.outline-note {
+  margin: 4px 0 0;
+  font: 400 12px/1.65 var(--font);
+  color: var(--muted);
+  word-break: break-word;
+}
+
+.outline-note-edit {
+  margin-top: 6px;
+}
+
+.outline-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+}
+
+.outline-count {
+  font: 400 9px/1.5 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.outline-tag {
+  padding: 1px 5px;
+  border: 1px solid var(--line-strong);
+  font: 600 9px/1.5 var(--mono);
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.outline-tag--stale {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.outline-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-top: 2px;
+}
