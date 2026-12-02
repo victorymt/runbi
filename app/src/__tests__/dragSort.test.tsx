@@ -166,6 +166,22 @@ describe('useDragSort', () => {
     expect((screen.getByTestId('state-0') as HTMLElement).textContent).toBe('')
   })
 
+  it('多指场景：另一个触点抬起不打断正在进行的拖动', () => {
+    stubGeometry(5)
+    render(<Harness count={5} />)
+    const handle = screen.getByTestId('handle-0')
+    fireEvent.pointerDown(handle, { clientY: 50, clientX: 0, button: 0, pointerId: 1 })
+    expect((screen.getByTestId('state-0') as HTMLElement).textContent).toBe('dragging')
+
+    // 第二根手指（pointerId=2）在 window 上抬起：不该取消 pointerId=1 的拖动
+    fireEvent.pointerUp(window, { clientY: 300, clientX: 0, pointerId: 2 })
+    expect((screen.getByTestId('state-0') as HTMLElement).textContent).toBe('dragging')
+
+    // 真正的手势触点抬起才收尾
+    fireEvent.pointerUp(window, { clientY: 300, clientX: 0, pointerId: 1 })
+    expect((screen.getByTestId('state-0') as HTMLElement).textContent).toBe('')
+  })
+
   it('拖动中给出落点反馈：被拖行标 dragging，目标行给出 before / after 占位', () => {
     stubGeometry(5)
     render(<Harness count={5} />)

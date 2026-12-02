@@ -281,7 +281,7 @@ export function ActionEditorSheet() {
               // 只有一个动作时没有可排的东西；但已经进了排序模式就必须能退出来，
               // 否则动作数量因外部变化降到 1 时用户会卡在排序模式里
               disabled={!sorting && actions.length < 2}
-              title={actions.length < 2 ? '只有一个动作，不需要排序' : undefined}
+              title={!sorting && actions.length < 2 ? '只有一个动作，不需要排序' : undefined}
             >
               {sorting ? '完成排序' : '排序'}
             </button>

@@ -116,7 +116,15 @@ export function useDragSort({ enabled, count, onDrop }: UseDragSortOptions): Dra
       } catch {
         // 捕获失败也没关系：下面 window 上的兜底监听会负责收尾
       }
-      const finish = () => cancel()
+      // 只收尾本次手势的触点：多指/笔+手指混用时，另一根手指抬起不该打断拖动
+      const pointerId = e.pointerId
+      const finish = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return
+        cancel()
+      }
+      // 覆盖前先解绑上一轮：一次拖动还没收尾就又起手（快速连点/多指）会留下孤儿监听，
+      // 之后任意 pointerup 都会多触发一次 cancel，甚至把下一次拖动提前取消
+      detachWindowEndRef.current?.()
       window.addEventListener('pointerup', finish)
       window.addEventListener('pointercancel', finish)
       detachWindowEndRef.current = () => {
@@ -152,6 +160,9 @@ export function useDragSort({ enabled, count, onDrop }: UseDragSortOptions): Dra
         setState({ draggingIndex: null, overIndex: null, overPosition: 'before' })
         return
       }
+      // 正常松手：显式解绑 window 兜底监听，不依赖同一次 pointerup 再冒到 window
+      detachWindowEndRef.current?.()
+      detachWindowEndRef.current = null
       const hit = rowAtPoint(e.clientX, e.clientY)
       setState({ draggingIndex: null, overIndex: null, overPosition: 'before' })
       if (!hit) return // 松手在列表外：当作取消

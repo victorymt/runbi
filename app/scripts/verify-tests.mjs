@@ -960,6 +960,13 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/dragSort.test.tsx'] },
   },
   {
+    name: 'window 兜底只收尾本次触碰点（多指不误伤）',
+    file: 'src/components/useDragSort.ts',
+    search: '        if (ev.pointerId !== pointerId) return',
+    replace: '        // 变异：不按 pointerId 过滤',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/dragSort.test.tsx'] },
+  },
+  {
     name: '指针捕获失败时 window 兜底收尾',
     file: 'src/components/useDragSort.ts',
     search: "      window.addEventListener('pointerup', finish)",
@@ -970,7 +977,7 @@ const MUTATIONS = [
     name: '拖动落点按下半区插到目标之后（含位移修正）',
     file: 'src/components/useDragSort.ts',
     search: '      const to = dropIndex(from, hit.index, position)',
-    replace: '      const to = overIndex',
+    replace: '      const to = hit.index',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/dragSort.test.tsx'] },
   },
   {

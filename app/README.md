@@ -132,7 +132,7 @@ scripts/
 ## 测试
 
 ```bash
-npm test            # 全部：139 项 lib 层 + 144 项组件层
+npm test            # 全部：139 项 lib 层 + 145 项组件层
 npm run test:lib    # 只跑 lib 层（Node 直跑 .ts，零依赖，1 秒内）
 npm run test:ui     # 只跑组件层（vitest + jsdom）
 npm run verify:tests  # 变异测试：确认这些测试真的能挡住它们保护的 bug
