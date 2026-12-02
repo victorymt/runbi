@@ -1937,6 +1937,13 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
   {
+    name: '重新检查后「已写入」复位（id 每轮重编号）',
+    file: 'src/components/OutlineSheet.tsx',
+    search: '  useEffect(() => {\n    setAppliedIssues([])\n  }, [check])',
+    replace: '  // 变异：不重置已写入',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineCheck.test.tsx'] },
+  },
+  {
     name: '问题都被忽略时文案不说成「没发现偏离」',
     file: 'src/components/OutlineSheet.tsx',
     search: "  if (check.issues.length > 0) return '本轮发现的问题都已忽略。'",

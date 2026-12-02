@@ -5,7 +5,7 @@
 // **不自动标红**、用户可以选择「写进要点」或「忽略」。
 // ============================================================
 
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { OutlineSheet } from '../components/OutlineSheet'
@@ -201,6 +201,22 @@ describe('语义偏离检查（UI）', () => {
     await user.click(screen.getByRole('button', { name: '写进要点' }))
     const btn = screen.getByRole('button', { name: '已写入' }) as HTMLButtonElement
     expect(btn.disabled).toBe(true)
+  })
+
+  it('重新检查后「已写入」复位（issue id 每轮重新编号）', async () => {
+    const user = userEvent.setup()
+    openPanel([node('第一章'), node('第二章')])
+    plantCheck()
+    const { rerender } = render(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '写进要点' }))
+    expect((screen.getByRole('button', { name: '已写入' }) as HTMLButtonElement).disabled).toBe(true)
+
+    // 新一轮结论：id 仍是 i-0，但必须重新可写
+    act(() => plantCheck({ summary: '又检查了一次' }))
+    rerender(<OutlineSheet />)
+    expect(screen.queryByRole('button', { name: '已写入' })).toBeNull()
+    expect(screen.getByRole('button', { name: '写进要点' })).toBeTruthy()
   })
 
   it('结果为空问题时显示「没有发现明显偏离」', () => {

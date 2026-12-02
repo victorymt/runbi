@@ -143,6 +143,12 @@ export function OutlineSheet() {
     setJustAdded(null)
   }, [open])
 
+  // 结论换了（重新检查 / 切文档 / 清空）就把「已写入」清空：
+  // issue.id 每轮都从 i-0 重新编号，不清会让新一轮的问题一渲染就显示「已写入」并被禁用
+  useEffect(() => {
+    setAppliedIssues([])
+  }, [check])
+
   // 新增节点后自动进入编辑并聚焦：少一次点击
   useEffect(() => {
     if (!justAdded) return
