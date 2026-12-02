@@ -16,6 +16,10 @@ app/.npmrc
 *.log
 # ocr review 的假 HOME（含 config 软链）与报告，本地临时产物
 .ocr-home/
+
+# 本机 agent 工作区：worktree、浏览器验证截图、设计稿、Chrome profile 等
+# 全部是本地临时产物（含宿主绝对路径与运行态数据库），不入库
+.agents/
 .ocr-review.log
 npm-debug.log*
 *.tmp

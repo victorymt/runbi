@@ -40,7 +40,8 @@ function extractTarget(messages) {
  */
 function buildOutlineReply(payload) {
   const user = (payload.messages || []).find((m) => m.role === 'user')?.content || ''
-  const numbers = [...user.matchAll(/【第 (\d+) 段】/g)].map((m) => Number(m[1]))
+  // 放宽空白：提示词侧若改成【第1段】/ 多空格，这里不会静默退化成空大纲
+  const numbers = [...user.matchAll(/【第\s*(\d+)\s*段】/g)].map((m) => Number(m[1]))
   if (!numbers.length) return JSON.stringify({ nodes: [] })
   const nodes = []
   for (let i = 0; i < numbers.length; i += 2) {
@@ -57,9 +58,8 @@ function buildOutlineReply(payload) {
 
 function buildReply(payload) {
   const text = extractTarget(payload.messages || [])
-  const sysText = (payload.messages || []).find((m) => m.role === 'system')?.content || ''
-  if (/结构化大纲/.test(sysText)) return buildOutlineReply(payload)
   const sys = (payload.messages || []).find((m) => m.role === 'system')?.content || ''
+  if (/结构化大纲/.test(sys)) return buildOutlineReply(payload)
   const isContinue = /续写|接着往下写/.test(JSON.stringify(payload.messages || []))
   if (isContinue) {
     return `（mock 续写）接着上一段，故事继续往下走：${text.slice(0, 20)}……风吹过来，纸页翻了一下。`
