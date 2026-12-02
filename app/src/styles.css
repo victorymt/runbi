@@ -1933,12 +1933,20 @@ select {
 
 /* 「已同步」是行内的小动作按钮，不要撑高整行 */
 .outline-sync {
-  /* .btn--sm 的 min-height 会把这一行撑到 36px，收窄成 22px：既保住「行内小动作」的观感，
-     又不会低于触控可点面积的下限（纯 min-height: 0 会让它只有 19px，手机上点不中） */
-  min-height: 22px;
+  /* .btn--sm 的 min-height 会把这一行撑到 36px，这里保持行内小尺寸（约 19px 高），
+     再用伪元素把热区撑到 44px —— 视觉不变、好点，和拖拽手柄同一套做法。
+     单纯调 min-height 只能把 19px 变成 22px，「点不中」只是变成「仍偏难点中」。 */
+  position: relative;
+  min-height: 0;
   padding: 1px 6px;
   font-size: 10px;
   line-height: 1.5;
+}
+
+.outline-sync::after {
+  content: '';
+  position: absolute;
+  inset: -12px -8px;
 }
 
 .outline-sync:hover:not(:disabled) {

@@ -481,7 +481,8 @@ export function paragraphOutlineMarks(
       else ownersOf.set(id, [node.id])
     }
   }
-  const mapped = mappedParagraphIds(nodes)
+  // 复用上面已经建好的映射，不再单独扫一遍节点
+  const mapped = new Set(ownersOf.keys())
   for (const paragraph of paragraphs) {
     const owners = ownersOf.get(paragraph.id)
     if (!owners) {
@@ -539,7 +540,6 @@ export function nodeSyncState(node: OutlineNode, outline: StoredOutline): NodeSy
   return 'ok'
 }
 
-/** 不属于任何节点的正文段落（游离内容） */
 /**
  * 「这一段的正文不在大纲覆盖范围内」——侧栏标注与游离段落集合共用这一份判定。
  * 空段落一律不算：用户刚按回车新起一段、还没写内容时不该被当成「大纲外内容」，
@@ -549,6 +549,7 @@ export function isOrphanParagraph(paragraph: Paragraph, mapped: Set<ID>): boolea
   return paragraph.text.trim() !== '' && !mapped.has(paragraph.id)
 }
 
+/** 不属于任何节点的正文段落（游离内容） */
 export function orphanParagraphIds(nodes: OutlineNode[], paragraphs: Paragraph[]): Set<ID> {
   const mapped = mappedParagraphIds(nodes)
   const orphans = new Set<ID>()
