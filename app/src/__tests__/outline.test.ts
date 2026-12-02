@@ -51,6 +51,102 @@ describe('大纲 store（阶段一）', () => {
     seedState()
   })
 
+  it('提取期间切到别的文档：结果不会写进新文档（防跨文档污染）', async () => {
+    const a = docWith(['A 段'], '文档 A')
+    const b = docWith(['B 段'], '文档 B')
+    await saveDoc(a)
+    await saveDoc(b)
+    // 必须先配好接口，否则 extractOutline 会直接返回「还没配置」，根本走不到请求
+    seedState({ settings: { ...DEFAULT_SETTINGS, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' } })
+    await state().openDoc(a.id)
+
+    let release: (v: unknown) => void = () => {}
+    const gate = new Promise((resolve) => {
+      release = resolve
+    })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      await gate
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: '{"nodes":[{"title":"来自 A","level":1,"paragraphs":[1]}]}' } }] }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+
+    const extracting = state().extractDocOutline()
+    await sleep(10)
+    // 用 openDoc 切到 B（switchTab 要求 B 已是后台标签，这里还没打开过）
+    await state().openDoc(b.id)
+    expect(state().doc?.id).toBe(b.id)
+    release(null)
+    await extracting
+    await sleep(60) // 等写盘队列
+
+    // B 的大纲必须还是空的：A 的结果不能污染 B
+    expect(state().outline.nodes).toHaveLength(0)
+    expect((await loadDocOutline(b.id)).nodes).toHaveLength(0)
+    fetchSpy.mockRestore()
+  })
+
+  it('提取进行中重复点击不会再发一个请求', async () => {
+    const doc = docWith(['甲段'])
+    seedState({
+      doc,
+      activeParagraphId: doc.paragraphs[0].id,
+      settings: { ...DEFAULT_SETTINGS, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' },
+    })
+    let calls = 0
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      calls += 1
+      await sleep(30)
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"nodes":[{"title":"X","level":1,"paragraphs":[1]}]}' } }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+
+    const first = state().extractDocOutline()
+    const second = state().extractDocOutline()
+    await Promise.all([first, second])
+    expect(calls).toBe(1)
+    fetchSpy.mockRestore()
+  })
+
+  it('只读模式下改标题 / 采纳 / 恢复上一版都被拒绝', () => {
+    const doc = docWith(['甲段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id, readOnly: true })
+    seedOutline(doc, [node('第一章')], false)
+    useApp.setState({
+      outline: {
+        ...state().outline,
+        previous: { nodes: [node('更早')], sourceSig: '', extractedAt: 1, adopted: true },
+      },
+    })
+    const before = state().outline
+
+    state().updateOutlineNode('n-第一章', { title: '不该生效' })
+    expect(state().outline).toBe(before)
+
+    state().adoptOutline()
+    expect(state().outline.adopted).toBe(false)
+
+    state().restoreOutlinePrevious()
+    expect(state().outline).toBe(before)
+  })
+
+  it('打开文档时会读回已持久化的大纲', async () => {
+    const doc = docWith(['甲段'])
+    await saveDoc(doc)
+    await saveDocOutline(doc.id, {
+      version: 1,
+      nodes: [node('持久化的大纲')],
+      sourceSig: 'sig',
+      extractedAt: Date.now(),
+      adopted: true,
+    })
+    await state().openDoc(doc.id)
+    expect(state().outline.nodes.map((n) => n.title)).toEqual(['持久化的大纲'])
+  })
+
   it('新建文档时大纲为空', () => {
     expect(state().outline).toEqual(emptyOutline())
     expect(state().outlineLoading).toBe(false)

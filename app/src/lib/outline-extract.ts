@@ -9,7 +9,7 @@
 // ============================================================
 
 import type { AiErrorInfo, AiSettings, ChatMessage, OutlineNode, Paragraph } from '../types.ts'
-import { chatCompletionsUrl, normalizeBaseUrl } from './ai.ts'
+import { chatCompletionsUrl, classifyHttpError, normalizeBaseUrl } from './ai.ts'
 import { normalizeOutlineNodes, OUTLINE_MAX_NODES } from './outline.ts'
 
 /** 提取请求的超时：大纲请求比普通生成短，超时给 60s 足够 */
@@ -21,6 +21,8 @@ export interface ExtractOutlineOptions {
   settings: AiSettings
   paragraphs: Paragraph[]
   signal?: AbortSignal
+  /** 超时时间，默认 OUTLINE_TIMEOUT_MS；测试里压小以便驱动超时分支 */
+  timeoutMs?: number
 }
 
 export interface ExtractOutlineResult {
@@ -53,19 +55,38 @@ export function buildOutlineMessages(paragraphs: Paragraph[]): ChatMessage[] {
   ]
 }
 
-/** 按字符预算截断正文（按段落截，不切半个段落） */
+/**
+ * 单段最多占多少预算：首段就是几十万字时不能整段发出去（会直接超模型窗口）。
+ * 取总预算的一半，保证至少还能带上后面几段的结构信息。
+ */
+export const OUTLINE_PARA_MAX_CHARS = Math.floor(OUTLINE_INPUT_MAX_CHARS / 2)
+/** 每段在提示词里的额外开销：`【第 N 段】` 前缀 + 段间空行，按 12 字符估 */
+const PARA_WRAPPER_CHARS = 12
+
+/** 按字符预算截断正文（按段落截，不切半个段落；单段超长时截断该段） */
 export function fitParagraphs(paragraphs: Paragraph[]): { used: Paragraph[]; truncated: boolean } {
   let total = 0
+  let truncated = false
   const used: Paragraph[] = []
   for (const p of paragraphs) {
-    const len = Array.from(p.text ?? '').length
-    if (total + len > OUTLINE_INPUT_MAX_CHARS && used.length > 0) {
-      return { used, truncated: true }
+    let text = p.text ?? ''
+    let chars = Array.from(text)
+    // 单段超长：截断这一段（保留开头，结构信息通常在前面）
+    if (chars.length > OUTLINE_PARA_MAX_CHARS) {
+      text = chars.slice(0, OUTLINE_PARA_MAX_CHARS).join('') + '…'
+      chars = Array.from(text)
+      truncated = true
     }
-    used.push(p)
-    total += len
+    // 计入「前缀 + 段间分隔」的实际开销，而不是只算正文
+    const cost = chars.length + PARA_WRAPPER_CHARS
+    if (total + cost > OUTLINE_INPUT_MAX_CHARS) {
+      truncated = true
+      break
+    }
+    used.push(text === (p.text ?? '') ? p : { ...p, text })
+    total += cost
   }
-  return { used, truncated: false }
+  return { used, truncated }
 }
 
 /**
@@ -80,13 +101,26 @@ export function parseOutlineJson(raw: string): unknown | null {
   const candidates = [fenced?.[1], text]
   for (const candidate of candidates) {
     if (!candidate) continue
-    const start = candidate.indexOf('{')
-    const end = candidate.lastIndexOf('}')
-    if (start < 0 || end <= start) continue
+    const trimmed = candidate.trim()
+    // 1) 先试整个 candidate：模型经常就是纯 JSON，直接解析最准
     try {
-      return JSON.parse(candidate.slice(start, end + 1))
+      return JSON.parse(trimmed)
     } catch {
-      // 试下一个候选
+      // 继续尝试抠出 JSON 片段
+    }
+    // 2) 再按最外层括号抠：{} 优先（标准形状），模型直接返回顶层数组时用 []
+    for (const [open, close] of [
+      ['{', '}'],
+      ['[', ']'],
+    ]) {
+      const start = trimmed.indexOf(open)
+      const end = trimmed.lastIndexOf(close)
+      if (start < 0 || end <= start) continue
+      try {
+        return JSON.parse(trimmed.slice(start, end + 1))
+      } catch {
+        // 试下一个边界
+      }
     }
   }
   return null
@@ -98,7 +132,16 @@ export function mapParagraphIndexes(raw: unknown, paragraphs: Paragraph[]): stri
   const out: string[] = []
   const seen = new Set<number>()
   for (const item of raw) {
-    const n = typeof item === 'number' ? item : Number(item)
+    // 只接受 number 或纯数字字符串：Number(true)===1、Number(['2'])===2 会把脏输入
+    // 误解释成合法序号，映射出不存在的段落
+    let n: number
+    if (typeof item === 'number') {
+      n = item
+    } else if (typeof item === 'string' && /^\d+$/.test(item.trim())) {
+      n = Number(item.trim())
+    } else {
+      continue
+    }
     if (!Number.isInteger(n) || n < 1 || n > paragraphs.length || seen.has(n)) continue
     seen.add(n)
     out.push(paragraphs[n - 1].id)
@@ -112,11 +155,8 @@ export function mapParagraphIndexes(raw: unknown, paragraphs: Paragraph[]): stri
  */
 export function nodesFromModelJson(parsed: unknown, usedParagraphs: Paragraph[]): OutlineNode[] {
   if (!parsed || typeof parsed !== 'object') return []
-  const rawNodes = Array.isArray(parsed)
-    ? parsed
-    : Array.isArray((parsed as { nodes?: unknown }).nodes)
-      ? ((parsed as { nodes: unknown[] }).nodes as unknown[])
-      : []
+  const source = Array.isArray(parsed) ? parsed : (parsed as { nodes?: unknown }).nodes
+  const rawNodes = Array.isArray(source) ? source : []
   const shaped = rawNodes.slice(0, OUTLINE_MAX_NODES).map((item) => {
     if (!item || typeof item !== 'object') return null
     const r = item as { title?: unknown; level?: unknown; paragraphs?: unknown; note?: unknown }
@@ -128,27 +168,6 @@ export function nodesFromModelJson(parsed: unknown, usedParagraphs: Paragraph[])
     }
   })
   return normalizeOutlineNodes(shaped.filter(Boolean))
-}
-
-/** 把分类过的 HTTP 错误转成用户能看懂的说明（与既有动作失败提示同一风格） */
-function describeError(status: number, body: string): AiErrorInfo {
-  if (status === 401 || status === 403) {
-    return { kind: 'auth', message: 'API Key 不对或已失效，去设置里重新填一下。', detail: body.slice(0, 400) }
-  }
-  if (status === 404) {
-    return {
-      kind: 'notfound',
-      message: '接口地址不对，baseURL 一般以 /v1 结尾，别把 /chat/completions 也填进去。',
-      detail: body.slice(0, 400),
-    }
-  }
-  if (status === 429) {
-    return { kind: 'ratelimit', message: '被限流或额度用完了，等一会儿或换个 Key。', detail: body.slice(0, 400) }
-  }
-  if (status >= 500) {
-    return { kind: 'server', message: '对方服务器出错了，稍后重试。', detail: body.slice(0, 400) }
-  }
-  return { kind: 'unknown', message: `提取失败（HTTP ${status}）。`, detail: body.slice(0, 400) }
 }
 
 /**
@@ -168,10 +187,18 @@ export async function extractOutline(opts: ExtractOutlineOptions): Promise<Extra
   const messages = buildOutlineMessages(used)
 
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), OUTLINE_TIMEOUT_MS)
-  // 外部取消（用户关面板）也要能中断
+  // 区分「超时」和「用户主动取消」：都走 AbortError，但提示语完全不同
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, opts.timeoutMs ?? OUTLINE_TIMEOUT_MS)
+  // 外部取消（用户关面板 / 切文档）也要能中断。
+  // 注意要检查 aborted：已经取消过的 signal 不会再触发 abort 事件，
+  // 只挂监听会让请求照常发出、白烧一次额度
   const onAbort = () => controller.abort()
-  opts.signal?.addEventListener('abort', onAbort, { once: true })
+  if (opts.signal?.aborted) controller.abort()
+  else opts.signal?.addEventListener('abort', onAbort, { once: true })
 
   try {
     const res = await fetch(chatCompletionsUrl(settings.baseUrl), {
@@ -186,7 +213,7 @@ export async function extractOutline(opts: ExtractOutlineOptions): Promise<Extra
       signal: controller.signal,
     })
     const body = await res.text()
-    if (!res.ok) return { ok: false, error: describeError(res.status, body), covered, truncated }
+    if (!res.ok) return { ok: false, error: classifyHttpError(res.status, body), covered, truncated }
 
     let content = ''
     try {
@@ -216,6 +243,14 @@ export async function extractOutline(opts: ExtractOutlineOptions): Promise<Extra
     return { ok: true, nodes, covered, truncated }
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') {
+      if (timedOut) {
+        return {
+          ok: false,
+          error: { kind: 'network', message: `提取超时（${OUTLINE_TIMEOUT_MS / 1000} 秒），重试一次或换个更快的模型。` },
+          covered,
+          truncated,
+        }
+      }
       return { ok: false, error: { kind: 'aborted', message: '提取被取消了。' }, covered, truncated }
     }
     const raw = e instanceof Error ? e.message : String(e)

@@ -35,7 +35,6 @@ import { chatConfigError, fimConfigError, streamChat, streamFim } from './lib/ai
 import { shouldUseFim } from './lib/fim'
 import {
   changeLevel,
-  createOutlineNode,
   emptyOutline,
   insertNode,
   isOutlineStale,
@@ -76,6 +75,7 @@ import {
   loadDoc,
   loadDocContext,
   loadDocMetas,
+  loadDocOutline,
   loadOpenTabs,
   loadSettings,
   saveDoc,
@@ -390,21 +390,15 @@ function persistUserContext(): void {
  * 把当前文档的大纲写回 IndexedDB。
  * 写失败不打断用户操作：大纲丢了还能重新提取，比卡住编辑流程好。
  */
+/** 进行中的大纲提取（切标签时用来取消，避免白烧 token） */
+let outlineAbort: AbortController | null = null
+
 function persistOutline(): void {
   const { doc, outline } = useApp.getState()
   if (!doc) return
   void enqueueWrite(() => saveDocOutline(doc.id, outline)).catch(() => {
     // 存不下就算了
   })
-}
-
-/**
- * 标记大纲为「已采纳」：草稿态不标注正文，用户编辑任一节点即视为采纳。
- * 返回给 set 用的 patch（没有改动时返回 null）。
- */
-function adoptedPatch(outline: StoredOutline): Partial<Pick<AppState, 'outline'>> | null {
-  if (outline.adopted) return null
-  return { outline: { ...outline, adopted: true } }
 }
 
 /** 断开合并窗口：切段落 / 切标签 / 撤销重做之后调用，别把两段无关的输入并成一步 */
@@ -488,7 +482,7 @@ function parkActiveTab(): Record<ID, ParkedTab> {
 }
 
 /** 把一篇文档作为新标签打开；当前文档自动转入后台（内容仍在内存里，不会丢） */
-function attachTab(doc: Doc, stored?: StoredContext): void {
+function attachTab(doc: Doc, stored?: StoredContext, outline?: StoredOutline): void {
   const state = useApp.getState()
   stopStream()
   const parkedTabs = parkActiveTab()
@@ -496,7 +490,7 @@ function attachTab(doc: Doc, stored?: StoredContext): void {
   const tabIds = state.tabIds.includes(doc.id) ? state.tabIds : [...state.tabIds, doc.id]
   const first = doc.paragraphs[0]?.id ?? null
   useApp.setState({
-    ...tabRestorePatch(parkedEntryOf(doc, stored)),
+    ...tabRestorePatch(parkedEntryOf(doc, stored, outline)),
     tabIds,
     parkedTabs,
   })
@@ -512,7 +506,7 @@ function attachTab(doc: Doc, stored?: StoredContext): void {
  * stored 是这篇文档持久化的用户上下文（打开旧文档 / 刷新恢复时传入）；自动卡片稍后由
  * rebuildAutoContext 按当前段落补上，所以这里只放手动卡。
  */
-function parkedEntryOf(doc: Doc, stored?: StoredContext): ParkedTab {
+function parkedEntryOf(doc: Doc, stored?: StoredContext, outline?: StoredOutline): ParkedTab {
   const exists = new Set(doc.paragraphs.map((p) => p.id))
   const ctx = stored ? pruneStoredContext(stored, (id) => exists.has(id)) : undefined
   return {
@@ -520,7 +514,7 @@ function parkedEntryOf(doc: Doc, stored?: StoredContext): ParkedTab {
     activeParagraphId: doc.paragraphs[0]?.id ?? null,
     contextCards: ctx?.cards ?? [],
     autoExcluded: ctx?.autoExcluded ?? [],
-    outline: emptyOutline(),
+    outline: outline ?? emptyOutline(),
     history: emptyHistory(),
   }
 }
@@ -546,16 +540,19 @@ async function restoreTabs(): Promise<void> {
   if (ids.length === 0) return
 
   // 各篇互不依赖，并行读：restoreTabs 是在放开渲染之前 await 的，串行读会让首屏白等
-  const [docs, contexts] = await Promise.all([
+  const [docs, contexts, outlines] = await Promise.all([
     Promise.all(ids.map((id) => loadDoc(id))),
     Promise.all(ids.map((id) => loadDocContext(id))),
+    Promise.all(ids.map((id) => loadDocOutline(id))),
   ])
   const loaded = new Map<ID, Doc>()
   const storedById = new Map<ID, StoredContext>()
+  const outlineById = new Map<ID, StoredOutline>()
   ids.forEach((id, index) => {
     const doc = docs[index]
     if (doc) loaded.set(id, doc)
     storedById.set(id, contexts[index])
+    outlineById.set(id, outlines[index])
   })
 
   const tabIds = ids.filter((id) => loaded.has(id))
@@ -569,11 +566,11 @@ async function restoreTabs(): Promise<void> {
   for (const id of tabIds) {
     const doc = loaded.get(id)
     if (!doc || id === activeId) continue
-    parkedTabs[id] = parkedEntryOf(doc, storedById.get(id))
+    parkedTabs[id] = parkedEntryOf(doc, storedById.get(id), outlineById.get(id))
   }
 
   useApp.setState({
-    ...tabRestorePatch(parkedEntryOf(active, storedById.get(activeId))),
+    ...tabRestorePatch(parkedEntryOf(active, storedById.get(activeId), outlineById.get(activeId))),
     tabIds,
     parkedTabs,
     listOpen: saved.listOpen,
@@ -698,9 +695,9 @@ export const useApp = create<AppState>((set, get) => ({
       get().toast('文档读取失败', 'error')
       return
     }
-    // 上下文配置和文档一起读：等标签挂上再异步补上下文，用户在这段时间里的编辑会被覆盖
-    const stored = await loadDocContext(id)
-    attachTab(doc, stored)
+    // 上下文配置和大纲跟文档一起读：等标签挂上再异步补，用户在这段时间里的编辑会被覆盖
+    const [stored, outline] = await Promise.all([loadDocContext(id), loadDocOutline(id)])
+    attachTab(doc, stored, outline)
   },
 
   switchTab: (id) => {
@@ -1117,13 +1114,31 @@ export const useApp = create<AppState>((set, get) => ({
       get().toast('等当前生成结束再提取大纲', 'error')
       return false
     }
+    // 并发守卫：一次提取最长 60s，快速连点会打出多个请求且后到的覆盖先到的
+    if (get().outlineLoading) return false
     set({ outlineLoading: true })
-    const result = await extractOutline({ settings, paragraphs: doc.paragraphs })
-    set({ outlineLoading: false })
+    // 记下发起时的文档：await 期间用户可能切标签，A 的结果不能写进 B
+    const startedDocId = doc.id
+    // 切标签 / 关面板时用这个 signal 取消请求，别白烧 token
+    const controller = new AbortController()
+    outlineAbort = controller
+    let result: Awaited<ReturnType<typeof extractOutline>>
+    try {
+      result = await extractOutline({ settings, paragraphs: doc.paragraphs, signal: controller.signal })
+    } finally {
+      set({ outlineLoading: false })
+      if (outlineAbort === controller) outlineAbort = null
+    }
+    // await 期间用户可能切了文档：这时结果属于上一篇，必须整体丢弃 ——
+    // 既不能弹 toast（不是失败），也不能 set({outline})（persistOutline 会按当前 doc.id 写盘，
+    // 直接把 A 的大纲写进 runbi:doc-outline:B）。判定只做一次，两个分支共用。
+    const switchedAway = get().doc?.id !== startedDocId
     if (!result.ok || !result.nodes) {
+      if (switchedAway) return false
       get().toast(result.error?.message ?? '提取失败', 'error')
       return false
     }
+    if (switchedAway) return false
     const prev = get().outline
     // 旧大纲存进 previous 供「恢复上一版」；空大纲不值得存
     const previous = prev.nodes.length
@@ -1133,7 +1148,7 @@ export const useApp = create<AppState>((set, get) => ({
       outline: {
         version: 1,
         nodes: result.nodes,
-        sourceSig: sourceSignature(doc.paragraphs),
+        sourceSig: sourceSignature(get().doc?.paragraphs ?? doc.paragraphs),
         extractedAt: Date.now(),
         // 提取结果是草稿：不标注正文，等用户编辑/采纳
         adopted: false,
@@ -1150,7 +1165,8 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   updateOutlineNode: (id, patch) => {
-    const { outline } = get()
+    const { outline, readOnly } = get()
+    if (readOnly) return
     const next = updateNode(outline.nodes, id, patch, Date.now())
     if (next === outline.nodes) return
     // 编辑即采纳：用户投入了精力，草稿态到此结束
@@ -1200,7 +1216,8 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   adoptOutline: () => {
-    const { outline } = get()
+    const { outline, readOnly } = get()
+    if (readOnly) return
     if (outline.adopted || !outline.nodes.length) return
     set({ outline: { ...outline, adopted: true } })
     persistOutline()
@@ -1208,7 +1225,8 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   restoreOutlinePrevious: () => {
-    const { outline } = get()
+    const { outline, readOnly } = get()
+    if (readOnly) return
     if (!outline.previous) {
       get().toast('没有可恢复的上一版', 'info')
       return

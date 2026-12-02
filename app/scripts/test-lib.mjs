@@ -46,11 +46,13 @@ import {
 } from '../src/lib/ai.ts'
 import {
   OUTLINE_INPUT_MAX_CHARS,
+  OUTLINE_PARA_MAX_CHARS,
   buildOutlineMessages,
   fitParagraphs,
   mapParagraphIndexes,
   nodesFromModelJson,
   parseOutlineJson,
+  extractOutline,
 } from '../src/lib/outline-extract.ts'
 import {
   OUTLINE_MAX_LEVEL,
@@ -72,6 +74,7 @@ import {
   orphanParagraphIds,
   outlineToText,
   removeNode,
+  removeNodeKeepChildren,
   sourceSignature,
   updateNode,
 } from '../src/lib/outline.ts'
@@ -2351,7 +2354,8 @@ test('outline: 正文指纹能发现增删段与改字数', () => {
   const p1 = { id: 'p1', text: '第一段内容' }
   const p2 = { id: 'p2', text: '第二段内容' }
   const base = sourceSignature([p1])
-  eq(base, sourceSignature([{ ...p1 }]))
+  // 只改段落 id、不改文本：指纹应保持稳定（指纹只关心内容与结构）
+  eq(base, sourceSignature([{ ...p1, id: 'p1-renamed' }]), '指纹只与文本内容相关')
   // 指纹必须以「段落数」开头：删段/加段必须能立刻看出来
   eq(base.split(':')[0], '1')
   eq(sourceSignature([p1, p2]).split(':')[0], '2')
@@ -2413,6 +2417,12 @@ test('outline: 升一级带着子树一起走', () => {
   eq(changeLevel(nodes, nodes[1].id, -1, 1).map((n) => n.level), [1, 1, 2, 2])
 })
 
+test('outline: 升一级时子树超上限则整体拒绝（不夹取、不压平）', () => {
+  // C(2) 升到 3 会让子节点 D(3) 变成 4：必须整体拒绝，而不是把 D 夹回 3 变成 C 的同级
+  const nodes = [olNode('A', 1), olNode('B', 2), olNode('C', 2), olNode('D', 3)]
+  ok(changeLevel(nodes, nodes[2].id, 1, 1) === nodes, '子树会超上限时应原样返回')
+})
+
 test('outline: 降级需要有可当父级的前置节点，边界原样返回', () => {
   const nodes = [olNode('A', 1), olNode('B', 1), olNode('C', 2)]
   // 首个节点不能升级（已在 1 级）：原样返回同一引用
@@ -2435,14 +2445,29 @@ test('outline: 降级需要有可当父级的前置节点，边界原样返回',
   ok(changeLevel(lead, lead[0].id, 1, 1) === lead, '前面没有 level-1 时不能降级')
 })
 
-test('outline: 移动节点改变顺序但不改层级', () => {
+test('outline: 移动节点连同子树一起搬，不改层级', () => {
   const nodes = [olNode('A', 1), olNode('B', 2), olNode('C', 1)]
-  const moved = moveNode(nodes, nodes[2].id, 0)
-  eq(titles(moved), ['1C', '1A', '2B'])
+  // C 移到最前：A 带着子节点 B 一起后移，层级不变
+  eq(titles(moveNode(nodes, nodes[2].id, 0)), ['1C', '1A', '2B'])
+  // A(1) 带着子节点 B(2) 一起搬到末尾：B 不会掉在原地挂到 C 下面
+  eq(titles(moveNode(nodes, nodes[0].id, 2)), ['1C', '1A', '2B'])
   // 位置没变：原样返回同一引用
   ok(moveNode(nodes, nodes[0].id, 0) === nodes)
-  // 越界夹取
-  eq(titles(moveNode(nodes, nodes[0].id, 99)), ['2B', '1C', '1A'])
+  // 越界夹取到末尾
+  eq(titles(moveNode(nodes, nodes[2].id, 99)), ['1A', '2B', '1C'])
+})
+
+test('outline: 删除父节点会连同子树一起删（不留孤儿）', () => {
+  const nodes = [olNode('A', 1), olNode('A1', 2), olNode('A2', 2), olNode('B', 1)]
+  // 删 A：子节点 A1/A2 一起走，不留没有父级的二级节点
+  eq(titles(removeNode(nodes, nodes[0].id)), ['1B'])
+  // 删中间的 A1：只少它自己
+  eq(titles(removeNode(nodes, nodes[1].id)), ['1A', '2A2', '1B'])
+})
+
+test('outline: removeNodeKeepChildren 删掉一层但保留内容（子节点升一级）', () => {
+  const nodes = [olNode('A', 1), olNode('A1', 2), olNode('A1a', 3), olNode('B', 1)]
+  eq(titles(removeNodeKeepChildren(nodes, nodes[0].id)), ['1A1', '2A1a', '1B'])
 })
 
 test('outline: 派生状态 ok / stale / unwritten', () => {
@@ -2496,11 +2521,21 @@ test('outline-extract: 提示词要求 JSON + 层级 + 段落映射', () => {
   includes(messages[1].content, '共 2 段')
 })
 
-test('outline-extract: 正文超长时按段落截断，不切半个段落', () => {
+test('outline-extract: 正文超长时截断并标记，不静默丢内容', () => {
+  // 单段超长：截到 OUTLINE_PARA_MAX_CHARS 并标 truncated（不能整段几十万字发出去）
   const long = 'x'.repeat(OUTLINE_INPUT_MAX_CHARS)
-  const fit = fitParagraphs([olPara('p1', long), olPara('p2', '尾巴')])
-  eq(fit.used.length, 1)
+  const single = fitParagraphs([olPara('p1', long)])
+  eq(single.used.length, 1)
+  eq(single.truncated, true)
+  ok(Array.from(single.used[0].text).length <= OUTLINE_PARA_MAX_CHARS + 1, '超长单段应被截断')
+
+  // 多段累计超预算：后面的段落被丢掉并标记
+  const many = Array.from({ length: 20 }, (_, i) => olPara(`p${i}`, 'x'.repeat(5000)))
+  const fit = fitParagraphs(many)
+  ok(fit.used.length < many.length, '累计超预算时应有段落被丢掉')
   eq(fit.truncated, true)
+
+  // 正常长度：全部保留、不标截断
   const small = fitParagraphs([olPara('p1', '短'), olPara('p2', '也短')])
   eq(small.used.length, 2)
   eq(small.truncated, false)
@@ -2516,6 +2551,8 @@ test('outline-extract: 从带说明文字 / 代码块的返回里抠出 JSON', (
   eq(parseOutlineJson('前缀 {"nodes":[]} 后缀'), { nodes: [] })
   eq(parseOutlineJson('完全不是 JSON'), null)
   eq(parseOutlineJson(''), null)
+  // 模型直接返回顶层数组时也要能解析（nodesFromModelJson 支持数组）
+  eq(parseOutlineJson('[{"title":"A"}]'), [{ title: 'A' }])
   // 截断的 JSON 不能崩
   eq(parseOutlineJson('{"nodes":[{"title":'), null)
 })
@@ -2524,6 +2561,8 @@ test('outline-extract: 段落序号转 id（越界 / 重复 / 非数字都丢掉
   const paragraphs = [olPara('p1', 'a'), olPara('p2', 'b'), olPara('p3', 'c')]
   eq(mapParagraphIndexes([1, 3], paragraphs), ['p1', 'p3'])
   eq(mapParagraphIndexes([1, 1, 9, 0, -1, 'x'], paragraphs), ['p1'])
+  // Number(true)===1、Number(['2'])===2：强转会把脏输入误当成合法序号
+  eq(mapParagraphIndexes([true, ['2'], false, '2'], paragraphs), ['p2'])
   eq(mapParagraphIndexes('bad', paragraphs), [])
 })
 
@@ -2548,6 +2587,75 @@ test('outline-extract: 模型 JSON → 节点（序号映射按实际发送的�
   // 完全不像的数据：空
   eq(nodesFromModelJson(null, used), [])
   eq(nodesFromModelJson({ nodes: 'bad' }, used), [])
+})
+
+
+test('outline-extract: 模型直接返回顶层数组时也能解析出节点', async () => {
+  // 必须是**两个以上**对象的数组 + 带说明文字：
+  // 只有一个对象时，{} 分支从第一个 { 切到最后一个 } 正好是合法对象，数组边界就不是唯一途径。
+  const content =
+    '结果如下：[{"title":"第一章","level":1,"paragraphs":[1]},{"title":"第二章","level":1,"paragraphs":[1]}] 以上。'
+  const calls = stubFetch(() => jsonResponse({ choices: [{ message: { content } }] }))
+  try {
+    const result = await extractOutline({
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' }),
+      paragraphs: [olPara('p1', '正文')],
+    })
+    eq(calls.length, 1)
+    eq(result.ok, true)
+    eq(result.nodes?.map((n) => n.title), ['第一章', '第二章'])
+    eq(result.nodes?.[0].paragraphIds, ['p1'])
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('outline-extract: 超时给出「超时」提示，且与主动取消区分', async () => {
+  // fetch 挂住直到被 abort：模拟服务端不响应
+  stubFetch((_url, init) => {
+    return new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
+    })
+  })
+  try {
+    const result = await extractOutline({
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' }),
+      paragraphs: [olPara('p1', '正文')],
+      timeoutMs: 30,
+    })
+    eq(result.ok, false)
+    includes(result.error?.message ?? '', '超时')
+    eq(result.error?.kind, 'network')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('outline-extract: 主动取消与超时的提示不同', async () => {
+  // 超时：让 fetch 挂住，靠 AbortSignal 触发；这里直接把超时压到 0 太长，改为
+  // 用「已 abort 的 signal」验证主动取消分支，并用 network 错误验证超时文案差异
+  const controller = new AbortController()
+  controller.abort()
+  // 打桩要模拟真实 fetch 对已 abort signal 的行为：立即 reject AbortError
+  stubFetch((_url, init) => {
+    if (init?.signal?.aborted) {
+      throw new DOMException('The operation was aborted.', 'AbortError')
+    }
+    return jsonResponse({ choices: [{ message: { content: '{"nodes":[]}' } }] })
+  })
+  try {
+    const aborted = await extractOutline({
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' }),
+      paragraphs: [olPara('p1', '正文')],
+      signal: controller.signal,
+    })
+    eq(aborted.ok, false)
+    // 主动取消的文案必须说「取消」，不能误报成超时/网络错误
+    includes(aborted.error?.message ?? '', '取消')
+    excludes(aborted.error?.message ?? '', '超时')
+  } finally {
+    restoreFetch()
+  }
 })
 
 // ---------------- 执行 ----------------

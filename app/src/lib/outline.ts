@@ -172,7 +172,8 @@ export function insertNode(
     typeof afterIndex === 'number' && afterIndex >= 0 && afterIndex < nodes.length ? afterIndex : null
   // 没指定插入点时「锚点」是最后一个节点：在末尾追加应该和它同级
   // （跟在第 1.2 节后面再加一条，用户想要的是「又一个 1.x」，不是跳回一级）
-  const anchor = anchorIndex === null ? (nodes.length ? nodes[nodes.length - 1] : null) : nodes[anchorIndex]
+  const fallback = nodes.length ? nodes[nodes.length - 1] : null
+  const anchor = anchorIndex === null ? fallback : nodes[anchorIndex]
   const node = createOutlineNode({
     ...init,
     level: init.level ?? anchor?.level ?? 1,
@@ -183,9 +184,37 @@ export function insertNode(
   return normalizeLevels(out)
 }
 
-/** 删除节点：只删节点本身，绝不连带删正文（正文由用户决定） */
+/**
+ * 删除节点：**连同它的子树一起删**（与 countWithDescendants 的语义一致）。
+ *
+ * 只删根节点会留下没有父级的子节点，破坏「level N 之前必有 level N-1」的不变量，
+ * 后续 countWithDescendants / changeLevel / 缩进渲染都会算错。
+ * 注意：只删大纲节点，绝不连带删正文（正文由用户决定）。
+ */
 export function removeNode(nodes: OutlineNode[], id: ID): OutlineNode[] {
-  return nodes.filter((n) => n.id !== id)
+  const index = nodes.findIndex((n) => n.id === id)
+  if (index < 0) return nodes
+  const level = nodes[index].level
+  let end = index + 1
+  while (end < nodes.length && nodes[end].level > level) end += 1
+  return normalizeLevels([...nodes.slice(0, index), ...nodes.slice(end)])
+}
+
+/** 只删单个节点并把它后面的子节点整体上提一级（用于「删掉这一层但保留内容」的场景） */
+export function removeNodeKeepChildren(nodes: OutlineNode[], id: ID): OutlineNode[] {
+  const index = nodes.findIndex((n) => n.id === id)
+  if (index < 0) return nodes
+  const level = nodes[index].level
+  const out = nodes.filter((_, i) => i !== index)
+  // 原子树整体升一级，接替被删节点的位置
+  const removedBefore = index
+  let end = index
+  while (end < nodes.length && nodes[end].level > level) end += 1
+  for (let i = removedBefore; i < end - 1; i++) {
+    const current = out[i]
+    if (current) out[i] = { ...current, level: clampLevel(current.level - 1) }
+  }
+  return normalizeLevels(out)
 }
 
 /** 计算某节点「连同子节点」一共会删掉多少个（用于删除确认文案） */
@@ -258,28 +287,43 @@ export function changeLevel(nodes: OutlineNode[], id: ID, delta: -1 | 1, now: nu
   while (end < nodes.length && nodes[end].level > node.level) end += 1
 
   // 整棵子树统一位移（保持相对深度），而不是只改根节点再压平 ——
-  // 后者会把子节点按「逐级 +1」重新压平，导致孙子被抬成三级原来的深度，结构被压扁。
+  // 后者会把子节点按「逐级 +1」重新压平，结构被压扁。
   const shift = target - node.level
+  // 位移后子树会超出层级上限吗？会的话整体拒绝（与「到边界不动」同一语义），
+  // 绝不能夹取后再压平 —— 那会把孙节点压成子节点的同级，父级关系直接丢失。
+  for (let i = index + 1; i < end; i++) {
+    if (nodes[i].level + shift > OUTLINE_MAX_LEVEL) return nodes
+  }
   const changed = nodes.map((n, i) => {
     if (i === index) return { ...n, level: target, editedAt: now }
     if (i > index && i < end) {
-      return { ...n, level: clampLevel(n.level + shift) }
+      return { ...n, level: n.level + shift }
     }
     return n
   })
   return normalizeLevels(changed)
 }
 
-/** 移动节点到新下标（同级排序用；不改变层级、不重排正文） */
+/**
+ * 移动节点到新下标（同级排序用；不改变层级、不重排正文）。
+ *
+ * **连同子树一起搬**：只搬根节点会让子节点留在原地挂到别的父级下面。
+ * 落点越界会被夹到合法范围；搬完统一压平层级，避免出现「数组开头就是一个二级节点」。
+ */
 export function moveNode(nodes: OutlineNode[], id: ID, toIndex: number): OutlineNode[] {
   const from = nodes.findIndex((n) => n.id === id)
   if (from < 0) return nodes
-  const target = Math.max(0, Math.min(nodes.length - 1, toIndex))
+  const level = nodes[from].level
+  let end = from + 1
+  while (end < nodes.length && nodes[end].level > level) end += 1
+
+  const block = nodes.slice(from, end)
+  const rest = [...nodes.slice(0, from), ...nodes.slice(end)]
+  // 目标下标按「移走之后」的数组算（与拖拽落点语义一致）
+  const target = Math.max(0, Math.min(rest.length, toIndex))
   if (from === target) return nodes
-  const out = nodes.slice()
-  const [moved] = out.splice(from, 1)
-  out.splice(target, 0, moved)
-  return out
+  const out = [...rest.slice(0, target), ...block, ...rest.slice(target)]
+  return normalizeLevels(out)
 }
 
 /** 节点对应的正文段落 id 集合（所有节点） */

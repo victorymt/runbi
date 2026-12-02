@@ -21,11 +21,6 @@ export interface Doc {
 }
 
 /**
- * 后台标签的完整状态。
- * 激活标签的内容仍然放在 store 顶层的 doc / activeParagraphId / contextCards / autoExcluded 上，
- * 这里只存「没被激活的那些」，切换标签时两边交换，编辑逻辑不用感知标签的存在。
- */
-/**
  * 大纲节点：正文的结构契约里的一条。
  *
  * 扁平数组 + level 表达层级（不用嵌套 children）：
@@ -66,6 +61,11 @@ export interface StoredOutline {
   previous?: { nodes: OutlineNode[]; sourceSig: string; extractedAt: number; adopted: boolean }
 }
 
+/**
+ * 后台标签的完整状态。
+ * 激活标签的内容仍然放在 store 顶层的 doc / activeParagraphId / contextCards / autoExcluded 上，
+ * 这里只存「没被激活的那些」，切换标签时两边交换，编辑逻辑不用感知标签的存在。
+ */
 export interface ParkedTab {
   doc: Doc
   activeParagraphId: ID | null

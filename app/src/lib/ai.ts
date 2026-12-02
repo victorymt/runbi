@@ -142,7 +142,7 @@ function streamBrokenError(e: unknown): AiErrorInfo {
 }
 
 /** 把 HTTP 状态码 + 响应体翻译成用户能照着操作的提示 */
-function classifyHttpError(status: number, bodyText: string): AiErrorInfo {
+export function classifyHttpError(status: number, bodyText: string): AiErrorInfo {
   const detail = (bodyText || `HTTP ${status}`).slice(0, 800)
 
   if (status === 401 || status === 403) {
