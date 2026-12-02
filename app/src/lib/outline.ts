@@ -16,6 +16,10 @@ import type { ID, OutlineNode, Paragraph, StoredOutline } from '../types.ts'
 import { newId } from './paragraphs.ts'
 
 /** 层级上限：章 / 节 / 条。手机上 4 级缩进后基本不可读 */
+/** 每深一级的缩进步长（px）。组件把它写成 CSS 变量 --outline-indent，
+ *  样式侧的 padding-left 与拖拽热区都用这个变量，避免同一个数字在两处各写一份。 */
+export const OUTLINE_INDENT_PX = 18
+
 export const OUTLINE_MAX_LEVEL = 3
 /** 节点标题长度上限（与动作按钮同一量级） */
 export const OUTLINE_TITLE_MAX = 60

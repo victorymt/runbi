@@ -1391,8 +1391,8 @@ const MUTATIONS = [
   {
     name: '大纲面板：层级缩进按 level 递增',
     file: 'src/components/OutlineSheet.tsx',
-    search: 'style={{ paddingLeft: `${(node.level - 1) * 18}px` }}',
-    replace: 'style={{ paddingLeft: `0px` }}',
+    search: "style={{ '--outline-indent': `${(node.level - 1) * OUTLINE_INDENT_PX}px` } as CSSProperties}",
+    replace: "style={{ '--outline-indent': '0px' } as CSSProperties}",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
   },
   {

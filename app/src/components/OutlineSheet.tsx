@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
 import { useApp } from '../store'
-import { canChangeLevel, canReorder, countWithDescendants, isOutlineStale, nodeSyncState, OUTLINE_MAX_LEVEL } from '../lib/outline'
+import {
+  canChangeLevel,
+  canReorder,
+  countWithDescendants,
+  isOutlineStale,
+  nodeSyncState,
+  OUTLINE_INDENT_PX,
+  OUTLINE_MAX_LEVEL,
+} from '../lib/outline'
 import type { OutlineNode } from '../types'
 import { Sheet } from './Sheet'
 import { useDragSort } from './useDragSort'
@@ -240,7 +249,7 @@ export function OutlineSheet() {
                   className={`outline-row${drag.isDragging(index) ? ' outline-row--dragging' : ''}${
                     drag.placeholderAt(index) ? ` outline-row--drop-${drag.placeholderAt(index)}` : ''
                   }`}
-                  style={{ paddingLeft: `${(node.level - 1) * 18}px` }}
+                  style={{ '--outline-indent': `${(node.level - 1) * OUTLINE_INDENT_PX}px` } as CSSProperties}
                   data-level={node.level}
                   data-drag-row={index}
                 >

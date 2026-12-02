@@ -1731,7 +1731,8 @@ select {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 12px 0 12px 0;
+  /* 缩进由组件的 --outline-indent 决定（lib 的 OUTLINE_INDENT_PX 是唯一来源） */
+  padding: 12px 0 12px var(--outline-indent, 0px);
   border-bottom: 1px solid var(--line);
 }
 
@@ -1851,10 +1852,11 @@ select {
   inset: -13px -10px -13px 0;
 }
 
-/* 二级/三级行有 (level-1)*18px 的缩进空白，可以把热区往左铺满，不碰任何内容 */
+/* 二级/三级行有缩进空白，可以把热区往左铺满；一级行缩进为 0，保持不越出行框。
+   用同一个变量取值，缩进步长调整时热区自动跟随，不会静默溢出。 */
 .outline-row[data-level='2'] .outline-no--drag::after,
 .outline-row[data-level='3'] .outline-no--drag::after {
-  left: -18px;
+  left: calc(-1 * var(--outline-indent, 0px));
 }
 
 .outline-no--drag:active {

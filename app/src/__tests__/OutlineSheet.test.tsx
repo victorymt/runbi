@@ -358,7 +358,7 @@ describe('大纲面板（阶段二）', () => {
     expect(btn.disabled).toBe(true)
   })
 
-  it('层级用缩进表达（data-level 与左内边距）', () => {
+  it('层级用缩进表达（data-level 与 --outline-indent 变量）', () => {
     openPanel([node('第一章', 1), node('第一节', 2), node('第一条', 3)])
     render(<OutlineSheet />)
 
@@ -367,10 +367,12 @@ describe('大纲面板（阶段二）', () => {
     expect(rows[0].getAttribute('data-level')).toBe('1')
     expect(rows[1].getAttribute('data-level')).toBe('2')
     expect(rows[2].getAttribute('data-level')).toBe('3')
-    // 二级比一级缩进多
-    const pad = (el: Element) => Number.parseFloat((el as HTMLElement).style.paddingLeft) || 0
-    expect(pad(rows[1])).toBeGreaterThan(pad(rows[0]))
-    expect(pad(rows[2])).toBeGreaterThan(pad(rows[1]))
+    // 缩进值写在 CSS 变量里（样式侧 padding-left 与拖拽热区共用），逐级递增
+    const indent = (el: Element) =>
+      Number.parseFloat((el as HTMLElement).style.getPropertyValue('--outline-indent')) || 0
+    expect(indent(rows[0])).toBe(0)
+    expect(indent(rows[1])).toBeGreaterThan(indent(rows[0]))
+    expect(indent(rows[2])).toBeGreaterThan(indent(rows[1]))
   })
 
   it('升降级按钮改层级（← 升级 / → 降级）', async () => {
