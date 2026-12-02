@@ -1258,10 +1258,17 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
   {
-    name: '关闭标签 / 返回列表也取消提取',
+    name: '返回列表也取消提取',
     file: 'src/store.ts',
     search: '  backToList: () => {\n    abortOutlineExtract()',
     replace: '  backToList: () => {',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
+  },
+  {
+    name: '关闭当前标签也取消提取（后台标签不误杀）',
+    file: 'src/store.ts',
+    search: '    if (isActive) abortOutlineExtract()',
+    replace: '    // 变异：不取消提取',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
   {

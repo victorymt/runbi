@@ -721,10 +721,12 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   closeTab: (id) => {
-    abortOutlineExtract()
     const state = get()
     if (!state.tabIds.includes(id)) return
     const isActive = state.doc?.id === id
+    // 只有「关掉当前标签」才算离开当前文档：关后台标签、或传进来的 id 不存在时
+    // 都不该顺手杀掉正在进行的提取（那还会多弹一句「提取被取消了」）
+    if (isActive) abortOutlineExtract()
     const tabIds = state.tabIds.filter((t) => t !== id)
     const parkedTabs = { ...state.parkedTabs }
     delete parkedTabs[id]
