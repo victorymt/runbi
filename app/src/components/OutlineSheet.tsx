@@ -46,8 +46,9 @@ export function OutlineSheet() {
   // 直接算而不是调 store 的 isOutlineOutdated()：后者是普通函数，组件不会因正文变化重渲染，
   // 过期提示会一直停在打开面板那一刻的状态
   const outdated = useMemo(
-    () => (doc ? isOutlineStale(outline, doc.paragraphs) : false),
-    [doc, outline],
+    // 面板关闭时 Sheet 不卸载子节点，但没必要在每次敲字时对全篇重算指纹
+    () => (open && doc ? isOutlineStale(outline, doc.paragraphs) : false),
+    [open, doc, outline],
   )
 
   // 关闭时清掉临时编辑态，下次打开是干净的面板
@@ -123,6 +124,12 @@ export function OutlineSheet() {
 
   const canExtract = Boolean(doc) && !loading && !readOnly
   const emptyDoc = !doc || doc.paragraphs.every((p) => !p.text.trim())
+  // 拆成变量而不是在 JSX 里挂两层三元：下面 title 与按钮文案都要用同一份判断
+  const extractLabel = (() => {
+    if (loading) return '提取中'
+    return nodes.length ? '按正文重新提取' : '从当前正文提取大纲'
+  })()
+  const extractTitle = emptyDoc ? '正文还是空的，先写几段再提取' : readOnly ? '只读模式下不能提取' : undefined
 
   return (
     <Sheet
@@ -136,17 +143,10 @@ export function OutlineSheet() {
             className="btn btn--primary btn--block"
             onClick={() => void extract()}
             disabled={!canExtract || emptyDoc}
-            title={emptyDoc ? '正文还是空的，先写几段再提取' : readOnly ? '只读模式下不能提取' : undefined}
+            title={extractTitle}
           >
-            {loading ? (
-              <>
-                <span className="spinner" /> 提取中
-              </>
-            ) : nodes.length ? (
-              '按正文重新提取'
-            ) : (
-              '从当前正文提取大纲'
-            )}
+            {loading && <span className="spinner" />}
+            {extractLabel}
           </button>
           <button type="button" className="btn btn--block" onClick={closeSheet}>
             完成
@@ -215,6 +215,9 @@ export function OutlineSheet() {
                             commitTitle(node)
                           } else if (e.key === 'Escape') {
                             e.preventDefault()
+                            // Sheet 在 window 上监听 Escape 关面板；不阻断传播的话
+                            // 用户想「取消这次改名」会连整个面板一起关掉
+                            e.stopPropagation()
                             setEditingId(null)
                           }
                         }}
@@ -245,6 +248,7 @@ export function OutlineSheet() {
                           onKeyDown={(e) => {
                             if (e.key === 'Escape') {
                               e.preventDefault()
+                              e.stopPropagation()
                               setNoteId(null)
                             }
                           }}
@@ -301,7 +305,9 @@ export function OutlineSheet() {
           </ul>
         )}
 
-        {nodes.length > 0 && (
+        {/* 清空后 nodes 为空，但 previous 还在：这一行必须继续渲染，
+            否则「清空后可用『恢复上一版』找回」的承诺就落空了 */}
+        {(nodes.length > 0 || outline.previous || !readOnly) && (
           <div className="row row--between">
             <button
               type="button"
@@ -323,7 +329,12 @@ export function OutlineSheet() {
             >
               恢复上一版
             </button>
-            <button type="button" className="btn btn--sm" onClick={handleClear} disabled={readOnly}>
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={handleClear}
+              disabled={readOnly || nodes.length === 0}
+            >
               清空
             </button>
           </div>

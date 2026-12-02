@@ -154,6 +154,8 @@ describe('大纲面板（阶段二）', () => {
 
     await user.click(screen.getByRole('button', { name: '＋ 添加条目' }))
     expect(labels()).toEqual(['第一章', '新条目'])
+    // 与行尾 ＋ 一致：新增后直接进入编辑，少一次点击
+    expect(screen.getByLabelText('编辑「新条目」的标题')).toBeTruthy()
   })
 
   it('删除条目需要确认，且不连带删正文', async () => {
@@ -195,6 +197,51 @@ describe('大纲面板（阶段二）', () => {
     expect(state().outline.nodes).toHaveLength(0)
     expect(state().doc?.paragraphs.map((p) => p.text)).toEqual(beforeTexts)
     vi.restoreAllMocks()
+  })
+
+  it('清空之后仍然能「恢复上一版」（不能把入口一起藏起来）', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    openPanel([node('第一章'), node('第二章')])
+    render(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '清空' }))
+    expect(state().outline.nodes).toHaveLength(0)
+    // 清空把旧节点存进了 previous：按钮必须还在，否则承诺的「找回」不可达
+    expect(state().outline.previous).toBeTruthy()
+    const restore = screen.getByRole('button', { name: '恢复上一版' }) as HTMLButtonElement
+    expect(restore.disabled).toBe(false)
+
+    await user.click(restore)
+    expect(labels()).toEqual(['第一章', '第二章'])
+    vi.restoreAllMocks()
+  })
+
+  it('空大纲也能手动添加条目', async () => {
+    const user = userEvent.setup()
+    seedState({ doc: docWith(['第一段']), sheet: 'outline' })
+    render(<OutlineSheet />)
+
+    expect(state().outline.nodes).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: '＋ 添加条目' }))
+    expect(labels()).toEqual(['新条目'])
+  })
+
+  it('行内编辑按 Esc 只取消编辑，不会连带关掉面板', async () => {
+    const user = userEvent.setup()
+    openPanel([node('第一章')])
+    render(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '编辑「第一章」' }))
+    const input = screen.getByLabelText('编辑「第一章」的标题') as HTMLInputElement
+    input.focus()
+    await user.keyboard('{Escape}')
+
+    // 编辑态退出，但面板必须还开着
+    expect(screen.queryByLabelText('编辑「第一章」的标题')).toBeNull()
+    expect(state().sheet).toBe('outline')
+    expect(screen.getByRole('dialog', { name: '大纲' })).toBeTruthy()
+    expect(labels()).toEqual(['第一章'])
   })
 
   it('「恢复上一版」在有快照时可点，恢复后不再保留更早版本', async () => {

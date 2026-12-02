@@ -1357,7 +1357,7 @@ const MUTATIONS = [
   {
     name: '大纲面板：正文改过后过期提示会实时更新',
     file: 'src/components/OutlineSheet.tsx',
-    search: '    [doc, outline],',
+    search: '    [open, doc, outline],',
     replace: '    [],',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
   },
@@ -1365,16 +1365,12 @@ const MUTATIONS = [
     name: '大纲面板：改名按 Esc 取消（不写入）',
     file: 'src/components/OutlineSheet.tsx',
     search: [
-      "                          } else if (e.key === 'Escape') {",
-      '                            e.preventDefault()',
+      '                            e.stopPropagation()',
       '                            setEditingId(null)',
-      '                          }',
     ].join('\n'),
     replace: [
-      "                          } else if (e.key === 'Escape') {",
-      '                            e.preventDefault()',
+      '                            e.stopPropagation()',
       '                            commitTitle(node)',
-      '                          }',
     ].join('\n'),
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
   },
@@ -1426,6 +1422,34 @@ const MUTATIONS = [
     search: "                    openSheet('outline')",
     replace: "                    openSheet('context')",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/EditorHistory.test.tsx'] },
+  },
+  {
+    name: '大纲面板：清空后仍渲染工具行（恢复上一版可达）',
+    file: 'src/components/OutlineSheet.tsx',
+    search: '        {(nodes.length > 0 || outline.previous || !readOnly) && (',
+    replace: '        {nodes.length > 0 && (',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
+  },
+  {
+    name: '大纲面板：行内编辑 Esc 阻断传播（不连带关面板）',
+    file: 'src/components/OutlineSheet.tsx',
+    search: '                            e.stopPropagation()\n                            setEditingId(null)',
+    replace: '                            setEditingId(null)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
+  },
+  {
+    name: '大纲面板：底部添加条目也自动进入编辑态',
+    file: 'src/components/OutlineSheet.tsx',
+    search: '              onClick={() => {\n                const id = addNode()\n                if (id) setJustAdded(id)\n              }}',
+    replace: '              onClick={() => {\n                addNode()\n              }}',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
+  },
+  {
+    name: '大纲面板：空大纲也能手动加条目',
+    file: 'src/components/OutlineSheet.tsx',
+    search: '        {(nodes.length > 0 || outline.previous || !readOnly) && (',
+    replace: '        {(nodes.length > 0 || outline.previous) && (',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
   },
 ]
 
