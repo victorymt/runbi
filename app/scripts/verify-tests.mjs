@@ -1681,6 +1681,62 @@ const MUTATIONS = [
     replace: '      settings,',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx'] },
   },
+  {
+    name: '草稿态不标注正文（避免满屏标记）',
+    file: 'src/lib/outline.ts',
+    search: '  if (!outline.adopted || nodes.length === 0) return marks',
+    replace: '  if (nodes.length === 0) return marks',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '不在任何节点里的段落标成「大纲外」',
+    file: 'src/lib/outline.ts',
+    search: "    if (!owner) {\n      marks.set(paragraph.id, 'orphan')\n      continue\n    }",
+    replace: "    if (!owner) {\n      continue\n    }",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '节点被改过的段落标「待同步」',
+    file: 'src/lib/outline.ts',
+    search: "    if (nodeSyncState(owner, outline) === 'stale') marks.set(paragraph.id, 'stale')",
+    replace: '    // 变异：不标待同步',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '标记已同步会清掉 editedAt',
+    file: 'src/lib/outline.ts',
+    search: '  const { editedAt: _drop, ...rest } = node',
+    replace: '  const rest = node',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '已同步的节点不重复产生新数组',
+    file: 'src/lib/outline.ts',
+    search: '  if (node.editedAt === undefined) return nodes',
+    replace: '  if (false) return nodes',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '正文侧渲染待同步标注',
+    file: 'src/components/ParagraphBlock.tsx',
+    search: "            {outlineMark === 'stale' && <span className=\"para-badge para-badge--stale\">大纲待同步</span>}",
+    replace: '            {false && <span className="para-badge para-badge--stale">大纲待同步</span>}',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
+  },
+  {
+    name: '正文侧渲染大纲外标注',
+    file: 'src/components/ParagraphBlock.tsx',
+    search: "            {outlineMark === 'orphan' && <span className=\"para-badge para-badge--orphan\">大纲外内容</span>}",
+    replace: '            {false && <span className="para-badge para-badge--orphan">大纲外内容</span>}',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
+  },
+  {
+    name: '面板的「已同步」清掉待同步标记',
+    file: 'src/store.ts',
+    search: '    const next = markNodeSynced(outline.nodes, id)',
+    replace: '    const next = outline.nodes',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
+  },
 ]
 
 /** 备份：路径 -> 原始内容，异常退出时用它恢复 */

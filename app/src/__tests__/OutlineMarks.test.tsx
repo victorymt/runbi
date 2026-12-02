@@ -1,0 +1,100 @@
+// ============================================================
+// 正文侧的大纲一致性标注（阶段四之二）。
+//
+// 关键契约：草稿态一律不标（否则点一次提取就满屏标记）、标记是派生的
+// （撤销/改回来自动消失）、大纲外内容要能认出来。
+// ============================================================
+
+import { render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { Editor } from '../components/Editor'
+import { useApp } from '../store'
+import { sourceSignature } from '../lib/outline'
+import type { OutlineNode } from '../types'
+import { makeDoc, seedState } from './helpers'
+
+const state = () => useApp.getState()
+
+/** 种三段的文档 + 指定的大纲（p1 映射第一章，p3 不在大纲里） */
+function seed(texts: string[], nodes: (ids: string[]) => OutlineNode[], adopted = true): void {
+  const base = makeDoc(texts[0] ?? '')
+  const doc = { ...base, title: '标注测试', paragraphs: texts.map((t) => ({ id: `p-${t}`, text: t })) }
+  const ids = doc.paragraphs.map((p) => p.id)
+  seedState({ doc, activeParagraphId: ids[0] })
+  useApp.setState({
+    outline: {
+      version: 1,
+      nodes: nodes(ids),
+      sourceSig: sourceSignature(doc.paragraphs),
+      extractedAt: 1000,
+      adopted,
+    },
+  })
+}
+
+const node = (id: string, title: string, paragraphIds: string[], editedAt?: number): OutlineNode => ({
+  id,
+  title,
+  level: 1,
+  paragraphIds,
+  ...(editedAt === undefined ? {} : { editedAt }),
+})
+
+describe('正文的大纲标注', () => {
+  beforeEach(() => {
+    seedState()
+  })
+
+  it('节点被改过的段落标「大纲待同步」并打点', () => {
+    seed(['甲', '乙', '丙'], (ids) => [
+      node('o1', '第一章', [ids[0]], 5000),
+      node('o2', '第二章', [ids[1]]),
+    ])
+    render(<Editor />)
+
+    const para = screen.getByLabelText('第 1 段正文').closest('.para')
+    expect(para?.querySelector('.para-dot--stale')).toBeTruthy()
+    expect(para?.querySelector('.para-badge--stale')?.textContent).toBe('大纲待同步')
+    // 正常段落不标
+    expect(screen.getByLabelText('第 2 段正文').closest('.para')?.querySelector('.para-dot')).toBeNull()
+  })
+
+  it('不属于任何大纲节点的段落标「大纲外内容」', () => {
+    seed(['甲', '乙', '丙'], (ids) => [node('o1', '第一章', [ids[0], ids[1]])])
+    render(<Editor />)
+
+    const para = screen.getByLabelText('第 3 段正文').closest('.para')
+    expect(para?.querySelector('.para-dot--orphan')).toBeTruthy()
+    expect(para?.querySelector('.para-badge--orphan')?.textContent).toBe('大纲外内容')
+  })
+
+  it('草稿态一个都不标（避免点一次提取满屏标记）', () => {
+    seed(
+      ['甲', '乙', '丙'],
+      (ids) => [node('o1', '第一章', [ids[0]], 5000)],
+      false,
+    )
+    render(<Editor />)
+
+    expect(document.querySelector('.para-dot')).toBeNull()
+    expect(document.querySelector('.para-badge--stale')).toBeNull()
+    expect(document.querySelector('.para-badge--orphan')).toBeNull()
+  })
+
+  it('没有大纲时不把全篇标成「大纲外内容」', () => {
+    seed(['甲', '乙'], () => [])
+    render(<Editor />)
+    expect(document.querySelector('.para-dot')).toBeNull()
+  })
+
+  it('标记是派生的：点「已同步」后段落标记消失', () => {
+    seed(['甲'], (ids) => [node('o1', '第一章', [ids[0]], 5000)])
+    const { rerender } = render(<Editor />)
+    expect(document.querySelector('.para-dot--stale')).toBeTruthy()
+
+    useApp.setState({ sheet: 'outline' })
+    state().markOutlineNodeSynced('o1')
+    rerender(<Editor />)
+    expect(document.querySelector('.para-dot--stale')).toBeNull()
+  })
+})

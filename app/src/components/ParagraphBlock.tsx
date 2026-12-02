@@ -9,6 +9,7 @@ import type {
 } from 'react'
 import { useApp } from '../store'
 import type { ID, Paragraph } from '../types'
+import type { ParagraphMark } from '../lib/outline'
 
 // ============================================================
 // 模块级注册表：store 只记录「哪一段被激活」，但真正把焦点/光标
@@ -100,9 +101,11 @@ interface ParagraphBlockProps {
   index: number
   active: boolean
   inContext: boolean
+  /** 大纲一致性标注：待同步 / 大纲外（派生自大纲，不落盘） */
+  outlineMark?: ParagraphMark | null
 }
 
-export function ParagraphBlock({ para, index, active, inContext }: ParagraphBlockProps): JSX.Element {
+export function ParagraphBlock({ para, index, active, inContext, outlineMark }: ParagraphBlockProps): JSX.Element {
   const taRef = useRef<HTMLTextAreaElement | null>(null)
   const boxRef = useRef<HTMLDivElement | null>(null)
   const composingRef = useRef(false)
@@ -309,12 +312,15 @@ export function ParagraphBlock({ para, index, active, inContext }: ParagraphBloc
       {/* 版心左栏：mono 段号。点留白也进编辑（handleBoxClick 委托到整块） */}
       <span className="para-gutter" aria-hidden="true">
         <span className="para-idx">{index + 1}</span>
+        {outlineMark && <span className={`para-dot para-dot--${outlineMark}`} />}
       </span>
       <div className="para-main">
-        {(active || inContext) && (
+        {(active || inContext || Boolean(outlineMark)) && (
           <div className="para-head">
             {active && !readOnly && <span className="para-kicker">编辑中</span>}
             {inContext && <span className="para-badge">上下文</span>}
+            {outlineMark === 'stale' && <span className="para-badge para-badge--stale">大纲待同步</span>}
+            {outlineMark === 'orphan' && <span className="para-badge para-badge--orphan">大纲外内容</span>}
           </div>
         )}
         <textarea

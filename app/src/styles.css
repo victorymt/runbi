@@ -1897,3 +1897,43 @@ select {
   font-size: 12px;
   line-height: 1;
 }
+
+/* ============================================================
+   大纲一致性标注（段落侧栏）
+   全部派生自大纲 + 正文，不落盘：撤销大纲编辑后标记自动回退。
+   ============================================================ */
+
+.para-dot {
+  display: block;
+  width: 4px;
+  height: 4px;
+  margin: 3px auto 0;
+  border-radius: 50%;
+}
+
+/* 待同步：所属节点在提取后被改过，正文可能落后于大纲 */
+.para-dot--stale {
+  background: var(--accent);
+}
+
+/* 大纲外：不属于任何节点（提取后又新写的段落） */
+.para-dot--orphan {
+  background: var(--line-strong);
+}
+
+.para-badge--stale {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.para-badge--orphan {
+  border-color: var(--line-strong);
+  color: var(--muted);
+}
+
+/* 「已同步」是行内的小动作按钮，不要撑高整行 */
+.outline-sync {
+  padding: 1px 6px;
+  font-size: 10px;
+  line-height: 1.5;
+}

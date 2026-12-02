@@ -453,6 +453,55 @@ export function outlineToContextText(
   return { text: lines.join('\n'), droppedLevels: [...dropped].sort((a, b) => a - b) }
 }
 
+/** 段落的标注状态：待同步（所属节点被改过）或大纲外（不属于任何节点） */
+export type ParagraphMark = 'stale' | 'orphan'
+
+/**
+ * 段落侧栏的标注：每段一个状态，没标记的段不出现在结果里。
+ *
+ * 全部**派生计算**、不落盘：撤销大纲编辑后标记自动回退，正文删了标记也跟着消失。
+ * 草稿态（未采纳）一律不标 —— 否则用户点一次提取就满屏标记，会学会无视所有提示。
+ */
+export function paragraphOutlineMarks(
+  nodes: OutlineNode[],
+  outline: StoredOutline,
+  paragraphs: Paragraph[],
+): Map<ID, ParagraphMark> {
+  const marks = new Map<ID, ParagraphMark>()
+  if (!outline.adopted || nodes.length === 0) return marks
+  const ownerOf = new Map<ID, OutlineNode>()
+  for (const node of nodes) {
+    for (const id of node.paragraphIds) ownerOf.set(id, node)
+  }
+  for (const paragraph of paragraphs) {
+    const owner = ownerOf.get(paragraph.id)
+    if (!owner) {
+      marks.set(paragraph.id, 'orphan')
+      continue
+    }
+    if (nodeSyncState(owner, outline) === 'stale') marks.set(paragraph.id, 'stale')
+  }
+  return marks
+}
+
+/**
+ * 标记节点「已同步」：清掉 editedAt。
+ *
+ * 对应需求 5.3 的两条手动收敛路径（改完正文后确认、或有意保留现状）——
+ * 两者对数据的影响一样，都是「这一轮不同步的提示到此为止」。
+ * 用户再次编辑该节点会重新打上 editedAt，标记随之回来。
+ */
+export function markNodeSynced(nodes: OutlineNode[], id: ID): OutlineNode[] {
+  const index = nodes.findIndex((n) => n.id === id)
+  if (index < 0) return nodes
+  const node = nodes[index]
+  if (node.editedAt === undefined) return nodes
+  const next = nodes.slice()
+  const { editedAt: _drop, ...rest } = node
+  next[index] = rest
+  return next
+}
+
 /** 节点对应的正文段落 id 集合（所有节点） */
 export function mappedParagraphIds(nodes: OutlineNode[]): Set<ID> {
   const set = new Set<ID>()

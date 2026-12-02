@@ -38,6 +38,7 @@ import {
   emptyOutline,
   insertNode,
   isOutlineStale,
+  markNodeSynced,
   moveNode,
   removeNode,
   siblingDropTarget,
@@ -196,6 +197,8 @@ interface AppState {
   dragOutlineNode: (id: ID, dropTo: number) => void
   /** 在当前上下文里加一张「大纲」卡片（已存在则不动），返回是否新增 */
   addOutlineToContext: () => boolean
+  /** 把节点标记为「已同步」：清掉 editedAt，这一轮的待同步提示到此为止 */
+  markOutlineNodeSynced: (id: ID) => void
   /** 采纳草稿（编辑任一节点也会自动采纳） */
   adoptOutline: () => void
   /** 恢复上一版大纲（重新提取 / 清空之前的那一版） */
@@ -1055,6 +1058,16 @@ export const useApp = create<AppState>((set, get) => ({
       ],
     })
     persistUserContext()
+  },
+
+  markOutlineNodeSynced: (id) => {
+    const { outline, readOnly } = get()
+    if (readOnly) return
+    const next = markNodeSynced(outline.nodes, id)
+    if (next === outline.nodes) return
+    set({ outline: { ...outline, nodes: next, adopted: true } })
+    persistOutline()
+    get().toast('已标记为同步', 'success')
   },
 
   addOutlineToContext: () => {

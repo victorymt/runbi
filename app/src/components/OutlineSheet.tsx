@@ -39,6 +39,7 @@ export function OutlineSheet() {
   const restorePrevious = useApp((s) => s.restoreOutlinePrevious)
   const dragNode = useApp((s) => s.dragOutlineNode)
   const changeLevel = useApp((s) => s.changeOutlineLevel)
+  const markSynced = useApp((s) => s.markOutlineNodeSynced)
   const clearOutline = useApp((s) => s.clearOutline)
 
   /** 正在编辑的节点 id（行内输入） */
@@ -327,7 +328,21 @@ export function OutlineSheet() {
 
                     <div className="outline-meta">
                       {state === 'unwritten' && <span className="outline-tag">尚无正文</span>}
-                      {state === 'stale' && <span className="outline-tag outline-tag--stale">待同步</span>}
+                      {state === 'stale' && (
+                        <>
+                          <span className="outline-tag outline-tag--stale">待同步</span>
+                          {/* 收敛路径：改完正文后确认，或有意保留现状——两者对数据的影响一样 */}
+                          <button
+                            type="button"
+                            className="btn btn--sm outline-sync"
+                            onClick={() => markSynced(node.id)}
+                            disabled={readOnly}
+                            title="正文已经跟上这条大纲（或有意保持现状），不再提示"
+                          >
+                            已同步
+                          </button>
+                        </>
+                      )}
                       <span className="outline-count">{node.paragraphIds.length} 段</span>
                     </div>
                   </div>

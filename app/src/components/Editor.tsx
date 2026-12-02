@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { paragraphOutlineMarks } from '../lib/outline'
 import type { JSX } from 'react'
 import { useApp } from '../store'
 import { ParagraphBlock } from './ParagraphBlock'
@@ -12,6 +13,7 @@ export function Editor(): JSX.Element {
   // 只订阅结果卡应该挂在哪一段：流式 delta 不会让整个编辑器重渲染
   const resultTargetId = useApp((s) => (s.run ? s.run.targetParagraphId : null))
   const contextCards = useApp((s) => s.contextCards)
+  const outline = useApp((s) => s.outline)
   const backToList = useApp((s) => s.backToList)
   const renameDoc = useApp((s) => s.renameDoc)
   const openSheet = useApp((s) => s.openSheet)
@@ -116,6 +118,10 @@ export function Editor(): JSX.Element {
   const chars = useMemo(
     () => doc?.paragraphs.reduce((n, p) => n + p.text.length, 0) ?? 0,
     [doc],
+  )
+  const outlineMarks = useMemo(
+    () => (doc ? paragraphOutlineMarks(outline.nodes, outline, doc.paragraphs) : new Map()),
+    [outline, doc],
   )
   const ctxIds = useMemo(() => {
     const set = new Set<string>()
@@ -278,6 +284,7 @@ export function Editor(): JSX.Element {
                   index={i}
                   active={p.id === activeId}
                   inContext={ctxIds.has(p.id)}
+                  outlineMark={outlineMarks.get(p.id)}
                 />
                 {/* 结果卡就挂在被改的那一段后面，一眼能看到改的是哪段 */}
                 {resultTargetId === p.id && <ResultCard />}

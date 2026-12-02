@@ -83,6 +83,8 @@ import {
   sourceSignature,
   updateNode,
   outlineToContextText,
+  markNodeSynced,
+  paragraphOutlineMarks,
 } from '../src/lib/outline.ts'
 import {
   MAX_TOKENS_DEFAULT,
@@ -2757,6 +2759,43 @@ test('outline: subtreeRange 覆盖整棵子树', () => {
   eq(subtreeRange(nodes, 0), { start: 0, end: 4 })
   eq(subtreeRange(nodes, 1), { start: 1, end: 3 })
   eq(subtreeRange(nodes, 4), { start: 4, end: 5 })
+})
+
+test('outline: 段落标注——待同步 / 大纲外，草稿态一律不标', () => {
+  const paragraphs = [olPara('p1', '甲'), olPara('p2', '乙'), olPara('p3', '丙')]
+  const nodes = [
+    { ...olNode('第一章', 1), paragraphIds: ['p1'], editedAt: 2000 },
+    { ...olNode('第二章', 1), paragraphIds: ['p2'] },
+  ]
+  const adopted = { version: 1, nodes, sourceSig: '', extractedAt: 1000, adopted: true }
+  const marks = paragraphOutlineMarks(nodes, adopted, paragraphs)
+  // p1 所属节点在提取后被改过 → 待同步；p3 不属于任何节点 → 大纲外；p2 正常
+  eq([...marks.keys()].sort(), ['p1', 'p3'])
+  eq(marks.get('p1'), 'stale')
+  eq(marks.get('p3'), 'orphan')
+
+  // 草稿态：一个都不标（否则点一次提取就满屏标记）
+  const draft = { ...adopted, adopted: false }
+  eq(paragraphOutlineMarks(nodes, draft, paragraphs).size, 0)
+  // 没有大纲：也不标（否则全篇都是「大纲外内容」）
+  eq(paragraphOutlineMarks([], { ...adopted, nodes: [] }, paragraphs).size, 0)
+})
+
+test('outline: 标记已同步清掉 editedAt，标记随之消失；再编辑会回来', () => {
+  const paragraphs = [olPara('p1', '甲')]
+  const nodes = [{ ...olNode('第一章', 1), paragraphIds: ['p1'], editedAt: 2000 }]
+  const outline = { version: 1, nodes, sourceSig: '', extractedAt: 1000, adopted: true }
+  eq(paragraphOutlineMarks(nodes, outline, paragraphs).get('p1'), 'stale')
+
+  const synced = markNodeSynced(nodes, nodes[0].id)
+  ok(synced !== nodes, '应产生新数组')
+  eq(synced[0].editedAt, undefined)
+  eq(paragraphOutlineMarks(synced, outline, paragraphs).size, 0)
+
+  // 已经是同步态：原样返回同一引用（不写盘）
+  ok(markNodeSynced(synced, synced[0].id) === synced)
+  // 再编辑一次，标记回来
+  eq(paragraphOutlineMarks(updateNode(synced, synced[0].id, { title: '改名' }, 3000), outline, paragraphs).get('p1'), 'stale')
 })
 
 test('outline: 派生状态 ok / stale / unwritten', () => {

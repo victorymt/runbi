@@ -441,6 +441,27 @@ describe('大纲面板（阶段二）', () => {
     expect((screen.getByRole('button', { name: '拖动「第一节」调整同级顺序' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('待同步节点可以直接「已同步」，标记随之消失', async () => {
+    const user = userEvent.setup()
+    const doc = docWith(['甲段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id, sheet: 'outline' })
+    useApp.setState({
+      outline: {
+        version: 1,
+        nodes: [{ id: 'n甲', title: '第一章', level: 1, paragraphIds: [doc.paragraphs[0].id], editedAt: 5000 }],
+        sourceSig: sourceSignature(doc.paragraphs),
+        extractedAt: 1000,
+        adopted: true,
+      },
+    })
+    render(<OutlineSheet />)
+
+    expect(screen.getByText('待同步')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: '已同步' }))
+    expect(state().outline.nodes[0].editedAt).toBeUndefined()
+    expect(screen.queryByText('待同步')).toBeNull()
+  })
+
   it('未写正文的条目显示「尚无正文」标记', () => {
     openPanel([node('有正文', 1, ['p1']), node('还没写', 1, [])])
     render(<OutlineSheet />)
