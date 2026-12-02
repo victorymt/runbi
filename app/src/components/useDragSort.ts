@@ -72,12 +72,15 @@ export function useDragSort({ enabled, count, onDrop }: UseDragSortOptions): Dra
     overPosition: 'before',
   })
   const fromIndexRef = useRef<number | null>(null)
+  /** 本次手势的触点 id：拖动中忽略其它触点（多指误点不能改排序） */
+  const activePointerRef = useRef<number | null>(null)
 
   // window 上兜底监听的解绑函数（用 ref 间接引用，避免 cancel 与它互相依赖）
   const detachWindowEndRef = useRef<(() => void) | null>(null)
 
   const cancel = useCallback(() => {
     fromIndexRef.current = null
+    activePointerRef.current = null
     detachWindowEndRef.current?.()
     detachWindowEndRef.current = null
     setState({ draggingIndex: null, overIndex: null, overPosition: 'before' })
@@ -107,8 +110,12 @@ export function useDragSort({ enabled, count, onDrop }: UseDragSortOptions): Dra
     (index: number, e: ReactPointerEvent<HTMLElement>) => {
       if (!enabled) return
       if (e.button !== 0) return // 只响应左键 / 单指
+      // 已经在拖：忽略其它触点的按下。否则第二根手指点另一行会覆盖 fromIndex，
+      // 之后任一指抬起都会算出一次「真实排序」，一次误点就改动数据。
+      if (activePointerRef.current !== null && activePointerRef.current !== e.pointerId) return
       e.preventDefault()
       e.stopPropagation()
+      activePointerRef.current = e.pointerId
       fromIndexRef.current = index
       setState({ draggingIndex: index, overIndex: index, overPosition: 'before' })
       try {
@@ -122,8 +129,9 @@ export function useDragSort({ enabled, count, onDrop }: UseDragSortOptions): Dra
         if (ev.pointerId !== pointerId) return
         cancel()
       }
-      // 覆盖前先解绑上一轮：一次拖动还没收尾就又起手（快速连点/多指）会留下孤儿监听，
-      // 之后任意 pointerup 都会多触发一次 cancel，甚至把下一次拖动提前取消
+      // 覆盖前先解绑上一轮：同一触点未收尾就又起手（快速连点 / capture 丢失重发）时会留下孤儿监听，
+      // 之后任意 pointerup 都会多触发一次 cancel。上面按 pointerId 的守卫已经挡住「另一根手指」，
+      // 这里挡的是同一触点重入，属纵深防御（行为上难以观测，故没有对应变异）。
       detachWindowEndRef.current?.()
       window.addEventListener('pointerup', finish)
       window.addEventListener('pointercancel', finish)
@@ -137,6 +145,8 @@ export function useDragSort({ enabled, count, onDrop }: UseDragSortOptions): Dra
 
   const onHandlePointerMove = useCallback((e: ReactPointerEvent<HTMLElement>) => {
     if (fromIndexRef.current === null) return
+    // 只认本次手势的触点：另一根手指的移动不能驱动占位线
+    if (activePointerRef.current !== null && activePointerRef.current !== e.pointerId) return
     e.preventDefault()
     const hit = rowAtPoint(e.clientX, e.clientY)
     if (!hit) {
@@ -154,8 +164,11 @@ export function useDragSort({ enabled, count, onDrop }: UseDragSortOptions): Dra
 
   const onHandlePointerUp = useCallback(
     (e: ReactPointerEvent<HTMLElement>) => {
+      // 只认本次手势的触点：另一个触点的手柄 up 不该提交排序
+      if (activePointerRef.current !== null && activePointerRef.current !== e.pointerId) return
       const from = fromIndexRef.current
       fromIndexRef.current = null
+      activePointerRef.current = null
       if (from === null) {
         setState({ draggingIndex: null, overIndex: null, overPosition: 'before' })
         return

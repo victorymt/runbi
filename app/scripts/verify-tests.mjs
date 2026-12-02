@@ -960,6 +960,15 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/dragSort.test.tsx'] },
   },
   {
+    name: '拖动中忽略其它触点的按下（多指不误提交排序）',
+    file: 'src/components/useDragSort.ts',
+    search:
+      "      if (activePointerRef.current !== null && activePointerRef.current !== e.pointerId) return\n      e.preventDefault()",
+    replace: '      e.preventDefault()',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/dragSort.test.tsx'] },
+  },
+
+  {
     name: 'window 兜底只收尾本次触碰点（多指不误伤）',
     file: 'src/components/useDragSort.ts',
     search: '        if (ev.pointerId !== pointerId) return',

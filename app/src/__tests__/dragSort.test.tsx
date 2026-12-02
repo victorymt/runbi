@@ -182,6 +182,33 @@ describe('useDragSort', () => {
     expect((screen.getByTestId('state-0') as HTMLElement).textContent).toBe('')
   })
 
+  it('拖动中另一根手指点另一行手柄：不覆盖本次手势，也不会误提交排序', () => {
+    stubGeometry(5)
+    render(<Harness count={5} />)
+    const handleA = screen.getByTestId('handle-0')
+    const handleB = screen.getByTestId('handle-3')
+
+    fireEvent.pointerDown(handleA, { clientY: 50, clientX: 0, button: 0, pointerId: 1 })
+    fireEvent.pointerMove(handleA, { clientY: 280, clientX: 0, pointerId: 1 })
+    expect((screen.getByTestId('state-0') as HTMLElement).textContent).toBe('dragging')
+
+    // 手指 B 点另一行的手柄：不该接管这次拖动
+    fireEvent.pointerDown(handleB, { clientY: 350, clientX: 0, button: 0, pointerId: 2 })
+    expect((screen.getByTestId('state-0') as HTMLElement).textContent).toBe('dragging')
+    // B 的移动也不能驱动占位线
+    fireEvent.pointerMove(handleB, { clientY: 120, clientX: 0, pointerId: 2 })
+    expect((screen.getByTestId('state-0') as HTMLElement).textContent).toBe('dragging')
+
+    // B 抬起：不该产生一次「真实排序」
+    fireEvent.pointerUp(handleB, { clientY: 120, clientX: 0, pointerId: 2 })
+    expect((screen.getByTestId('drops') as HTMLElement).textContent).toBe('[]')
+    expect((screen.getByTestId('state-0') as HTMLElement).textContent).toBe('dragging')
+
+    // A 正常松手才提交、且 from 仍是第 0 行
+    fireEvent.pointerUp(handleA, { clientY: 280, clientX: 0, pointerId: 1 })
+    expect((screen.getByTestId('drops') as HTMLElement).textContent).toBe(JSON.stringify([{ from: 0, to: 2 }]))
+  })
+
   it('拖动中给出落点反馈：被拖行标 dragging，目标行给出 before / after 占位', () => {
     stubGeometry(5)
     render(<Harness count={5} />)
