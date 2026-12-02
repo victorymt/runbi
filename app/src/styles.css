@@ -1934,8 +1934,9 @@ select {
 /* 「已同步」是行内的小动作按钮，不要撑高整行 */
 .outline-sync {
   /* .btn--sm 的 min-height 会把这一行撑到 36px，这里保持行内小尺寸（约 19px 高），
-     再用伪元素把热区撑到 44px —— 视觉不变、好点，和拖拽手柄同一套做法。
-     单纯调 min-height 只能把 19px 变成 22px，「点不中」只是变成「仍偏难点中」。 */
+     再用伪元素把热区往下撑（约 31px）—— 视觉不变、好点，和拖拽手柄同一套做法。
+     只向下扩：.outline-meta 的 margin-top 只有 5px，向上扩会盖到标题下半部分，
+     点标题进不了行内编辑（拖拽手柄踩过同一个坑）。向下有 12px 的 padding-bottom 可用。 */
   position: relative;
   min-height: 0;
   padding: 1px 6px;
@@ -1946,7 +1947,7 @@ select {
 .outline-sync::after {
   content: '';
   position: absolute;
-  inset: -12px -8px;
+  inset: 0 -8px -12px;
 }
 
 .outline-sync:hover:not(:disabled) {
