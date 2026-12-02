@@ -63,6 +63,7 @@ function Harness({ count, enabled = true }: { count: number; enabled?: boolean }
             onPointerDown={(e: ReactPointerEvent<HTMLElement>) => drag.onHandlePointerDown(i, e)}
             onPointerMove={drag.onHandlePointerMove}
             onPointerUp={drag.onHandlePointerUp}
+            onPointerCancel={drag.onHandlePointerCancel}
           >
             ⠿
           </button>
@@ -207,6 +208,25 @@ describe('useDragSort', () => {
     // A 正常松手才提交、且 from 仍是第 0 行
     fireEvent.pointerUp(handleA, { clientY: 280, clientX: 0, pointerId: 1 })
     expect((screen.getByTestId('drops') as HTMLElement).textContent).toBe(JSON.stringify([{ from: 0, to: 2 }]))
+  })
+
+  it('另一根手指被系统取消（pointercancel）不会作废本次拖动', () => {
+    stubGeometry(5)
+    render(<Harness count={5} />)
+    const handleA = screen.getByTestId('handle-0')
+    const handleB = screen.getByTestId('handle-3')
+
+    fireEvent.pointerDown(handleA, { clientY: 50, clientX: 0, button: 0, pointerId: 1 })
+    expect((screen.getByTestId('state-0') as HTMLElement).textContent).toBe('dragging')
+
+    // 手指 B 按在同一/另一手柄上后被系统取消：不该终止 A 的拖动
+    fireEvent.pointerDown(handleB, { clientY: 350, clientX: 0, button: 0, pointerId: 2 })
+    fireEvent.pointerCancel(handleB, { clientY: 350, clientX: 0, pointerId: 2 })
+    expect((screen.getByTestId('state-0') as HTMLElement).textContent).toBe('dragging')
+
+    // 本次手势自己的触点被取消才收尾
+    fireEvent.pointerCancel(handleA, { clientY: 50, clientX: 0, pointerId: 1 })
+    expect((screen.getByTestId('state-0') as HTMLElement).textContent).toBe('')
   })
 
   it('拖动中给出落点反馈：被拖行标 dragging，目标行给出 before / after 占位', () => {

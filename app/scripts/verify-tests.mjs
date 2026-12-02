@@ -969,6 +969,14 @@ const MUTATIONS = [
   },
 
   {
+    name: '元素级 pointercancel 也按 pointerId 过滤',
+    file: 'src/components/useDragSort.ts',
+    search:
+      '      if (activePointerRef.current !== null && activePointerRef.current !== e.pointerId) return\n      cancel()',
+    replace: '      cancel()',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/dragSort.test.tsx'] },
+  },
+  {
     name: 'window 兜底只收尾本次触碰点（多指不误伤）',
     file: 'src/components/useDragSort.ts',
     search: '        if (ev.pointerId !== pointerId) return',

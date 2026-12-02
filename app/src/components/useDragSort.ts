@@ -29,8 +29,8 @@ export interface DragSortHandlers {
   onHandlePointerMove: (e: ReactPointerEvent<HTMLElement>) => void
   /** 挂在同一个手柄上：松手提交 */
   onHandlePointerUp: (e: ReactPointerEvent<HTMLElement>) => void
-  /** 手势被打断（系统取消、Esc） */
-  onHandlePointerCancel: () => void
+  /** 手势被打断（系统取消）：按 pointerId 过滤，别的触点被系统取消不该终止本次拖动 */
+  onHandlePointerCancel: (e: ReactPointerEvent<HTMLElement>) => void
   cancel: () => void
   isDragging: (index: number) => boolean
   /** 第 index 行要不要显示插入占位线：在它的上方（before）还是下方（after） */
@@ -186,6 +186,16 @@ export function useDragSort({ enabled, count, onDrop }: UseDragSortOptions): Dra
     [onDrop],
   )
 
+  const onHandlePointerCancel = useCallback(
+    (e: ReactPointerEvent<HTMLElement>) => {
+      // 与 move/up 一致：只有本次手势的触点被取消才终止拖动。
+      // 否则第二根手指按在手柄上又被系统取消，会把第一根手指正在进行的拖动一起作废。
+      if (activePointerRef.current !== null && activePointerRef.current !== e.pointerId) return
+      cancel()
+    },
+    [cancel],
+  )
+
   const isDragging = useCallback((index: number) => state.draggingIndex === index, [state.draggingIndex])
 
   const placeholderAt = useCallback(
@@ -202,7 +212,7 @@ export function useDragSort({ enabled, count, onDrop }: UseDragSortOptions): Dra
     onHandlePointerDown,
     onHandlePointerMove,
     onHandlePointerUp,
-    onHandlePointerCancel: cancel,
+    onHandlePointerCancel,
     cancel,
     isDragging,
     placeholderAt,
