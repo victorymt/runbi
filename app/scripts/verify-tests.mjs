@@ -1265,7 +1265,17 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
   {
-    name: '关闭当前标签也取消提取（后台标签不误杀）',
+    name: '关闭后台标签不误杀当前文档的提取',
+    file: 'src/store.ts',
+    search: '    if (isActive) abortOutlineExtract()',
+    replace: '    abortOutlineExtract()',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
+  },
+  {
+    name: '关闭当前标签也取消提取',
+    file: 'src/store.ts',
+    search: '    if (isActive) abortOutlineExtract()',
+    replace: '    // 变异：不取消提取',
     file: 'src/store.ts',
     search: '    if (isActive) abortOutlineExtract()',
     replace: '    // 变异：不取消提取',
