@@ -183,7 +183,8 @@ export interface AiSettings {
 
 // ---------------- 上下文 ----------------
 
-export type ContextKind = 'paragraphs' | 'document' | 'note'
+/** outline = 引用当前文档的大纲（只存引用，注入时实时读，避免「看到新的、发出去旧的」） */
+export type ContextKind = 'paragraphs' | 'document' | 'note' | 'outline'
 
 /**
  * 上下文卡片：用户可以看见、删除、启用/禁用的「本次送给模型的内容」。

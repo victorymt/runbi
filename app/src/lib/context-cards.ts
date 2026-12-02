@@ -23,10 +23,12 @@ export const AUTO_EXCLUDED_MAX = 500
 
 /** 卡片标题的默认值：清空标题（内存态）与读回清洗共用同一套规则，避免两处文案漂移 */
 export function defaultLabelOf(kind: ContextKind): string {
-  return kind === 'note' ? '备注' : '上下文'
+  if (kind === 'note') return '备注'
+  if (kind === 'outline') return '大纲'
+  return '上下文'
 }
 
-const KINDS: ContextKind[] = ['paragraphs', 'document', 'note']
+const KINDS: ContextKind[] = ['paragraphs', 'document', 'note', 'outline']
 
 export function emptyStoredContext(): StoredContext {
   return { version: 1, cards: [], autoExcluded: [] }
@@ -70,6 +72,10 @@ function normalizeCard(raw: unknown): ContextCard | null {
   if (kind === 'note') {
     if (!text.trim()) return null
     return { id, kind, label: label || defaultLabelOf(kind), text, source: 'user', enabled: r.enabled !== false }
+  }
+  // 大纲卡片只做引用、不带内容：注入时从当前文档实时读大纲，所以不需要段落引用
+  if (kind === 'outline') {
+    return { id, kind, label: label || defaultLabelOf(kind), source: 'user', enabled: r.enabled !== false }
   }
   // 段落类卡片没有段落引用就是一张永远发不出内容的空卡
   if (paragraphIds.length === 0) return null

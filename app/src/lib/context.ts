@@ -12,6 +12,7 @@ import type {
   ChatMessage,
   ContextCard,
   ID,
+  OutlineNode,
   Paragraph,
 } from '../types'
 import { CUSTOM_ACTION, actionMeta } from './actions.ts'
@@ -23,6 +24,7 @@ import {
   effectiveMaxTokens,
 } from './limits.ts'
 import { MESSAGE_OVERHEAD_TOKENS, estimateTokens } from './token.ts'
+import { OUTLINE_MAX_LEVEL, outlineToContextText } from './outline.ts'
 
 /** 续写/改写时，最多带几段「后文」供衔接（导出给测试引用，避免两边各抄一份） */
 export const FOLLOW_MAX_PARAS = 2
@@ -38,6 +40,8 @@ export interface BuildPromptInput {
   targetIndex: number
   paragraphs: Paragraph[]
   contextCards: ContextCard[]
+  /** 当前文档的大纲节点：outline 卡片注入时实时读它（卡片本身不存快照） */
+  outlineNodes?: OutlineNode[]
   settings: AiSettings
 }
 
@@ -104,6 +108,8 @@ interface PreparedCard {
 }
 
 interface Prepared {
+  /** 大纲单独成段（结构指令，不能混进【上下文】否则会被当素材复述）；空大纲为 null */
+  outline: { label: string; content: string } | null
   targetIndex: number
   targetText: string
   cards: PreparedCard[]
@@ -145,7 +151,10 @@ function truncateChars(text: string, max: number): string {
   return chars.slice(0, max - 1).join('').trimEnd() + '…'
 }
 
-function prepare(input: BuildPromptInput): Prepared {
+/**
+ * @param outlineLevel 大纲注入到第几层（超预算时从最深层开始往下砍）
+ */
+function prepare(input: BuildPromptInput, outlineLevel: number = OUTLINE_MAX_LEVEL): Prepared {
   const paragraphs = input.paragraphs ?? []
   const byId = new Map<ID, string>()
   for (const p of paragraphs) byId.set(p.id, p.text ?? '')
@@ -175,8 +184,16 @@ function prepare(input: BuildPromptInput): Prepared {
   const hasMoreFollowing = paragraphs.length > targetIndex + 1 + followParas.length
 
   const cards: PreparedCard[] = []
+  let outline: Prepared['outline'] = null
   for (const card of input.contextCards ?? []) {
     if (card.enabled === false) continue
+    // 大纲卡：只存引用，注入时按当前大纲实时渲染；空大纲自动跳过（不发空的【大纲】段）
+    if (card.kind === 'outline') {
+      const rendered = outlineToContextText(input.outlineNodes ?? [], outlineLevel)
+      if (!rendered.text.trim()) continue
+      outline = { label: (card.label ?? '').trim() || defaultLabelOf(card.kind), content: rendered.text }
+      continue
+    }
     // 后文已经单独成段，避免和上下文卡重复
     if (
       wantsFollowing &&
@@ -197,7 +214,15 @@ function prepare(input: BuildPromptInput): Prepared {
     })
   }
 
-  return { targetIndex, targetText, cards, followingText, followingIds: usedFollowingIds, hasMoreFollowing }
+  return {
+    outline,
+    targetIndex,
+    targetText,
+    cards,
+    followingText,
+    followingIds: usedFollowingIds,
+    hasMoreFollowing,
+  }
 }
 
 function targetSectionLabel(input: BuildPromptInput, prepared: Prepared): string {
@@ -220,6 +245,13 @@ function buildSystem(input: BuildPromptInput): string {
 function buildUser(input: BuildPromptInput, prepared: Prepared, followingText: string, hasMoreFollowing: boolean): string {
   const parts: string[] = []
   parts.push(`【任务】\n${taskCopy(input).instruction}`)
+
+  // 大纲紧跟任务之后、上下文之前，单独成段：它是结构指令，混进【上下文】会被当成素材复述
+  if (prepared.outline) {
+    parts.push(
+      `【大纲】（全文结构，用于把握整体走向与各节边界；不要把它当正文复述）\n${prepared.outline.content}`,
+    )
+  }
 
   if (prepared.cards.length > 0) {
     const blocks = prepared.cards.map((c, i) => `[上下文 ${i + 1}｜${c.label}]\n${c.content}`)
@@ -282,16 +314,34 @@ export function budgetOf(
  */
 export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
   const system = buildSystem(input)
-  const prepared = prepare(input)
   // 普通对话按 maxTokens 预留；FIM 才用 4096 的专用上限（见 buildFimPrompt）
   const { usable } = budgetOf(input.settings)
 
+  let outlineLevel = OUTLINE_MAX_LEVEL
+  let prepared = prepare(input, outlineLevel)
   let cards = prepared.cards
   let followingText = prepared.followingText
   const trimmed: string[] = []
 
   let user = buildUser(input, { ...prepared, cards }, followingText, prepared.hasMoreFollowing)
   let tokens = promptTokensOf(system, user)
+
+  // 超预算时先砍大纲的最深层（第 3 层 → 第 2 层），再动上下文卡片。
+  // 顺序有讲究：大纲是结构约束，砍掉一层比整张卡被丢弃的损失小得多，
+  // 而卡片里可能有用户特意挑的素材。
+  while (tokens > usable && prepared.outline && outlineLevel > 1) {
+    const before = prepared.outline.content
+    outlineLevel -= 1
+    prepared = prepare(input, outlineLevel)
+    // 第 2 层也砍完还没进预算、或本来就没有更深内容：不再重复裁剪
+    if (!prepared.outline || prepared.outline.content === before) {
+      if (!prepared.outline) break
+      continue
+    }
+    trimmed.push(`大纲较长，已省略第 ${outlineLevel + 1} 层条目（超出模型上下文预算）`)
+    user = buildUser(input, { ...prepared, cards }, followingText, prepared.hasMoreFollowing)
+    tokens = promptTokensOf(system, user)
+  }
 
   // 自动卡按「离目标段落越远越先裁」排序（与下方注释的承诺一致）。
   // 卡上只有段落 id，这里换算成与目标段落的位置距离。
@@ -441,6 +491,7 @@ export function buildFimPrompt(input: BuildPromptInput): BuiltFimPrompt {
 
   const covered = new Map<ID, ContextCard>()
   const noteLabels: string[] = []
+  const outlineLabels: string[] = []
   const looseLabels: string[] = []
   for (const card of input.contextCards ?? []) {
     if (card.enabled === false) continue
@@ -451,6 +502,7 @@ export function buildFimPrompt(input: BuildPromptInput): BuiltFimPrompt {
     if (ownIds.length > 0 && ids.length === 0) continue
     if (ids.length === 0) {
       if (card.kind === 'note') noteLabels.push(label)
+      else if (card.kind === 'outline') outlineLabels.push(label)
       else looseLabels.push(label)
       continue
     }
@@ -487,6 +539,11 @@ export function buildFimPrompt(input: BuildPromptInput): BuiltFimPrompt {
   if (noteLabels.length > 0) {
     trimmed.push(
       `FIM 模式不发送备注「${noteLabels.join('、')}」（FIM 没有指令位，备注混进前文会破坏衔接；需要带上就关掉 FIM）`,
+    )
+  }
+  if (outlineLabels.length > 0) {
+    trimmed.push(
+      `FIM 模式不发送「${outlineLabels.join('、')}」（FIM 只有前文和后文，没有指令位，无法注入结构约束；需要按大纲生成请关掉 FIM）`,
     )
   }
   if (looseLabels.length > 0) {

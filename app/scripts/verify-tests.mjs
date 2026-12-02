@@ -226,9 +226,8 @@ const MUTATIONS = [
   {
     name: '后文 id 用真正拼进去的段落（不是窗口切片）',
     file: 'src/lib/context.ts',
-    search: '  return { targetIndex, targetText, cards, followingText, followingIds: usedFollowingIds, hasMoreFollowing }',
-    replace:
-      '  return { targetIndex, targetText, cards, followingText, followingIds: followParas.map((p) => p.id), hasMoreFollowing }',
+    search: '    followingIds: usedFollowingIds,',
+    replace: '    followingIds: followParas.map((p) => p.id),',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -776,8 +775,8 @@ const MUTATIONS = [
   {
     name: '卡片默认标题按类型区分',
     file: 'src/lib/context-cards.ts',
-    search: "  return kind === 'note' ? '备注' : '上下文'",
-    replace: "  return '上下文'",
+    search: "  if (kind === 'note') return '备注'",
+    replace: '  if (false) return \'备注\'',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
   },
   {
@@ -1583,6 +1582,76 @@ const MUTATIONS = [
     search: "    if (readOnly) return '只读状态下不能调整顺序'",
     replace: "    if (readOnly) return '同级没有其他条目，无需排序'",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
+  },
+  {
+    name: '大纲注入：空大纲自动跳过（不发空的【大纲】段）',
+    file: 'src/lib/context.ts',
+    search: '      if (!rendered.text.trim()) continue',
+    replace: '      if (false) continue',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '大纲注入：超预算时逐层往下砍',
+    file: 'src/lib/context.ts',
+    search: '    outlineLevel -= 1',
+    replace: '    outlineLevel = 1',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '大纲注入：省略层数如实写进 trimmed',
+    file: 'src/lib/context.ts',
+    search: '    trimmed.push(`大纲较长，已省略第 ${outlineLevel + 1} 层条目（超出模型上下文预算）`)',
+    replace: '    // 变异：不提示省略了哪一层',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '大纲注入：FIM 下明确提示不发送大纲',
+    file: 'src/lib/context.ts',
+    search: '      else if (card.kind === \'outline\') outlineLabels.push(label)',
+    replace: '      else if (card.kind === \'outline\') looseLabels.push(label)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '大纲注入文本带层级编号',
+    file: 'src/lib/outline.ts',
+    search: '    const path = counters.slice(0, node.level).join(\'.\')',
+    replace: '    const path = String(node.level)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '大纲注入按最大层截断',
+    file: 'src/lib/outline.ts',
+    search: '    if (node.level > maxLevel) {\n      dropped.add(node.level)\n      continue\n    }',
+    replace: '    if (false) {\n      dropped.add(node.level)\n      continue\n    }',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '上下文卡片：大纲卡只存引用（清洗不放行空引用卡）',
+    file: 'src/lib/context-cards.ts',
+    search: "  if (kind === 'outline') {",
+    replace: "  if (false) {",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '上下文面板：没有大纲时「加入大纲」禁用',
+    file: 'src/components/ContextSheet.tsx',
+    search: '                disabled={readOnly || outlineNodes.length === 0}',
+    replace: '                disabled={readOnly}',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx'] },
+  },
+  {
+    name: '上下文面板：大纲卡预览读实时大纲（不存快照）',
+    file: 'src/components/ContextSheet.tsx',
+    search: "  if (card.kind === 'outline') return outlineToContextText(outlineNodes).text",
+    replace: "  if (card.kind === 'outline') return card.text ?? ''",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx'] },
+  },
+  {
+    name: '大纲卡不会重复添加',
+    file: 'src/store.ts',
+    search: "    if (contextCards.some((c) => c.kind === 'outline')) return false",
+    replace: '    if (false) return false',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx'] },
   },
 ]
 

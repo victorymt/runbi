@@ -147,6 +147,75 @@ describe('ContextSheet', () => {
     expect(state().contextCards[0].enabled).toBe(true)
   })
 
+  it('没有大纲时「加入大纲」不可用，并能跳去提取', async () => {
+    const user = userEvent.setup()
+    const doc = makeCtxDoc()
+    openSheet(doc, [])
+    render(<ContextSheet />)
+
+    const btn = screen.getByRole('button', { name: '还没有大纲' }) as HTMLButtonElement
+    expect(btn.disabled).toBe(true)
+
+    await user.click(screen.getByRole('button', { name: '去提取大纲' }))
+    expect(state().sheet).toBe('outline')
+  })
+
+  it('有大纲时可以加入，加入后卡片显示大纲层级文本', async () => {
+    const user = userEvent.setup()
+    const doc = makeCtxDoc()
+    openSheet(doc, [])
+    useApp.setState({
+      outline: {
+        version: 1,
+        nodes: [
+          { id: 'o1', title: '第一章 深夜', level: 1, paragraphIds: [] },
+          { id: 'o2', title: '豆浆摊', level: 2, paragraphIds: [] },
+        ],
+        sourceSig: '',
+        extractedAt: Date.now(),
+        adopted: true,
+      },
+    })
+    render(<ContextSheet />)
+
+    await user.click(screen.getByRole('button', { name: '＋ 加入大纲' }))
+    expect(state().contextCards.filter((c) => c.kind === 'outline')).toHaveLength(1)
+    // 再点一次不该堆出第二张：卡片只存引用，重复添加没有意义
+    expect(state().addOutlineToContext()).toBe(false)
+    expect(state().contextCards.filter((c) => c.kind === 'outline')).toHaveLength(1)
+    // 预览显示的就是会真正注入的内容（层级编号）
+    expect(screen.getByText(/1 第一章 深夜/)).toBeTruthy()
+  })
+
+  it('大纲卡片只存引用：改完大纲预览立刻跟着变', () => {
+    const doc = makeCtxDoc()
+    openSheet(doc, [{ id: 'ol', kind: 'outline', label: '大纲', source: 'user', enabled: true }])
+    useApp.setState({
+      outline: {
+        version: 1,
+        nodes: [{ id: 'o1', title: '旧标题', level: 1, paragraphIds: [] }],
+        sourceSig: '',
+        extractedAt: Date.now(),
+        adopted: true,
+      },
+    })
+    const { rerender } = render(<ContextSheet />)
+    expect(screen.getByText(/旧标题/)).toBeTruthy()
+
+    useApp.setState({
+      outline: {
+        version: 1,
+        nodes: [{ id: 'o1', title: '新标题', level: 1, paragraphIds: [] }],
+        sourceSig: '',
+        extractedAt: Date.now(),
+        adopted: true,
+      },
+    })
+    rerender(<ContextSheet />)
+    expect(screen.getByText(/新标题/)).toBeTruthy()
+    expect(screen.queryByText(/旧标题/)).toBeNull()
+  })
+
   it('点 ✕ 删除卡片需要确认', async () => {
     const user = userEvent.setup()
     vi.spyOn(window, 'confirm').mockReturnValue(true)

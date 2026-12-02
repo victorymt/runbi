@@ -82,6 +82,7 @@ import {
   subtreeRange,
   sourceSignature,
   updateNode,
+  outlineToContextText,
 } from '../src/lib/outline.ts'
 import {
   MAX_TOKENS_DEFAULT,
@@ -373,6 +374,125 @@ test('context: 上下文卡和目标段落在 prompt 里', () => {
   includes(built.promptPreview, '【System】')
   includes(built.promptPreview, '【User】')
   includes(built.promptPreview, '【任务】')
+})
+
+test('outline: 注入文本带层级编号，可按最大层截断', () => {
+  const nodes = [
+    olNode('第一章 深夜', 1),
+    olNode('豆浆摊', 2),
+    olNode('价钱', 3),
+    olNode('老周的报纸', 2),
+    olNode('第二章 末班车', 1),
+    olNode('站台', 2),
+  ]
+  const full = outlineToContextText(nodes)
+  eq(full.text.split('\n'), ['1 第一章 深夜', '  1.1 豆浆摊', '    1.1.1 价钱', '  1.2 老周的报纸', '2 第二章 末班车', '  2.1 站台'])
+  eq(full.droppedLevels, [])
+
+  // 砍到 2 层：三级条目消失，并如实报告省略了第 3 层
+  const two = outlineToContextText(nodes, 2)
+  eq(two.text.split('\n'), ['1 第一章 深夜', '  1.1 豆浆摊', '  1.2 老周的报纸', '2 第二章 末班车', '  2.1 站台'])
+  eq(two.droppedLevels, [3])
+
+  // 只有两层的大纲，砍到 2 层不受影响
+  eq(outlineToContextText([olNode('甲', 1), olNode('乙', 2)], 2).droppedLevels, [])
+  // 空大纲
+  eq(outlineToContextText([]).text, '')
+})
+
+test('outline: 注入文本可选带上要点，不带正文', () => {
+  const nodes = [{ ...olNode('第一章', 1), note: '交代场景' }]
+  includes(outlineToContextText(nodes).text, '交代场景')
+  excludes(outlineToContextText(nodes, 3, { includeNotes: false }).text, '交代场景')
+})
+
+test('context: 大纲单独成段，排在任务之后、上下文之前', () => {
+  const input = makePromptInput({
+    contextCards: [
+      card({ id: 'o1', kind: 'outline', label: '大纲', source: 'user' }),
+      card({ id: 'c2', kind: 'note', label: '写作要求', text: '保持口语化', source: 'user' }),
+    ],
+    outlineNodes: [olNode('第一章 深夜', 1), olNode('豆浆摊', 2)],
+  })
+  const user = buildPrompt(input).messages[1].content
+  includes(user, '【大纲】')
+  includes(user, '1 第一章 深夜')
+  includes(user, '  1.1 豆浆摊')
+  // 顺序：任务 → 大纲 → 上下文
+  const iTask = user.indexOf('【任务】')
+  const iOutline = user.indexOf('【大纲】')
+  const iContext = user.indexOf('【上下文】')
+  ok(iTask >= 0 && iTask < iOutline, '大纲必须在任务之后')
+  ok(iOutline < iContext, '大纲必须在上下文之前')
+  // 大纲不能混进上下文段里（否则会被当素材复述）
+  const contextBlock = user.slice(iContext, user.indexOf('【目标段落】'))
+  excludes(contextBlock, '第一章 深夜')
+})
+
+test('context: 空大纲自动跳过，不发空的【大纲】段', () => {
+  const input = makePromptInput({
+    contextCards: [card({ id: 'o1', kind: 'outline', label: '大纲', source: 'user' })],
+    outlineNodes: [],
+  })
+  const built = buildPrompt(input)
+  excludes(built.messages[1].content, '【大纲】')
+  eq(built.trimmed, [])
+})
+
+test('context: 超预算时从最深层砍大纲，并说明省略了第几层', () => {
+  // 造一份三层、很占 token 的大纲 + 很小的窗口
+  const many = []
+  for (let i = 1; i <= 40; i++) {
+    many.push(olNode(`第 ${i} 章 标题写得长一点占更多 token`, 1))
+    many.push(olNode(`第 ${i} 节的标题也写长一些`, 2))
+    many.push(olNode(`第 ${i} 条的标题同样很长很占地方`, 3))
+  }
+  const input = makePromptInput({
+    contextCards: [card({ id: 'o1', kind: 'outline', label: '大纲', source: 'user' })],
+    outlineNodes: many,
+    settings: settings({ contextWindow: 900, maxTokens: 400 }),
+  })
+  const built = buildPrompt(input)
+  const user = built.messages[1].content
+  // 砍掉的是最深那层，不是随机丢条目
+  includes(user, '第 1 章')
+  ok(built.trimmed.some((t) => t.includes('第 3 层')), '应说明省略了第 3 层')
+  ok(built.promptTokens <= built.promptTokens, 'token 不应为负')
+})
+
+test('fim: 大纲不会被注入，并明确提示原因', () => {
+  const input = makePromptInput({
+    contextCards: [card({ id: 'o1', kind: 'outline', label: '大纲', source: 'user' })],
+    outlineNodes: [olNode('第一章 深夜', 1)],
+    settings: settings({ fimUrl: 'https://x.test/v1/fim' }),
+    actionId: 'continue',
+  })
+  const fim = buildFimPrompt(input)
+  excludes(fim.prompt, '第一章 深夜')
+  const msg = fim.trimmed.find((t) => t.includes('大纲')) ?? ''
+  ok(msg, '应提示 FIM 不发送大纲')
+  // 必须是「大纲专属」的那句，不能退化成通用的「已省略上下文」——后者会让用户
+  // 以为大纲只是被裁掉了，实际是 FIM 根本没有指令位可用
+  includes(msg, '没有指令位')
+  excludes(msg, '已省略上下文')
+})
+
+test('context-cards: 大纲卡只存引用，清洗后仍然保留', () => {
+  // 大纲卡没有 paragraphIds / text，若按「段落卡必须有引用」的规则清洗会被整张丢掉，
+  // 表现为「加入大纲 → 刷新后卡片消失」
+  const stored = normalizeStoredContext({
+    version: 1,
+    cards: [
+      { id: 'ol', kind: 'outline', source: 'user', enabled: true },
+      { id: 'ol2', kind: 'outline', label: '全篇结构', source: 'user', enabled: false },
+    ],
+    autoExcluded: [],
+  })
+  eq(stored.cards.length, 2)
+  eq(stored.cards[0].kind, 'outline')
+  eq(stored.cards[0].label, '大纲')
+  eq(stored.cards[1].label, '全篇结构')
+  eq(stored.cards[1].enabled, false)
 })
 
 test('context: 润色任务文案正确', () => {

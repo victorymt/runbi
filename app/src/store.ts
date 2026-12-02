@@ -194,6 +194,8 @@ interface AppState {
   moveOutlineNode: (id: ID, toIndex: number) => void
   /** 同级拖拽排序：落点会吸附到最近的同级锚点，跨级拖动被夹回同一父级下 */
   dragOutlineNode: (id: ID, dropTo: number) => void
+  /** 在当前上下文里加一张「大纲」卡片（已存在则不动），返回是否新增 */
+  addOutlineToContext: () => boolean
   /** 采纳草稿（编辑任一节点也会自动采纳） */
   adoptOutline: () => void
   /** 恢复上一版大纲（重新提取 / 清空之前的那一版） */
@@ -1055,6 +1057,21 @@ export const useApp = create<AppState>((set, get) => ({
     persistUserContext()
   },
 
+  addOutlineToContext: () => {
+    const { contextCards, readOnly } = get()
+    if (readOnly) return false
+    // 只允许一张：重复点不该堆出多张一样的大纲卡
+    if (contextCards.some((c) => c.kind === 'outline')) return false
+    set({
+      contextCards: [
+        ...contextCards,
+        { id: newId(), kind: 'outline', label: defaultLabelOf('outline'), source: 'user', enabled: true },
+      ],
+    })
+    persistUserContext()
+    return true
+  },
+
   updateContextCard: (id, patch) => {
     const card = get().contextCards.find((c) => c.id === id)
     // 自动卡片的内容由文档和当前段落决定，不开放编辑
@@ -1393,6 +1410,8 @@ export const useApp = create<AppState>((set, get) => ({
       targetIndex,
       paragraphs: doc.paragraphs,
       contextCards: contextCards.filter((c) => c.enabled),
+      // 大纲卡片只存引用，注入时实时读这里 —— 用户改完大纲，下一次请求立刻生效
+      outlineNodes: get().outline.nodes,
       settings,
     }
 

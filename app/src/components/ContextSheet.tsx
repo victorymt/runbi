@@ -4,7 +4,8 @@ import { estimateBudget } from '../lib/context'
 import { isFimActive } from '../lib/fim'
 import type { BuildPromptInput } from '../lib/context'
 import { estimateTokens } from '../lib/token'
-import type { ContextCard, Paragraph } from '../types'
+import type { ContextCard, OutlineNode, Paragraph } from '../types'
+import { outlineToContextText } from '../lib/outline'
 import { Sheet } from './Sheet'
 
 const PREVIEW_MAX = 60
@@ -15,8 +16,10 @@ function oneLine(text: string, max = PREVIEW_MAX): string {
   return t.length > max ? `${t.slice(0, max)}…` : t
 }
 
-function cardText(card: ContextCard, paragraphs: Paragraph[]): string {
+function cardText(card: ContextCard, paragraphs: Paragraph[], outlineNodes: OutlineNode[]): string {
   if (card.kind === 'note') return card.text ?? ''
+  // 大纲卡只做引用：这里渲染的就是真正会注入的内容，改完大纲预览立刻跟着变
+  if (card.kind === 'outline') return outlineToContextText(outlineNodes).text
   const ids = card.paragraphIds ?? []
   return paragraphs.filter((p) => ids.includes(p.id)).map((p) => p.text).join('\n')
 }
@@ -35,6 +38,10 @@ export function ContextSheet() {
   const closeSheet = useApp((s) => s.closeSheet)
   const addParagraphsToContext = useApp((s) => s.addParagraphsToContext)
   const addNoteToContext = useApp((s) => s.addNoteToContext)
+  const outlineNodes = useApp((s) => s.outline.nodes)
+  const addOutlineToContext = useApp((s) => s.addOutlineToContext)
+  const openSheet = useApp((s) => s.openSheet)
+  const readOnly = useApp((s) => s.readOnly)
   const removeContextCard = useApp((s) => s.removeContextCard)
   const toggleContextCard = useApp((s) => s.toggleContextCard)
   const updateContextCard = useApp((s) => s.updateContextCard)
@@ -42,6 +49,8 @@ export function ContextSheet() {
   const resetAutoExcluded = useApp((s) => s.resetAutoExcluded)
   const autoExcluded = useApp((s) => s.autoExcluded)
   const toast = useApp((s) => s.toast)
+
+  const hasOutlineCard = cards.some((c) => c.kind === 'outline')
 
   const [pickerOpen, setPickerOpen] = useState(false)
   const [picked, setPicked] = useState<string[]>([])
@@ -232,7 +241,7 @@ export function ContextSheet() {
         ) : (
           <div className="card-list">
             {cards.map((card) => {
-              const text = cardText(card, paragraphs)
+              const text = cardText(card, paragraphs, outlineNodes)
               const isUser = card.source === 'user'
               const editing = editingId === card.id
               const indexInUser = userIndexOf(card)
@@ -444,6 +453,39 @@ export function ContextSheet() {
           <button type="button" className="btn btn--block" disabled={!note.trim()} onClick={addNote}>
             加为上下文
           </button>
+        </div>
+
+        {/* ⑤ 添加：大纲（只存引用，改完大纲下一次请求立刻生效） */}
+        <div className="field">
+          <div className="field-label">用大纲约束这次生成</div>
+          {hasOutlineCard ? (
+            <p className="field-hint">
+              已在上下文中。卡片只引用当前大纲：你在大纲面板里改完，下一次请求立刻生效。
+            </p>
+          ) : (
+            <>
+              <p className="field-hint">
+                把大纲的标题层级作为「全文结构」注入，让 AI 把握整体走向、不越界写下一节。
+              </p>
+              <button
+                type="button"
+                className="btn btn--block"
+                disabled={readOnly || outlineNodes.length === 0}
+                title={outlineNodes.length === 0 ? '还没有大纲，先在 ⋯ 菜单里提取一份' : undefined}
+                onClick={() => {
+                  if (addOutlineToContext()) toast('已加入大纲，改完大纲下一次请求立刻生效', 'success')
+                  else toast('还没有大纲，先在 ⋯ 菜单里提取一份', 'info')
+                }}
+              >
+                {outlineNodes.length === 0 ? '还没有大纲' : '＋ 加入大纲'}
+              </button>
+              {outlineNodes.length === 0 && (
+                <button type="button" className="btn btn--sm btn--block" onClick={() => openSheet('outline')}>
+                  去提取大纲
+                </button>
+              )}
+            </>
+          )}
         </div>
       </div>
     </Sheet>

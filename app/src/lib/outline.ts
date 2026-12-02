@@ -423,6 +423,36 @@ export function canReorder(nodes: OutlineNode[], id: ID): boolean {
   return siblingAnchors(nodes, id).length > 2
 }
 
+/**
+ * 注入用的大纲文本：带层级编号（1 / 1.1 / 1.1.1），只保留到 maxLevel。
+ *
+ * 编号比纯缩进更好用：模型可以直接引用「1.2 节」，用户也能在 prompt 预览里对上。
+ * 返回 droppedLevels，让调用方把「省略了第几层」如实告诉用户。
+ */
+export function outlineToContextText(
+  nodes: OutlineNode[],
+  maxLevel: number = OUTLINE_MAX_LEVEL,
+  opts: { includeNotes?: boolean } = {},
+): { text: string; droppedLevels: number[] } {
+  const counters: number[] = []
+  const lines: string[] = []
+  const dropped = new Set<number>()
+  for (const node of nodes) {
+    if (node.level > maxLevel) {
+      dropped.add(node.level)
+      continue
+    }
+    counters[node.level - 1] = (counters[node.level - 1] ?? 0) + 1
+    // 更深的计数器要清零：同级换了父级，编号重新开始
+    for (let i = node.level; i < counters.length; i++) counters[i] = 0
+    const path = counters.slice(0, node.level).join('.')
+    const indent = '  '.repeat(node.level - 1)
+    lines.push(`${indent}${path} ${node.title}`)
+    if (opts.includeNotes !== false && node.note) lines.push(`${indent}    · ${node.note}`)
+  }
+  return { text: lines.join('\n'), droppedLevels: [...dropped].sort((a, b) => a - b) }
+}
+
 /** 节点对应的正文段落 id 集合（所有节点） */
 export function mappedParagraphIds(nodes: OutlineNode[]): Set<ID> {
   const set = new Set<ID>()
