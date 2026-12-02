@@ -258,7 +258,6 @@ function canPlaceAt(nodes: OutlineNode[], index: number, targetLevel: number): b
 }
 
 /**
-/**
  * 这个节点能不能升 / 降一级。
  *
  * changeLevel 与 UI 的按钮置灰共用这一份判定 —— 之前在组件里重写了一遍规则，
