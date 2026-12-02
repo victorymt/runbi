@@ -1653,6 +1653,34 @@ const MUTATIONS = [
     replace: '    if (false) return false',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx'] },
   },
+  {
+    name: '倒入上下文：prune 保留大纲卡（刷新后不消失）',
+    file: 'src/lib/context-cards.ts',
+    search: "    if (card.kind === 'note' || card.kind === 'outline') {",
+    replace: "    if (card.kind === 'note') {",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '卡片默认标题：大纲卡叫「大纲」',
+    file: 'src/lib/context-cards.ts',
+    search: "  if (kind === 'outline') return '大纲'",
+    replace: "  if (false) return '大纲'",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '估算预算时把大纲 token 计入上下文段',
+    file: 'src/lib/context.ts',
+    search: '  const context = prepared.cards.reduce((n, c) => n + c.tokens, 0) + outlineTokens',
+    replace: '  const context = prepared.cards.reduce((n, c) => n + c.tokens, 0)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '上下文面板：预算估算带上大纲',
+    file: 'src/components/ContextSheet.tsx',
+    search: '      outlineNodes,\n      settings,',
+    replace: '      settings,',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx'] },
+  },
 ]
 
 /** 备份：路径 -> 原始内容，异常退出时用它恢复 */

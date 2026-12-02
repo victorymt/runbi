@@ -416,6 +416,8 @@ test('context: 大纲单独成段，排在任务之后、上下文之前', () =>
   })
   const user = buildPrompt(input).messages[1].content
   includes(user, '【大纲】')
+  // 删层优先于驱逐卡片：备注卡必须还在（砍一层结构的损失比整张卡被丢小得多）
+  includes(user, '保持口语化')
   includes(user, '1 第一章 深夜')
   includes(user, '  1.1 豆浆摊')
   // 顺序：任务 → 大纲 → 上下文
@@ -440,15 +442,19 @@ test('context: 空大纲自动跳过，不发空的【大纲】段', () => {
 })
 
 test('context: 超预算时从最深层砍大纲，并说明省略了第几层', () => {
-  // 造一份三层、很占 token 的大纲 + 很小的窗口
+  // 造一份三层大纲 + 刚好需要砍两层才能装下的窗口（900 窗口 / 400 预留 = 500 可用）。
+  // 20 章太多会连卡片一起被驱逐，12 章正好能验证「删层优先于驱逐卡片」。
   const many = []
-  for (let i = 1; i <= 40; i++) {
+  for (let i = 1; i <= 12; i++) {
     many.push(olNode(`第 ${i} 章 标题写得长一点占更多 token`, 1))
     many.push(olNode(`第 ${i} 节的标题也写长一些`, 2))
     many.push(olNode(`第 ${i} 条的标题同样很长很占地方`, 3))
   }
   const input = makePromptInput({
-    contextCards: [card({ id: 'o1', kind: 'outline', label: '大纲', source: 'user' })],
+    contextCards: [
+      card({ id: 'o1', kind: 'outline', label: '大纲', source: 'user' }),
+      card({ id: 'n1', kind: 'note', label: '写作要求', text: '保持口语化', source: 'user' }),
+    ],
     outlineNodes: many,
     settings: settings({ contextWindow: 900, maxTokens: 400 }),
   })
@@ -457,14 +463,20 @@ test('context: 超预算时从最深层砍大纲，并说明省略了第几层',
   // 砍掉的是最深那层，不是随机丢条目
   includes(user, '第 1 章')
   ok(built.trimmed.some((t) => t.includes('第 3 层')), '应说明省略了第 3 层')
-  ok(built.promptTokens <= built.promptTokens, 'token 不应为负')
+  // 窗口太小（900 窗口 / 400 预留 = 500 可用），最终应该只剩第 1 层：
+  // 第 3、2 层的条目必须从注入文本里消失，否则「按层裁剪」等于没做
+  excludes(user, '同样很长很占地方')
+  excludes(user, '节的标题也写长一些')
+  includes(user, '【大纲】')
+  // 删层优先于驱逐卡片：备注卡必须还在（砍一层结构的损失比整张卡被丢小得多）
+  includes(user, '保持口语化')
 })
 
 test('fim: 大纲不会被注入，并明确提示原因', () => {
   const input = makePromptInput({
     contextCards: [card({ id: 'o1', kind: 'outline', label: '大纲', source: 'user' })],
     outlineNodes: [olNode('第一章 深夜', 1)],
-    settings: settings({ fimUrl: 'https://x.test/v1/fim' }),
+    settings: fimSettings(),
     actionId: 'continue',
   })
   const fim = buildFimPrompt(input)
@@ -493,6 +505,52 @@ test('context-cards: 大纲卡只存引用，清洗后仍然保留', () => {
   eq(stored.cards[0].label, '大纲')
   eq(stored.cards[1].label, '全篇结构')
   eq(stored.cards[1].enabled, false)
+})
+
+test('context-cards: prune 不能把大纲卡裁掉（它没有段落引用可裁）', () => {
+  // 打开文档时会走 pruneStoredContext：只保留 still-exists 的段落引用。
+  // 大纲卡没有任何 paragraphIds，若按「段落卡必须有引用」处理会被丢掉，
+  // 表现为「加入大纲 → 刷新后卡片消失」。
+  const ctx = {
+    version: 1,
+    cards: [
+      { id: 'ol', kind: 'outline', label: '大纲', source: 'user', enabled: true },
+      { id: 'p1', kind: 'paragraphs', label: '段落', paragraphIds: ['gone'], source: 'user', enabled: true },
+      { id: 'p2', kind: 'paragraphs', label: '段落', paragraphIds: ['p0'], source: 'user', enabled: true },
+      { id: 'n1', kind: 'note', label: '备注', text: '设定', source: 'user', enabled: true },
+    ],
+    autoExcluded: [],
+  }
+  const pruned = pruneStoredContext(ctx, (id) => id === 'p0')
+  eq(pruned.cards.map((c) => c.id), ['ol', 'p2', 'n1'])
+})
+
+test('context: 预算分段把大纲算进「上下文」而不是「目标段落」', () => {
+  const paragraphs = [para('p0', '前情。'), para('p1', '目标段。')]
+  const base = {
+    actionId: 'polish',
+    target: paragraphs[1],
+    targetIndex: 1,
+    paragraphs,
+    settings: settings(),
+  }
+  const without = estimateBudget({ ...base, contextCards: [] })
+  const withOutline = estimateBudget({
+    ...base,
+    contextCards: [card({ id: 'o1', kind: 'outline', label: '大纲', source: 'user' })],
+    outlineNodes: [olNode('第一章', 1), olNode('第一节', 2), olNode('第二条', 3)],
+  })
+  // 加了大纲：总用量变大
+  ok(withOutline.used > without.used, '大纲应计入用量')
+  // 增量必须落在 context 段，target 段不该被大纲撑大
+  ok(withOutline.segments.context > without.segments.context, '大纲 token 应计入 context 段')
+  // target 段不该被大纲撑大（token 估算按 ceil 取整，允许几 token 误差）
+  ok(
+    Math.abs(withOutline.segments.target - without.segments.target) <= 8,
+    `大纲不该计入 target 段（差 ${withOutline.segments.target - without.segments.target}）`,
+  )
+  // 两段之和恒等于 used，否则分段条会误导
+  eq(withOutline.segments.context + withOutline.segments.target, withOutline.used)
 })
 
 test('context: 润色任务文案正确', () => {

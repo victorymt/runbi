@@ -216,6 +216,37 @@ describe('ContextSheet', () => {
     expect(screen.queryByText(/旧标题/)).toBeNull()
   })
 
+  it('预算条把大纲计入上下文段（不是目标段落）', () => {
+    const doc = makeCtxDoc()
+    openSheet(doc, [])
+    const { rerender } = render(<ContextSheet />)
+    const readContext = () => {
+      const el = [...document.querySelectorAll('.sheet--open span')].find((n) =>
+        (n.textContent ?? '').trim().startsWith('上下文 '),
+      )
+      return Number.parseInt((el?.textContent ?? '').replace(/[^0-9]/g, ''), 10)
+    }
+    const before = readContext()
+
+    useApp.setState({
+      outline: {
+        version: 1,
+        nodes: [
+          { id: 'o1', title: '第一章 一段比较长的标题用来占住 token', level: 1, paragraphIds: [] },
+          { id: 'o2', title: '第一节 另一段同样很长的标题占住更多 token', level: 2, paragraphIds: [] },
+        ],
+        sourceSig: '',
+        extractedAt: Date.now(),
+        adopted: true,
+      },
+      contextCards: [{ id: 'ol', kind: 'outline', label: '大纲', source: 'user', enabled: true }],
+    })
+    rerender(<ContextSheet />)
+
+    const after = readContext()
+    expect(after).toBeGreaterThan(before)
+  })
+
   it('点 ✕ 删除卡片需要确认', async () => {
     const user = userEvent.setup()
     vi.spyOn(window, 'confirm').mockReturnValue(true)

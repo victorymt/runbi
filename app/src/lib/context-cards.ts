@@ -114,7 +114,9 @@ export function normalizeStoredContext(raw: unknown): StoredContext {
 export function pruneStoredContext(ctx: StoredContext, exists: (id: ID) => boolean): StoredContext {
   const cards: ContextCard[] = []
   for (const card of ctx.cards) {
-    if (card.kind === 'note') {
+    // 备注与大纲都不引用段落 id：没有「悬空引用」要裁，必须原样保留，
+    // 否则刷新/切回文档时这张卡会被静默丢掉（大纲卡尤其明显：用户加了却不见了）
+    if (card.kind === 'note' || card.kind === 'outline') {
       cards.push(card)
       continue
     }

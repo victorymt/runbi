@@ -77,6 +77,8 @@ export function ContextSheet() {
       targetIndex,
       paragraphs: doc.paragraphs,
       contextCards: cards.filter((c) => c.enabled),
+      // 必须带大纲：预算条按真正会注入的内容估算，否则加了卡片后显示的 token 仍然偏低
+      outlineNodes,
       settings,
     }
     try {
@@ -84,7 +86,7 @@ export function ContextSheet() {
     } catch {
       return null
     }
-  }, [doc, target, targetIndex, cards, settings])
+  }, [doc, target, targetIndex, cards, outlineNodes, settings])
 
   const inContextIds = useMemo(() => {
     const set = new Set<string>()

@@ -225,6 +225,13 @@ function prepare(input: BuildPromptInput, outlineLevel: number = OUTLINE_MAX_LEV
   }
 }
 
+const OUTLINE_SECTION_HEAD = '【大纲】（全文结构，用于把握整体走向与各节边界；不要把它当正文复述）'
+
+/** 大纲段在 prompt 里的完整文本（buildUser 与预算估算共用同一份拼装） */
+function outlineSectionText(content: string): string {
+  return `${OUTLINE_SECTION_HEAD}\n${content}`
+}
+
 function targetSectionLabel(input: BuildPromptInput, prepared: Prepared): string {
   const no = prepared.targetIndex + 1
   if (metaOf(input).allowEmptyTarget) {
@@ -248,9 +255,7 @@ function buildUser(input: BuildPromptInput, prepared: Prepared, followingText: s
 
   // 大纲紧跟任务之后、上下文之前，单独成段：它是结构指令，混进【上下文】会被当成素材复述
   if (prepared.outline) {
-    parts.push(
-      `【大纲】（全文结构，用于把握整体走向与各节边界；不要把它当正文复述）\n${prepared.outline.content}`,
-    )
+    parts.push(outlineSectionText(prepared.outline.content))
   }
 
   if (prepared.cards.length > 0) {
@@ -333,11 +338,16 @@ export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
     const before = prepared.outline.content
     outlineLevel -= 1
     prepared = prepare(input, outlineLevel)
-    // 第 2 层也砍完还没进预算、或本来就没有更深内容：不再重复裁剪
-    if (!prepared.outline || prepared.outline.content === before) {
-      if (!prepared.outline) break
-      continue
+    // 大纲被砍空（或砍到第 1 层仍没变化）：不再重复裁剪。
+    // 必须先按新 prepared 重建 user/tokens —— 否则后面用「没有大纲」的 prepared
+    // 重建 prompt 时，大纲会无声消失，trimmed 里却没有任何说明。
+    if (!prepared.outline) {
+      user = buildUser(input, { ...prepared, cards }, followingText, prepared.hasMoreFollowing)
+      tokens = promptTokensOf(system, user)
+      trimmed.push('大纲较长，已整体省略（超出模型上下文预算）')
+      break
     }
+    if (prepared.outline.content === before) continue
     trimmed.push(`大纲较长，已省略第 ${outlineLevel + 1} 层条目（超出模型上下文预算）`)
     user = buildUser(input, { ...prepared, cards }, followingText, prepared.hasMoreFollowing)
     tokens = promptTokensOf(system, user)
@@ -422,7 +432,12 @@ export function estimateBudget(input: BuildPromptInput): {
   // 而 FIM 请求只发前文/后文，所以对真实 FIM 动作估算的 used 会偏高（偏保守，只会多提示超预算）。
   const fim = shouldUseFim(metaOf(input), input.settings)
   const { usable: total } = budgetOf(input.settings, fim ? fimReserveOf(input.settings) : undefined)
-  const context = prepared.cards.reduce((n, c) => n + c.tokens, 0)
+  // 大纲是结构约束、属于「上下文」这一块，token 要计进 context 段：
+  // 否则它会落进 target 段，用户看到「目标段落很占 token」而实际是大纲占的。
+  const outlineTokens = prepared.outline
+    ? estimateTokens(outlineSectionText(prepared.outline.content)) + MESSAGE_OVERHEAD_TOKENS
+    : 0
+  const context = prepared.cards.reduce((n, c) => n + c.tokens, 0) + outlineTokens
   // target 段 = 「除上下文卡之外的全部开销」：任务指令、目标段落、后文、系统提示词、
   // 段落标签与消息开销。用 used 减去 context 得到，保证两段之和恒等于 used，
   // 否则分段条会比实际用量偏小（UI 上看起来没超预算，生成时却被裁）。
