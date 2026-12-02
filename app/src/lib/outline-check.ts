@@ -18,7 +18,7 @@ import type {
   OutlineNode,
   Paragraph,
 } from '../types.ts'
-import { requestChatOnce } from './chat-once.ts'
+import { isAiConfigured, requestChatOnce } from './chat-once.ts'
 import { parseModelJson } from './model-json.ts'
 import { fitParagraphs } from './outline-extract.ts'
 
@@ -155,6 +155,10 @@ export async function checkOutlineDeviation(opts: CheckOutlineOptions): Promise<
   }
   if (!paragraphs.length || paragraphs.every((p) => !(p.text ?? '').trim())) {
     return { ok: false, error: { kind: 'unknown', message: '正文还是空的，先写几段再检查。' } }
+  }
+  // 接口没配齐就别白跑截断与提示词拼装（24k 字），直接给同一句引导
+  if (!isAiConfigured(settings)) {
+    return { ok: false, error: { kind: 'unknown', message: '还没有配置 AI 接口，先去设置里填地址和 Key。' } }
   }
   const { used, truncated } = fitParagraphs(paragraphs)
   const covered = { used: used.length, total: paragraphs.length }

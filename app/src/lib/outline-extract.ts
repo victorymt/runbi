@@ -9,7 +9,7 @@
 // ============================================================
 
 import type { AiErrorInfo, AiSettings, ChatMessage, OutlineNode, Paragraph } from '../types.ts'
-import { requestChatOnce } from './chat-once.ts'
+import { isAiConfigured, requestChatOnce } from './chat-once.ts'
 import { parseModelJson } from './model-json.ts'
 import { normalizeOutlineNodes, OUTLINE_MAX_NODES } from './outline.ts'
 
@@ -141,6 +141,10 @@ export async function extractOutline(opts: ExtractOutlineOptions): Promise<Extra
   const { settings, paragraphs } = opts
   if (!paragraphs.length || paragraphs.every((p) => !(p.text ?? '').trim())) {
     return { ok: false, error: { kind: 'unknown', message: '正文还是空的，先写几段再提取。' } }
+  }
+  // 接口没配齐就别白跑截断与提示词拼装（24k 字），直接给同一句引导
+  if (!isAiConfigured(settings)) {
+    return { ok: false, error: { kind: 'unknown', message: '还没有配置 AI 接口，先去设置里填地址和 Key。' } }
   }
   const { used, truncated } = fitParagraphs(paragraphs)
   const covered = { used: used.length, total: paragraphs.length }

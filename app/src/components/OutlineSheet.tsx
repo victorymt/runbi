@@ -293,14 +293,13 @@ export function OutlineSheet() {
                 )}
                 {visibleIssues.length > 0 && (
                   <ul className="check-list">
-                    {visibleIssues.map((issue) => (
+                    {visibleIssues.map((issue) => {
+                      const meta = severityMeta(issue.severity)
+                      return (
                       <li key={issue.id} className="check-issue">
                         <div className="check-issue-head">
                           <span className="check-issue-node">{issue.nodeTitle || '整体'}</span>
-                          {(() => {
-                            const meta = severityMeta(issue.severity)
-                            return <span className={`outline-tag ${meta.tone}`.trim()}>{meta.label}</span>
-                          })()}
+                          <span className={`outline-tag ${meta.tone}`.trim()}>{meta.label}</span>
                         </div>
                         <p className="check-issue-text">{issue.detail}</p>
                         <div className="row">
@@ -309,7 +308,9 @@ export function OutlineSheet() {
                               type="button"
                               className="btn btn--sm"
                               onClick={() => {
-                                applyIssueToNote(issue.id)
+                                // 只有真的写进去了才置「已写入」：失败分支（只读 / 节点已删 /
+                                // 整体问题）store 会 toast 并返回 false，按钮要留给用户重试
+                                if (!applyIssueToNote(issue.id)) return
                                 setAppliedIssues((prev) => (prev.includes(issue.id) ? prev : [...prev, issue.id]))
                               }}
                               disabled={readOnly || appliedIssues.includes(issue.id)}
@@ -323,7 +324,8 @@ export function OutlineSheet() {
                           </button>
                         </div>
                       </li>
-                    ))}
+                      )
+                    })}
                   </ul>
                 )}
                 {checkStale && (

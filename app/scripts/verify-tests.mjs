@@ -1154,8 +1154,8 @@ const MUTATIONS = [
   {
     name: '没有配置时不发请求（提取与检查共用的请求层）',
     file: 'src/lib/chat-once.ts',
-    search: '  if (!normalizeBaseUrl(settings.baseUrl) || !settings.apiKey.trim() || !settings.model.trim()) {',
-    replace: '  if (false) {',
+    search: '  return Boolean(normalizeBaseUrl(settings.baseUrl) && settings.apiKey.trim() && settings.model.trim())',
+    replace: '  return true',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -1830,7 +1830,9 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
   {
-    name: 'store：检查并发守卫',
+    // 与上一条同锚点但方向不同：上一条退化为「只看自己」，这条只看「检查在途」，
+    // 用来单独归因「提取在途时不允许并发检查」这条需求
+    name: 'store：提取在途时也不允许检查',
     file: 'src/store.ts',
     search: '    if (get().outlineCheckLoading || get().outlineLoading) return false',
     replace: '    // 变异：允许并发检查',
@@ -1932,13 +1934,6 @@ const MUTATIONS = [
     file: 'src/store.ts',
     search: '    if (get().outlineCheckLoading || get().outlineLoading) return false',
     replace: '    if (get().outlineCheckLoading) return false',
-    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
-  },
-  {
-    name: '写进要点是幂等的（同一条不叠加）',
-    file: 'src/store.ts',
-    search: "    if (node.note && node.note.split('\\n').includes(line)) {",
-    replace: '    if (false) {',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
   {

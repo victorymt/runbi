@@ -595,6 +595,27 @@ describe('大纲 store（阶段一）', () => {
     expect(state().toasts.some((t) => t.text.includes('已经写进要点'))).toBe(true)
   })
 
+  it('要点已顶到上限时，重复写同一条也不会再挤掉内容', () => {
+    const doc = docWith(['甲段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    // note 已经写满上限：上次追加被截成了半行，整行匹配不中
+    seedOutline(doc, [{ ...node('第一章', 1, [doc.paragraphs[0].id]), note: '原要点'.repeat(166) }])
+    useApp.setState({
+      outlineCheck: {
+        summary: '',
+        issues: [{ id: 'i-0', nodeId: 'n-第一章', nodeTitle: '第一章', severity: 'major', detail: '偏了' }],
+        docSig: '',
+        outlineSig: '',
+        at: 1,
+      },
+    })
+    expect(state().applyOutlineIssueToNote('i-0')).toBe(true)
+    const afterFirst = state().outline.nodes[0].note
+    // 第二次：截断结果与当前 note 一致 → 拦住，不再写
+    expect(state().applyOutlineIssueToNote('i-0')).toBe(false)
+    expect(state().outline.nodes[0].note).toBe(afterFirst)
+  })
+
   it('语义检查：失败时保留上一次结果，只 toast 原因', async () => {
     const doc = docWith(['甲段'])
     seedState({

@@ -24,11 +24,17 @@ export interface ChatOnceOptions {
   signal?: AbortSignal
 }
 
-export interface ChatOnceResult {
-  ok: boolean
-  /** 成功时模型回复的文本（可能为空字符串） */
-  content?: string
-  error?: AiErrorInfo
+/**
+ * 判别联合而不是「bool + 全可选字段」：后者会让「失败分支忘了带 error」在类型层面完全合法，
+ * 上层只能兜底成「提取失败 / 检查失败」，真实原因静默丢失。
+ */
+export type ChatOnceResult =
+  | { ok: true; content: string }
+  | { ok: false; error: AiErrorInfo }
+
+/** 接口是否配置齐全。调用方先判它，可以在跑截断 / 拼提示词之前就短路掉 */
+export function isAiConfigured(settings: AiSettings): boolean {
+  return Boolean(normalizeBaseUrl(settings.baseUrl) && settings.apiKey.trim() && settings.model.trim())
 }
 
 /**
@@ -36,9 +42,6 @@ export interface ChatOnceResult {
  */
 export async function requestChatOnce(opts: ChatOnceOptions): Promise<ChatOnceResult> {
   const { settings, messages, temperature, timeoutMs, label } = opts
-  if (!normalizeBaseUrl(settings.baseUrl) || !settings.apiKey.trim() || !settings.model.trim()) {
-    return { ok: false, error: { kind: 'unknown', message: '还没有配置 AI 接口，先去设置里填地址和 Key。' } }
-  }
 
   const controller = new AbortController()
   // 区分「超时」和「用户主动取消」：都走 AbortError，但提示语完全不同
@@ -84,7 +87,9 @@ export async function requestChatOnce(opts: ChatOnceOptions): Promise<ChatOnceRe
       }
     }
   } catch (e) {
-    if (e instanceof DOMException && e.name === 'AbortError') {
+    // 按 name 判断而不是 instanceof DOMException：部分实现（老 Safari / fetch polyfill /
+    // 包装过的 fetch）中断时抛的是普通 Error，instanceof 会漏，取消会被误报成「网络不通」
+    if (e instanceof Error && e.name === 'AbortError') {
       if (timedOut) {
         return {
           ok: false,

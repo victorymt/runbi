@@ -223,8 +223,8 @@ interface AppState {
   dismissOutlineIssue: (id: string) => void
   /** 忽略本轮全部结论 */
   dismissAllOutlineIssues: () => void
-  /** 把一条结论写进对应节点的要点（持久化，用户之后仍可编辑） */
-  applyOutlineIssueToNote: (id: string) => void
+  /** 把一条结论写进对应节点的要点（持久化，用户之后仍可编辑）；返回是否真的写入了 */
+  applyOutlineIssueToNote: (id: string) => boolean
   /** 检查结果相对当前大纲 / 正文是否已过期（派生） */
   isOutlineCheckStale: () => boolean
 
@@ -1200,31 +1200,36 @@ export const useApp = create<AppState>((set, get) => ({
 
   applyOutlineIssueToNote: (id) => {
     const { outlineCheck, outline, readOnly } = get()
-    if (readOnly) return
+    if (readOnly) return false
     const issue = outlineCheck?.issues.find((i) => i.id === id)
-    if (!issue) return
+    if (!issue) return false
     // 整体性问题没有对应节点，没有可写的地方
     if (!issue.nodeId) {
       get().toast('这条是整体问题，没有对应条目可写', 'info')
-      return
+      return false
     }
     const node = outline.nodes.find((n) => n.id === issue.nodeId)
     if (!node) {
       get().toast('这条对应的条目已经不存在了', 'error')
-      return
-    }
-    const line = `（检查建议）${issue.detail}`
-    // 同一条建议重复点击不该重复追加：note 有长度上限，重复文案会把真正的内容挤掉
-    if (node.note && node.note.split('\n').includes(line)) {
-      get().toast('这条建议已经写进要点了', 'info')
-      return
+      return false
     }
     // 追加而不是覆盖：用户可能自己写过要点
+    const line = `（检查建议）${issue.detail}`
     const merged = node.note ? `${node.note}\n${line}` : line
     const clipped = Array.from(merged).slice(0, OUTLINE_NOTE_MAX).join('')
+    // 幂等要同时覆盖两种形态：
+    // 1) 完整的一行已经在 note 里（普通重复点击）；
+    // 2) note 已经顶到上限、上次追加被截成半行 —— 这时按整行匹配不中，但再追加一次
+    //    得到的仍是同一段截断结果（clipped === note），同样要拦住，否则真正的要点会被挤光
+    const alreadyWritten = Boolean(node.note && node.note.split('\n').includes(line)) || clipped === node.note
+    if (alreadyWritten) {
+      get().toast('这条建议已经写进要点了', 'info')
+      return false
+    }
     if (clipped.length < merged.length) get().toast(`要点已截断到 ${OUTLINE_NOTE_MAX} 字`, 'info')
     get().updateOutlineNode(node.id, { note: clipped })
     get().toast('已写进要点', 'success')
+    return true
   },
 
   isOutlineCheckStale: () => {

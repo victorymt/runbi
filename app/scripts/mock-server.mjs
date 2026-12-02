@@ -65,6 +65,9 @@ function buildCheckReply(payload) {
   const user = (payload.messages || []).find((m) => m.role === 'user')?.content || ''
   // 只在【大纲】区块里数编号：正文里若出现 "#1 " 之类的文本（markdown 标题、编号列表）
   // 会把目标挤偏，联调时会误以为是映射实现错了
+  // 区块标记和 outline-check.ts 的提示词耦合：改了提示词而没改这里，
+  // 「只在【大纲】里数编号」会静默退化（正文里的 "#1 " 会把 target 挤偏），所以打条告警
+  if (!user.includes('【正文】')) console.warn('[mock] 检查请求里没有【正文】标记，提示词格式可能已改')
   const outlineBlock = user.split('【正文】')[0]
   const nums = [...outlineBlock.matchAll(/#(\d+)\s/g)].map((m) => Number(m[1]))
   const target = nums.length >= 2 ? nums[1] : 0
