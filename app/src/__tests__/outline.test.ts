@@ -403,6 +403,51 @@ describe('大纲 store（阶段一）', () => {
     expect(state().toasts.some((t) => t.text.includes('正文未改动'))).toBe(true)
   })
 
+  it('同级拖拽会吸附落点：跨级拖动被夹回同一父级', async () => {
+    const doc = docWith(['甲', '乙', '丙'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    // A(1) B(2) B1(3) C(2) D(1)
+    seedOutline(doc, [
+      node('A', 1),
+      node('B', 2),
+      node('B1', 3),
+      node('C', 2),
+      node('D', 1),
+    ])
+    await sleep(60)
+
+    // 把 C 往下拖到 D 之后（落点 4）：D 是一级，跨级不允许 → 夹成二级的末尾
+    state().dragOutlineNode('n-C', 4)
+    expect(levels()).toEqual(['1A', '2B', '3B1', '2C', '1D'])
+
+    // 把 C 拖到最前（落点 0）：A 是一级，同样夹回二级的最前
+    state().dragOutlineNode('n-C', 0)
+    expect(levels()).toEqual(['1A', '2C', '2B', '3B1', '1D'])
+  })
+
+  it('拖拽时整棵子树跟着走，落回原位不写盘', async () => {
+    const doc = docWith(['甲'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    seedOutline(doc, [node('A', 1), node('B', 2), node('B1', 3), node('C', 2)])
+    await sleep(60)
+
+    state().dragOutlineNode('n-B', 3) // B 移到 C 之后
+    expect(levels()).toEqual(['1A', '2C', '2B', '3B1'])
+
+    const before = state().outline
+    state().dragOutlineNode('n-B', 2) // 落回原位
+    expect(state().outline).toBe(before)
+  })
+
+  it('只读模式下拖拽不生效', () => {
+    const doc = docWith(['甲'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id, readOnly: true })
+    seedOutline(doc, [node('A', 1), node('B', 1)])
+    const before = state().outline
+    state().dragOutlineNode('n-B', 0)
+    expect(state().outline).toBe(before)
+  })
+
   it('清空大纲同样不动正文，且可以恢复上一版', () => {
     const doc = docWith(['甲段'])
     seedState({ doc, activeParagraphId: doc.paragraphs[0].id })

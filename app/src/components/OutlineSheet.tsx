@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useApp } from '../store'
-import { countWithDescendants, isOutlineStale, nodeSyncState, OUTLINE_MAX_LEVEL } from '../lib/outline'
+import { countWithDescendants, isOutlineStale, nodeSyncState, OUTLINE_MAX_LEVEL, siblingAnchors } from '../lib/outline'
 import type { OutlineNode } from '../types'
 import { Sheet } from './Sheet'
+import { useDragSort } from './useDragSort'
 
 /**
  * 大纲面板（阶段二：展示 + 行内编辑 + 增删节点）。
@@ -27,6 +28,8 @@ export function OutlineSheet() {
   const removeNodeAction = useApp((s) => s.removeOutlineNode)
   const updateNodeAction = useApp((s) => s.updateOutlineNode)
   const restorePrevious = useApp((s) => s.restoreOutlinePrevious)
+  const dragNode = useApp((s) => s.dragOutlineNode)
+  const changeLevel = useApp((s) => s.changeOutlineLevel)
   const clearOutline = useApp((s) => s.clearOutline)
 
   /** 正在编辑的节点 id（行内输入） */
@@ -43,6 +46,32 @@ export function OutlineSheet() {
 
   const open = sheet === 'outline'
   const nodes = outline.nodes
+  // 同级内拖拽：只在面板打开、非只读、且整份大纲不止一个条目时启用
+  const drag = useDragSort({
+    enabled: open && !readOnly && nodes.length > 1,
+    count: nodes.length,
+    onDrop: (_from, to) => {
+      const node = nodes[_from]
+      if (node) dragNode(node.id, to)
+    },
+  })
+  /** 这一行能不能拖：同级至少要有一个兄弟（只有自己时拖不动） */
+  function canDrag(nodeId: string): boolean {
+    return !readOnly && siblingAnchors(nodes, nodeId).length > 2
+  }
+  /** 能不能升/降级：交给 lib 判定，按钮只是把边界情况视觉上置灰 */
+  function canChangeLevel(node: OutlineNode, delta: -1 | 1): boolean {
+    if (readOnly) return false
+    const target = node.level + delta
+    if (target < 1 || target > OUTLINE_MAX_LEVEL) return false
+    if (delta === 1) {
+      // 降级要求前面有可当父级的节点
+      const index = nodes.findIndex((n) => n.id === node.id)
+      for (let i = 0; i < index; i++) if (nodes[i].level === target - 1) return true
+      return false
+    }
+    return true
+  }
   // 直接算而不是调 store 的 isOutlineOutdated()：后者是普通函数，组件不会因正文变化重渲染，
   // 过期提示会一直停在打开面板那一刻的状态
   const outdated = useMemo(
@@ -204,13 +233,27 @@ export function OutlineSheet() {
               return (
                 <li
                   key={node.id}
-                  className="outline-row"
+                  className={`outline-row${drag.isDragging(index) ? ' outline-row--dragging' : ''}${
+                    drag.placeholderAt(index) ? ` outline-row--drop-${drag.placeholderAt(index)}` : ''
+                  }`}
                   style={{ paddingLeft: `${(node.level - 1) * 18}px` }}
                   data-level={node.level}
+                  data-drag-row={index}
                 >
-                  <span className="outline-no" aria-hidden="true">
+                  {/* 编号同时充当拖拽手柄：数字本身就是每行的锚点，再单开一列太挤 */}
+                  <button
+                    type="button"
+                    className={`outline-no${canDrag(node.id) ? ' outline-no--drag' : ''}`}
+                    aria-label={`拖动「${node.title}」调整同级顺序`}
+                    title={canDrag(node.id) ? '按住拖动，调整同级顺序' : '同级没有其他条目，无需排序'}
+                    disabled={!canDrag(node.id)}
+                    onPointerDown={(e) => drag.onHandlePointerDown(index, e)}
+                    onPointerMove={drag.onHandlePointerMove}
+                    onPointerUp={drag.onHandlePointerUp}
+                    onPointerCancel={drag.onHandlePointerCancel}
+                  >
                     {index + 1}
-                  </span>
+                  </button>
                   <div className="outline-main">
                     {editingId === node.id ? (
                       <input
@@ -277,6 +320,26 @@ export function OutlineSheet() {
                   </div>
 
                   <div className="outline-tools">
+                    <button
+                      type="button"
+                      className="card-tool outline-level"
+                      aria-label={`把「${node.title}」升一级`}
+                      title="升一级（←）"
+                      onClick={() => changeLevel(node.id, -1)}
+                      disabled={!canChangeLevel(node, -1)}
+                    >
+                      ←
+                    </button>
+                    <button
+                      type="button"
+                      className="card-tool outline-level"
+                      aria-label={`把「${node.title}」降一级`}
+                      title="降一级（→）"
+                      onClick={() => changeLevel(node.id, 1)}
+                      disabled={!canChangeLevel(node, 1)}
+                    >
+                      →
+                    </button>
                     <button
                       type="button"
                       className="card-tool"

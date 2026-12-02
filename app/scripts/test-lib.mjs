@@ -75,6 +75,9 @@ import {
   outlineToText,
   removeNode,
   removeNodeKeepChildren,
+  siblingDropTarget,
+  siblingRange,
+  subtreeRange,
   sourceSignature,
   updateNode,
 } from '../src/lib/outline.ts'
@@ -2475,6 +2478,56 @@ test('outline: removeNodeKeepChildren 删掉一层但保留内容（子节点升
   // 多个同级子节点：全都要升一级，不能只升第一个（归一化会把其余压成错乱结构）
   const multi = [olNode('X', 1), olNode('A', 2), olNode('A1', 3), olNode('A2', 3), olNode('B', 2)]
   eq(titles(removeNodeKeepChildren(multi, multi[1].id)), ['1X', '2A1', '2A2', '2B'])
+})
+
+test('outline: siblingRange 圈出同级兄弟（含各自子树）', () => {
+  // A(1) B(2) B1(3) C(2) D(1)
+  const nodes = [olNode('A', 1), olNode('B', 2), olNode('B1', 3), olNode('C', 2), olNode('D', 1)]
+  // C 的同级区间 = B 到 C（B 的子树 B1 也算在区间内）
+  eq(siblingRange(nodes, nodes[3].id), { start: 1, end: 4, level: 2 })
+  // A 是一级：整份大纲都是它的同级区间
+  eq(siblingRange(nodes, nodes[0].id), { start: 0, end: 5, level: 1 })
+  // D 也是二级的兄弟
+  eq(siblingRange(nodes, nodes[1].id), { start: 1, end: 4, level: 2 })
+  eq(siblingRange(nodes, '不存在'), null)
+})
+
+test('outline: siblingDropTarget 吸附到同级锚点（不制造跨级重挂）', () => {
+  // A(1) B(2) B1(3) C(2) D(1)
+  const nodes = [olNode('A', 1), olNode('B', 2), olNode('B1', 3), olNode('C', 2), olNode('D', 1)]
+  const C = nodes[3]
+  // C 往前拖到 B 之前：落点下标 1
+  eq(siblingDropTarget(nodes, C.id, 1), 1)
+  // 移到 B 之前再往前 —— A 是一级，跨级不允许，夹回该父级下的最前
+  eq(siblingDropTarget(nodes, C.id, 0), 1)
+  // C 拖到 D 之后（落点 4 = rest 里 D 之后）：D 是一级，跨级不行 → 落到二级的末尾
+  const moved = moveNode(nodes, C.id, siblingDropTarget(nodes, C.id, 4))
+  eq(titles(moved), ['1A', '2B', '3B1', '2C', '1D'])
+  // B1 是三级，它是 C 之后唯一的兄弟？不是：B1 的兄弟只有它自己 → 不可拖
+  eq(siblingDropTarget(nodes, nodes[2].id, 1), null)
+  // 落回原位：不移动
+  eq(siblingDropTarget(nodes, C.id, 3), null)
+})
+
+test('outline: 同级排序时整棵子树跟着走', () => {
+  // A(1) B(2) B1(3) B2(3) C(2)
+  const nodes = [olNode('A', 1), olNode('B', 2), olNode('B1', 3), olNode('B2', 3), olNode('C', 2)]
+  const target = siblingDropTarget(nodes, nodes[1].id, 4) // 把 B 移到 C 之后
+  const moved = moveNode(nodes, nodes[1].id, target)
+  eq(titles(moved), ['1A', '2C', '2B', '3B1', '3B2'])
+})
+
+test('outline: 只有自己一个兄弟时不许拖', () => {
+  const nodes = [olNode('A', 1), olNode('A1', 2)]
+  eq(siblingDropTarget(nodes, nodes[1].id, 0), null)
+  eq(siblingDropTarget(nodes, nodes[1].id, 2), null)
+})
+
+test('outline: subtreeRange 覆盖整棵子树', () => {
+  const nodes = [olNode('A', 1), olNode('A1', 2), olNode('A1a', 3), olNode('A2', 2), olNode('B', 1)]
+  eq(subtreeRange(nodes, 0), { start: 0, end: 4 })
+  eq(subtreeRange(nodes, 1), { start: 1, end: 3 })
+  eq(subtreeRange(nodes, 4), { start: 4, end: 5 })
 })
 
 test('outline: 派生状态 ok / stale / unwritten', () => {

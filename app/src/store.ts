@@ -40,6 +40,7 @@ import {
   isOutlineStale,
   moveNode,
   removeNode,
+  siblingDropTarget,
   sourceSignature,
   updateNode,
 } from './lib/outline'
@@ -191,6 +192,8 @@ interface AppState {
   changeOutlineLevel: (id: ID, delta: -1 | 1) => void
   /** 同级排序：移动到指定下标 */
   moveOutlineNode: (id: ID, toIndex: number) => void
+  /** 同级拖拽排序：落点会吸附到最近的同级锚点，跨级拖动被夹回同一父级下 */
+  dragOutlineNode: (id: ID, dropTo: number) => void
   /** 采纳草稿（编辑任一节点也会自动采纳） */
   adoptOutline: () => void
   /** 恢复上一版大纲（重新提取 / 清空之前的那一版） */
@@ -1227,6 +1230,19 @@ export const useApp = create<AppState>((set, get) => ({
     const { outline, readOnly } = get()
     if (readOnly) return
     const next = moveNode(outline.nodes, id, toIndex)
+    if (next === outline.nodes) return
+    set({ outline: { ...outline, nodes: next, adopted: true } })
+    persistOutline()
+  },
+
+  dragOutlineNode: (id, dropTo) => {
+    const { outline, readOnly } = get()
+    if (readOnly) return
+    // 吸附在 lib 里做：落点若落在别的兄弟的子树中间，直接用它会被 normalizeLevels
+    // 静默改写成「成了那个兄弟的子节点」——用户以为在排序，实际改了父子关系
+    const target = siblingDropTarget(outline.nodes, id, dropTo)
+    if (target === null) return
+    const next = moveNode(outline.nodes, id, target)
     if (next === outline.nodes) return
     set({ outline: { ...outline, nodes: next, adopted: true } })
     persistOutline()

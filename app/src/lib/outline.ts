@@ -314,10 +314,7 @@ export function changeLevel(nodes: OutlineNode[], id: ID, delta: -1 | 1, now: nu
 export function moveNode(nodes: OutlineNode[], id: ID, toIndex: number): OutlineNode[] {
   const from = nodes.findIndex((n) => n.id === id)
   if (from < 0) return nodes
-  const level = nodes[from].level
-  let end = from + 1
-  while (end < nodes.length && nodes[end].level > level) end += 1
-
+  const { end } = subtreeRange(nodes, from)
   const block = nodes.slice(from, end)
   const rest = [...nodes.slice(0, from), ...nodes.slice(end)]
   // 目标下标按「移走之后」的数组算（与拖拽落点语义一致）
@@ -325,6 +322,78 @@ export function moveNode(nodes: OutlineNode[], id: ID, toIndex: number): Outline
   if (from === target) return nodes
   const out = [...rest.slice(0, target), ...block, ...rest.slice(target)]
   return normalizeLevels(out)
+}
+
+/**
+ * 节点子树的范围 [start, end)：包含它自己和所有比它深的后续节点。
+ * 删除 / 移动 / 升降级都要按这个范围整块处理，只改根节点会留下结构错乱的孤儿。
+ */
+export function subtreeRange(nodes: OutlineNode[], index: number): { start: number; end: number } {
+  if (index < 0 || index >= nodes.length) return { start: index, end: index }
+  const level = nodes[index].level
+  let end = index + 1
+  while (end < nodes.length && nodes[end].level > level) end += 1
+  return { start: index, end }
+}
+
+/**
+ * 同级兄弟的区间 [start, end)：所有这些节点的层级都 >= 目标层级。
+ *
+ * 注意区间里既有同级兄弟（== level），也有它们的子孙（> level）—— 后者属于「区间内」，
+ * 因为一个兄弟连同它的整棵子树在数组里是连续的一段。
+ */
+export function siblingRange(nodes: OutlineNode[], id: ID): { start: number; end: number; level: number } | null {
+  const index = nodes.findIndex((n) => n.id === id)
+  if (index < 0) return null
+  const level = nodes[index].level
+  let start = index
+  while (start > 0 && nodes[start - 1].level >= level) start -= 1
+  let end = index + 1
+  while (end < nodes.length && nodes[end].level >= level) end += 1
+  return { start, end, level }
+}
+
+/** 区间内所有同级兄弟的起始下标（可以插在它们前面的位置），外加末尾的 end */
+export function siblingAnchors(nodes: OutlineNode[], id: ID): number[] {
+  const range = siblingRange(nodes, id)
+  if (!range) return []
+  const anchors: number[] = []
+  for (let i = range.start; i < range.end; i++) {
+    if (nodes[i].level === range.level) anchors.push(i)
+  }
+  anchors.push(range.end)
+  return anchors
+}
+
+/**
+ * 把「同级内拖拽」的落点吸附到最近的合法插入位置，返回 moveNode 需要的前缀下标。
+ *
+ * 为什么必须吸附而不是直接用落点：把二级条目丢到「另一个兄弟的子树中间」会被
+ * normalizeLevels 静默改写成「成了那个兄弟的子节点」—— 用户以为在排序，实际改了父子关系。
+ * 所以落点只在同级锚点里选最近的；跨级拖动一律被夹回同一父级下。
+ *
+ * @param dropTo useDragSort 给的落点（「移走一个元素后」的数组下标，与 moveNode 的 toIndex 同一语义）
+ * @returns 可直接传给 moveNode 的下标；返 null 表示不该移动（同级只有它自己 / 落回原位）
+ */
+export function siblingDropTarget(nodes: OutlineNode[], id: ID, dropTo: number): number | null {
+  const index = nodes.findIndex((n) => n.id === id)
+  if (index < 0) return null
+  const { start: blockStart, end: blockEnd } = subtreeRange(nodes, index)
+  const blockLen = blockEnd - blockStart
+  const anchors = siblingAnchors(nodes, id)
+  // 只剩自己一个兄弟：没有可排序的对象，拖拽直接不生效
+  if (anchors.length <= 2) return null
+
+  // 落点是「移走一个元素」语义，先还原成原数组里的插入锚点
+  const anchor = dropTo <= index ? dropTo : dropTo + 1
+
+  let best = anchors[0]
+  for (const candidate of anchors) {
+    if (Math.abs(candidate - anchor) < Math.abs(best - anchor)) best = candidate
+  }
+  // 插回原位：不产生新数组，也不写盘
+  if (best === index) return null
+  return best < index ? best : best - blockLen
 }
 
 /** 节点对应的正文段落 id 集合（所有节点） */

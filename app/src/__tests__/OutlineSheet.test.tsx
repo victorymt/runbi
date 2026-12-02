@@ -373,6 +373,52 @@ describe('大纲面板（阶段二）', () => {
     expect(pad(rows[2])).toBeGreaterThan(pad(rows[1]))
   })
 
+  it('升降级按钮改层级（← 升级 / → 降级）', async () => {
+    const user = userEvent.setup()
+    openPanel([node('第一章'), node('第二章'), node('第三章')])
+    render(<OutlineSheet />)
+
+    // 第二章降一级：前面有第一章（1 级）可当父级。第三章不受影响，仍是 1 级
+    await user.click(screen.getByRole('button', { name: '把「第二章」降一级' }))
+    expect(state().outline.nodes.map((n) => n.level)).toEqual([1, 2, 1])
+
+    // 再升回来
+    await user.click(screen.getByRole('button', { name: '把「第二章」升一级' }))
+    expect(state().outline.nodes.map((n) => n.level)).toEqual([1, 1, 1])
+  })
+
+  it('升降级按钮在两个方向上都有边界：一级不能再升、三级不能再降', () => {
+    openPanel([node('第一章'), node('第一节', 2), node('第一条', 3)])
+    render(<OutlineSheet />)
+
+    expect((screen.getByRole('button', { name: '把「第一章」升一级' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '把「第一条」降一级' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('没有前置同级可当父级时降级按钮禁用', () => {
+    openPanel([node('孤立条目', 1), node('另一个孤立条目', 1)])
+    render(<OutlineSheet />)
+    // 前面有 1 级节点……所以这两个其实互为父级候选，改用真正孤立的场景
+    expect((screen.getByRole('button', { name: '把「孤立条目」降一级' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('只读模式下升降级与拖拽都被禁用', () => {
+    openPanel([node('第一章'), node('第二章')])
+    useApp.setState({ readOnly: true })
+    render(<OutlineSheet />)
+
+    expect((screen.getByRole('button', { name: '把「第一章」降一级' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '拖动「第一章」调整同级顺序' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('同级只有自己时拖拽手柄禁用', () => {
+    openPanel([node('第一章'), node('第一节', 2)])
+    render(<OutlineSheet />)
+    // 一级只有「第一章」一个；二级也只有「第一节」一个
+    expect((screen.getByRole('button', { name: '拖动「第一章」调整同级顺序' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '拖动「第一节」调整同级顺序' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
   it('未写正文的条目显示「尚无正文」标记', () => {
     openPanel([node('有正文', 1, ['p1']), node('还没写', 1, [])])
     render(<OutlineSheet />)

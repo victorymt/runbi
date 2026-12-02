@@ -1825,3 +1825,52 @@ select {
   gap: 4px;
   padding-top: 2px;
 }
+
+/* 编号同时是拖拽手柄：横向空间紧张，不再单开一列 */
+.outline-no--drag {
+  cursor: grab;
+  touch-action: none;
+  /* 手柄只有 16px 宽，扩大热区但不撑开布局 */
+  padding: 2px 6px 2px 0;
+  margin-left: -6px;
+  color: var(--ink-soft);
+}
+
+.outline-no--drag:active {
+  cursor: grabbing;
+}
+
+.outline-no:disabled {
+  cursor: default;
+}
+
+.outline-row--dragging {
+  opacity: 0.4;
+}
+
+/* 落点用发丝线表示，和列表本身的分隔线同一语言 */
+.outline-row--drop-before {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.outline-row--drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+/* 二级 / 三级的左侧引导线要保留，加上落点线时不冲突 */
+.outline-row[data-level='2'].outline-row--drop-before,
+.outline-row[data-level='3'].outline-row--drop-before {
+  box-shadow: inset 1px 0 0 var(--line), inset 0 2px 0 var(--accent);
+}
+
+.outline-row[data-level='2'].outline-row--drop-after,
+.outline-row[data-level='3'].outline-row--drop-after {
+  box-shadow: inset 1px 0 0 var(--line), inset 0 -2px 0 var(--accent);
+}
+
+/* 升降级按钮用箭头，字号压小一点，避免和 ✎ ＋ ✕ 抢视觉 */
+.outline-level {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1;
+}
