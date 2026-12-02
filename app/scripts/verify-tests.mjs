@@ -1475,8 +1475,8 @@ const MUTATIONS = [
   {
     name: '大纲面板：只读 + 已清空时不指引禁用按钮',
     file: 'src/components/OutlineSheet.tsx',
-    search: "                    ? '大纲已清空，内容还在；退出只读后可以用「恢复上一版」找回来。'",
-    replace: "                    ? '内容还在，点下面的「恢复上一版」就能找回来；也可以重新从正文提取。'",
+    search: "  const previousHint = readOnly\n    ? '内容还在；退出只读后可以用「恢复上一版」找回来。'",
+    replace: "  const previousHint = readOnly\n    ? '内容还在，点下面的「恢复上一版」就能找回来；也可以重新从正文提取。'",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
   },
 ]

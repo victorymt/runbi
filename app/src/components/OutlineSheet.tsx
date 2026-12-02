@@ -130,6 +130,10 @@ export function OutlineSheet() {
     return nodes.length ? '按正文重新提取' : '从当前正文提取大纲'
   })()
   const extractTitle = emptyDoc ? '正文还是空的，先写几段再提取' : readOnly ? '只读模式下不能提取' : undefined
+  // 清空后 previous 还在：空态要指向「恢复上一版」。只读下那个按钮是禁用的，文案不能再叫用户去点
+  const previousHint = readOnly
+    ? '内容还在；退出只读后可以用「恢复上一版」找回来。'
+    : '内容还在，点下面的「恢复上一版」就能找回来；也可以重新从正文提取。'
 
   return (
     <Sheet
@@ -183,11 +187,7 @@ export function OutlineSheet() {
             <div className="empty-title">{outline.previous ? '大纲已清空' : '还没有大纲'}</div>
             <div className="empty-hint">
               {outline.previous ? (
-                <>
-                  {readOnly
-                    ? '大纲已清空，内容还在；退出只读后可以用「恢复上一版」找回来。'
-                    : '内容还在，点下面的「恢复上一版」就能找回来；也可以重新从正文提取。'}
-                </>
+                previousHint
               ) : (
                 <>
                   点下面的按钮，从当前正文提取一份结构化大纲。
