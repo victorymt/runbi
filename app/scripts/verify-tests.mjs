@@ -1276,9 +1276,6 @@ const MUTATIONS = [
     file: 'src/store.ts',
     search: '    if (isActive) abortOutlineExtract()',
     replace: '    // 变异：不取消提取',
-    file: 'src/store.ts',
-    search: '    if (isActive) abortOutlineExtract()',
-    replace: '    // 变异：不取消提取',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
   {
