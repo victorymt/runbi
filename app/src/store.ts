@@ -711,14 +711,17 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   switchTab: (id) => {
-    abortOutlineExtract()
     const state = get()
+    // 守卫要在 abort 之前：点「当前标签」或点一个不存在的标签什么都不会发生，
+    // 不该顺手把正在进行的提取杀掉（那还会多弹一句「提取被取消了」）
     if (state.doc?.id === id) return
     if (!state.parkedTabs[id]) return
+    abortOutlineExtract()
     activateTab(id)
   },
 
   closeTab: (id) => {
+    abortOutlineExtract()
     const state = get()
     if (!state.tabIds.includes(id)) return
     const isActive = state.doc?.id === id
@@ -767,6 +770,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   backToList: () => {
+    abortOutlineExtract()
     // 回列表后 Editor 会卸载，但 SSE 不会自己停：不中断的话请求会在后台继续读流、
     // 白烧 token，用户还看不到任何进度
     stopStream()

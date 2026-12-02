@@ -1237,6 +1237,34 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
   {
+    name: 'removeNodeKeepChildren 从被删节点的下一项扫子树',
+    file: 'src/lib/outline.ts',
+    search:
+      '  // 从被删节点的下一项开始扫子树：nodes[index] 就是它自己，level 相等会让循环一次都不跑\n  let end = index + 1\n  while (end < nodes.length && nodes[end].level > level) end += 1',
+    replace: '  let end = index\n  while (end < nodes.length && nodes[end].level > level) end += 1',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '点当前标签不会误杀进行中的提取',
+    file: 'src/store.ts',
+    search: [
+      '    // 守卫要在 abort 之前：点「当前标签」或点一个不存在的标签什么都不会发生，',
+      '    // 不该顺手把正在进行的提取杀掉（那还会多弹一句「提取被取消了」）',
+      '    if (state.doc?.id === id) return',
+      '    if (!state.parkedTabs[id]) return',
+      '    abortOutlineExtract()',
+    ].join('\n'),
+    replace: '    abortOutlineExtract()',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
+  },
+  {
+    name: '关闭标签 / 返回列表也取消提取',
+    file: 'src/store.ts',
+    search: '  backToList: () => {\n    abortOutlineExtract()',
+    replace: '  backToList: () => {',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
+  },
+  {
     name: '只读模式锁住恢复上一版（restoreOutlinePrevious）',
     file: 'src/store.ts',
     search: '  restoreOutlinePrevious: () => {\n    const { outline, readOnly } = get()\n    if (readOnly) return',
@@ -1286,7 +1314,7 @@ const MUTATIONS = [
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
-    name: '段落序号重复项被去重',
+    name: '段落序号不接受布尔/数组等脏输入',
     file: 'src/lib/outline-extract.ts',
     search: [
       "    } else if (typeof item === 'string' && /^\\d+$/.test(item.trim())) {",

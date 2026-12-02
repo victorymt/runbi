@@ -2453,8 +2453,8 @@ test('outline: 移动节点连同子树一起搬，不改层级', () => {
   eq(titles(moveNode(nodes, nodes[0].id, 2)), ['1C', '1A', '2B'])
   // 位置没变：原样返回同一引用
   ok(moveNode(nodes, nodes[0].id, 0) === nodes)
-  // 越界夹取到末尾：必须用**非末尾**节点，否则 from === target 会提前返回、夹取逻辑根本没跑
-  eq(titles(moveNode(nodes, nodes[0].id, 99)), ['1C', '1A', '2B'])
+  // 越界夹取到末尾：用**中间**节点，target 才真的被夹（from=1、rest=[A,C]、target=min(2,99)=2）
+  eq(titles(moveNode(nodes, nodes[1].id, 99)), ['1A', '1C', '2B'])
 })
 
 test('outline: 删除父节点会连同子树一起删（不留孤儿）', () => {

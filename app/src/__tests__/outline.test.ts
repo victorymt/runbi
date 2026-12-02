@@ -120,6 +120,80 @@ describe('大纲 store（阶段一）', () => {
     fetchSpy.mockRestore()
   })
 
+  it('提取中点「当前标签」不会误杀提取', async () => {
+    const a = docWith(['A 段'], '文档 A')
+    await saveDoc(a)
+    seedState({ settings: { ...DEFAULT_SETTINGS, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' } })
+    await state().openDoc(a.id)
+
+    let aborted = false
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (_url, init?: RequestInit) =>
+        new Promise((resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => {
+              aborted = true
+              reject(new DOMException('aborted', 'AbortError'))
+            },
+            { once: true },
+          )
+          // 不 abort 就正常返回
+          setTimeout(
+            () =>
+              resolve(
+                new Response(
+                  JSON.stringify({ choices: [{ message: { content: '{"nodes":[{"title":"X","level":1,"paragraphs":[1]}]}' } }] }),
+                  { status: 200, headers: { 'content-type': 'application/json' } },
+                ),
+              ),
+            30,
+          )
+        }),
+    )
+
+    const extracting = state().extractDocOutline()
+    await sleep(10)
+    // 点当前标签：什么都没发生，不能把提取杀掉
+    state().switchTab(a.id)
+    expect(aborted).toBe(false)
+    await extracting
+    expect(aborted).toBe(false)
+    expect(state().outline.nodes.map((n) => n.title)).toEqual(['X'])
+    fetchSpy.mockRestore()
+  })
+
+  it('返回文档列表会取消进行中的提取', async () => {
+    const a = docWith(['A 段'], '文档 A')
+    await saveDoc(a)
+    seedState({ settings: { ...DEFAULT_SETTINGS, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' } })
+    await state().openDoc(a.id)
+
+    let aborted = false
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (_url, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => {
+              aborted = true
+              reject(new DOMException('aborted', 'AbortError'))
+            },
+            { once: true },
+          )
+        }),
+    )
+
+    const extracting = state().extractDocOutline()
+    await sleep(10)
+    state().backToList()
+    await extracting
+    expect(aborted).toBe(true)
+    expect(state().listOpen).toBe(true)
+    expect(state().outlineLoading).toBe(false)
+    fetchSpy.mockRestore()
+  })
+
   it('提取进行中重复点击不会再发一个请求', async () => {
     const doc = docWith(['甲段'])
     seedState({
