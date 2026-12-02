@@ -977,6 +977,21 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/dragSort.test.tsx'] },
   },
   {
+    name: 'Esc 取消拖动时不再冒泡给 Sheet（面板不被关掉）',
+    file: 'src/components/useDragSort.ts',
+    search:
+      "      e.preventDefault()\n      e.stopImmediatePropagation()\n      cancel()",
+    replace: '      cancel()',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ActionSort.test.tsx'] },
+  },
+  {
+    name: 'Esc 监听挂在捕获阶段（同目标监听器之间才能拦住）',
+    file: 'src/components/useDragSort.ts',
+    search: "    window.addEventListener('keydown', onKey, true)",
+    replace: "    window.addEventListener('keydown', onKey)",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ActionSort.test.tsx'] },
+  },
+  {
     name: 'window 兜底只收尾本次触碰点（多指不误伤）',
     file: 'src/components/useDragSort.ts',
     search: '        if (ev.pointerId !== pointerId) return',

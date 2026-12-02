@@ -7,7 +7,7 @@
 // 拖拽手势本身（pointer 事件）在浏览器里测，这里覆盖可点/可键盘的部分。
 // ============================================================
 
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ActionEditorSheet } from '../components/ActionEditorSheet'
@@ -127,6 +127,23 @@ describe('动作排序模式', () => {
     expect(done.disabled).toBe(false)
     await user.click(done)
     expect(screen.getByRole('button', { name: '排序' })).toBeTruthy()
+  })
+
+  it('拖动中按 Esc 只取消拖动，不会连面板一起关掉', async () => {
+    const user = userEvent.setup()
+    render(<ActionEditorSheet />)
+    await user.click(screen.getByRole('button', { name: '排序' }))
+
+    // 模拟一次进行中的拖动（jsdom 里 elementFromPoint 不存在，用 pointerdown 起手即可）
+    const handle = screen.getByRole('button', { name: /拖动《润色》调整顺序/ })
+    fireEvent.pointerDown(handle, { clientY: 10, clientX: 0, button: 0, pointerId: 1 })
+    expect(document.querySelector('.action-row--dragging')).not.toBeNull()
+
+    // Esc：拖动被取消（无残留拖动态），但 sheet 仍然打开、仍在排序模式
+    await user.keyboard('{Escape}')
+    expect(document.querySelector('.action-row--dragging')).toBeNull()
+    expect(state().sheet).toBe('actions')
+    expect(screen.getByRole('button', { name: '完成排序' })).toBeTruthy()
   })
 
   it('面板关闭后退出排序模式（下次打开是干净的列表）', async () => {

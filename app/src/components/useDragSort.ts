@@ -96,14 +96,21 @@ export function useDragSort({ enabled, count, onDrop }: UseDragSortOptions): Dra
     cancel()
   }, [count, enabled, cancel])
 
-  // Esc 取消拖动：拖动中用户可能想放弃
+  // Esc 取消拖动：拖动中用户可能想放弃。
+  // 必须用**捕获阶段** + stopImmediatePropagation：拖动通常发生在 sheet 里，而 Sheet 自己也在
+  // window 上监听 Esc 关面板。两个同目标同阶段的监听器之间 stopPropagation 无效，
+  // 只有捕获阶段先跑 + stopImmediatePropagation 才能真正把 Esc 留在拖动手势里，
+  // 否则一次「想放弃拖动」会连整个面板一起关掉（浏览器验证报过这个 bug）。
   useEffect(() => {
     if (state.draggingIndex === null) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') cancel()
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      cancel()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [state.draggingIndex, cancel])
 
   const onHandlePointerDown = useCallback(
