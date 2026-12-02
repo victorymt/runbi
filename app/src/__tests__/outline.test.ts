@@ -1,0 +1,300 @@
+// ============================================================
+// 大纲 store 层契约（阶段一）：持久化、标签隔离、派生状态、恢复上一版。
+// 纯算法在 scripts/test-lib.mjs 里测；这里测「store 真的写对了、切标签不会串」。
+// ============================================================
+
+import { clear, get } from 'idb-keyval'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { emptyOutline, nodeSyncState, sourceSignature } from '../lib/outline'
+import { DEFAULT_SETTINGS, loadDocOutline, saveDoc, saveDocOutline } from '../lib/storage'
+import { useApp } from '../store'
+import { makeParagraph } from '../lib/paragraphs'
+import type { Doc, OutlineNode } from '../types'
+import { makeDoc, seedState, sleep } from './helpers'
+
+const state = () => useApp.getState()
+const levels = () => state().outline.nodes.map((n) => `${n.level}${n.title}`)
+
+function docWith(texts: string[], title = '大纲测试'): Doc {
+  const base = makeDoc(texts[0] ?? '')
+  return { ...base, title, paragraphs: texts.map((t) => makeParagraph(t)) }
+}
+
+const node = (title: string, level = 1, paragraphIds: string[] = []): OutlineNode => ({
+  id: `n-${title}`,
+  title,
+  level,
+  paragraphIds,
+})
+
+/**
+ * 直接种一份大纲（不经过 AI 提取）。
+ * extractedAt 必须用「当前时间」：种一份 extractedAt=1000 的大纲会让所有节点都算
+ * 「提取后被编辑过」，过期/待同步判断会全部失真。
+ */
+function seedOutline(doc: Doc, nodes: OutlineNode[], adopted = true): void {
+  useApp.setState({
+    outline: {
+      version: 1,
+      nodes,
+      sourceSig: sourceSignature(doc.paragraphs),
+      extractedAt: Date.now(),
+      adopted,
+    },
+  })
+}
+
+describe('大纲 store（阶段一）', () => {
+  beforeEach(async () => {
+    await sleep(60)
+    await clear()
+    seedState()
+  })
+
+  it('新建文档时大纲为空', () => {
+    expect(state().outline).toEqual(emptyOutline())
+    expect(state().outlineLoading).toBe(false)
+  })
+
+  it('手动加节点会被标记为已采纳（编辑即采纳）', () => {
+    const doc = docWith(['第一段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    expect(state().outline.adopted).toBe(false)
+
+    const id = state().addOutlineNode()
+    expect(id).toBeTruthy()
+    expect(state().outline.nodes).toHaveLength(1)
+    expect(state().outline.adopted).toBe(true)
+  })
+
+  it('编辑已有节点也会自动采纳（草稿态 → 已采纳）', () => {
+    const doc = docWith(['甲段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    seedOutline(doc, [node('第一章')], false)
+    expect(state().outline.adopted).toBe(false)
+
+    state().updateOutlineNode('n-第一章', { title: '改了标题' })
+    expect(state().outline.adopted).toBe(true)
+
+    // 内容没实际变化时不写盘、也不改采纳态
+    const fresh = docWith(['乙段'])
+    seedState({ doc: fresh, activeParagraphId: fresh.paragraphs[0].id })
+    seedOutline(fresh, [node('第一章')], false)
+    const before = state().outline
+    state().updateOutlineNode('n-第一章', { title: '第一章' })
+    expect(state().outline).toBe(before)
+    expect(state().outline.adopted).toBe(false)
+  })
+
+  it('改标题、升降级、排序都会持久化', async () => {
+    const doc = docWith(['甲段', '乙段', '丙段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    seedOutline(doc, [node('第一章'), node('第二章'), node('第三章')])
+    await sleep(60)
+
+    state().updateOutlineNode('n-第一章', { title: '开头' })
+    await sleep(60)
+    let saved = await loadDocOutline(doc.id)
+    expect(saved.nodes.map((n) => n.title)).toEqual(['开头', '第二章', '第三章'])
+
+    state().moveOutlineNode('n-第三章', 0)
+    await sleep(60)
+    saved = await loadDocOutline(doc.id)
+    expect(saved.nodes.map((n) => n.title)).toEqual(['第三章', '开头', '第二章'])
+
+    state().changeOutlineLevel('n-第二章', 1)
+    await sleep(60)
+    saved = await loadDocOutline(doc.id)
+    expect(saved.nodes.map((n) => n.level)).toEqual([1, 1, 2])
+  })
+
+  it('删除节点不删正文，并给出明确提示', () => {
+    const doc = docWith(['甲段', '乙段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    seedOutline(doc, [node('第一章', 1, [doc.paragraphs[0].id]), node('第二章', 1, [doc.paragraphs[1].id])])
+
+    const beforeTexts = state().doc!.paragraphs.map((p) => p.text)
+    state().removeOutlineNode('n-第一章')
+    expect(state().outline.nodes.map((n) => n.title)).toEqual(['第二章'])
+    // 正文一个字都不能变：删大纲 ≠ 删正文（连映射到该节点的段落也必须留着）
+    expect(state().doc?.paragraphs.map((p) => p.text)).toEqual(beforeTexts)
+    expect(state().toasts.some((t) => t.text.includes('正文未改动'))).toBe(true)
+  })
+
+  it('清空大纲同样不动正文，且可以恢复上一版', () => {
+    const doc = docWith(['甲段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    seedOutline(doc, [node('第一章'), node('第一节', 2)])
+
+    state().clearOutline()
+    expect(state().outline.nodes).toHaveLength(0)
+    expect(state().doc?.paragraphs).toHaveLength(1)
+
+    state().restoreOutlinePrevious()
+    expect(state().outline.nodes.map((n) => n.title)).toEqual(['第一章', '第一节'])
+  })
+
+  it('恢复上一版是单层的：恢复后不再保留更早版本', () => {
+    const doc = docWith(['甲段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    seedOutline(doc, [node('第一章')])
+    useApp.setState({
+      outline: { ...state().outline, previous: { nodes: [node('更早的一版')], sourceSig: '', extractedAt: 500, adopted: true } },
+    })
+
+    state().restoreOutlinePrevious()
+    expect(state().outline.nodes.map((n) => n.title)).toEqual(['更早的一版'])
+    expect(state().outline.previous).toBeUndefined()
+
+    // 再点一次：没有可恢复的了
+    state().restoreOutlinePrevious()
+    expect(state().toasts.some((t) => t.text.includes('没有可恢复'))).toBe(true)
+  })
+
+  it('大纲过期判定：正文变了才算，空大纲不算', () => {
+    const doc = docWith(['甲段', '乙段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    expect(state().isOutlineOutdated()).toBe(false)
+
+    seedOutline(doc, [node('第一章')])
+    expect(state().isOutlineOutdated()).toBe(false)
+
+    state().setParagraphText(doc.paragraphs[0].id, '甲段改长了')
+    expect(state().isOutlineOutdated()).toBe(true)
+  })
+
+  it('草稿态不标注正文（adopted=false 时节点都是 ok）', () => {
+    const doc = docWith(['甲段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    seedOutline(doc, [{ ...node('第一章', 1, [doc.paragraphs[0].id]), editedAt: 5000 }], false)
+    // 草稿态：即使节点改过也不算 stale
+    expect(nodeSyncState(state().outline.nodes[0], state().outline)).toBe('ok')
+  })
+
+  it('采纳大纲后给出提示', () => {
+    const doc = docWith(['甲段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    seedOutline(doc, [node('第一章')], false)
+
+    state().adoptOutline()
+    expect(state().outline.adopted).toBe(true)
+    expect(state().toasts.some((t) => t.text.includes('已采纳'))).toBe(true)
+  })
+
+  it('切换标签时各自的大纲互不串', async () => {
+    const a = docWith(['A 段'], '文档 A')
+    const b = docWith(['B 段'], '文档 B')
+    await saveDoc(a)
+    await saveDoc(b)
+    await state().openDoc(a.id)
+    seedOutline(a, [node('A 的大纲')])
+    await sleep(60)
+
+    await state().openDoc(b.id)
+    expect(state().outline.nodes).toHaveLength(0)
+
+    seedOutline(b, [node('B 的大纲')])
+    await sleep(60)
+
+    // 切回 A：A 的大纲还在
+    state().switchTab(a.id)
+    expect(state().outline.nodes.map((n) => n.title)).toEqual(['A 的大纲'])
+  })
+
+  it('刷新恢复标签时从 IndexedDB 读回大纲', async () => {
+    const doc = docWith(['甲段'])
+    await saveDoc(doc)
+    await saveDocOutline(doc.id, {
+      version: 1,
+      nodes: [node('持久化的第一章')],
+      sourceSig: 'x',
+      extractedAt: 1000,
+      adopted: true,
+    })
+    await state().openDoc(doc.id)
+    // 重新挂标签会重读大纲
+    useApp.setState({ outline: emptyOutline() })
+    state().switchTab(doc.id)
+    // openDoc 同一文档直接切过去不重读：这里直接验证存储能读回来
+    const loaded = await loadDocOutline(doc.id)
+    expect(loaded.nodes.map((n) => n.title)).toEqual(['持久化的第一章'])
+    expect(loaded.adopted).toBe(true)
+  })
+
+  it('删除文档时大纲一起删掉', async () => {
+    const doc = docWith(['甲段'])
+    await saveDoc(doc)
+    await state().openDoc(doc.id)
+    // seedOutline 只改内存，这里显式落盘，才能真正验证「删文档时一起删」
+    await saveDocOutline(doc.id, {
+      version: 1,
+      nodes: [node('要被删掉的大纲')],
+      sourceSig: sourceSignature(doc.paragraphs),
+      extractedAt: Date.now(),
+      adopted: true,
+    })
+    expect((await loadDocOutline(doc.id)).nodes).toHaveLength(1)
+
+    await state().deleteDoc(doc.id)
+    expect((await loadDocOutline(doc.id)).nodes).toHaveLength(0)
+    expect(await get(`runbi:doc-outline:${doc.id}`)).toBeUndefined()
+  })
+
+  it('只读模式下不允许改大纲', () => {
+    const doc = docWith(['甲段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id, readOnly: true })
+    seedOutline(doc, [node('第一章')])
+
+    expect(state().addOutlineNode()).toBeNull()
+    state().removeOutlineNode('n-第一章')
+    expect(state().outline.nodes).toHaveLength(1)
+    state().clearOutline()
+    expect(state().outline.nodes).toHaveLength(1)
+  })
+
+  it('没有配置 AI 时提取会失败并提示（不发请求）', async () => {
+    const doc = docWith(['甲段'])
+    seedState({
+      doc,
+      activeParagraphId: doc.paragraphs[0].id,
+      settings: { ...DEFAULT_SETTINGS, baseUrl: '', apiKey: '', model: '' },
+    })
+    const okResult = await state().extractDocOutline()
+    expect(okResult).toBe(false)
+    expect(state().toasts.some((t) => t.text.includes('还没有配置'))).toBe(true)
+  })
+
+  it('空正文提取会失败并提示', async () => {
+    const doc = docWith(['   '])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    const okResult = await state().extractDocOutline()
+    expect(okResult).toBe(false)
+    expect(state().toasts.some((t) => t.text.includes('正文还是空的'))).toBe(true)
+  })
+
+  it('生成中不允许并发提取，且不会真的发请求', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    const doc = docWith(['甲段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    useApp.setState({
+      run: {
+        id: 'r1',
+        actionId: 'polish',
+        actionLabel: '润色',
+        targetParagraphId: doc.paragraphs[0].id,
+        mode: 'replace',
+        status: 'streaming',
+        text: '',
+        promptTokens: 0,
+        promptPreview: '',
+        trimmed: [],
+        startedAt: Date.now(),
+      },
+    })
+    const okResult = await state().extractDocOutline()
+    expect(okResult).toBe(false)
+    expect(state().toasts.some((t) => t.text.includes('等当前生成结束'))).toBe(true)
+    expect(fetchSpy).not.toHaveBeenCalled()
+    fetchSpy.mockRestore()
+  })
+})

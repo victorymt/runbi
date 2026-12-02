@@ -1,0 +1,337 @@
+// ============================================================
+// 大纲的纯逻辑层：清洗、增删改、层级约束、正文指纹、派生状态。
+//
+// 全部纯函数、不碰 IndexedDB / fetch / 状态管理，方便在 Node 里直接测
+// （scripts/test-lib.mjs）。store 只负责把结果写回。
+//
+// 核心设计（详见 01-大纲功能需求.md）：
+// 1. 大纲是正文的「结构契约」：改大纲要标正文待同步，改正文要标大纲可能过期，
+//    任何一方都不自动覆盖另一方。
+// 2. 节点 ↔ 正文是多对多映射（一个节点覆盖若干段落）。
+// 3. 「草稿 / 待同步 / 未写 / 游离」这些状态**派生计算**，不落盘 —— 否则撤销、
+//    删段之后标记会残留。
+// ============================================================
+
+import type { ID, OutlineNode, Paragraph, StoredOutline } from '../types.ts'
+import { newId } from './paragraphs.ts'
+
+/** 层级上限：章 / 节 / 条。手机上 4 级缩进后基本不可读 */
+export const OUTLINE_MAX_LEVEL = 3
+/** 节点标题长度上限（与动作按钮同一量级） */
+export const OUTLINE_TITLE_MAX = 60
+/** 节点要点长度上限 */
+export const OUTLINE_NOTE_MAX = 500
+/** 单次提取最多接受多少个节点：防止模型返回几百条把 UI 和预算拖爆 */
+export const OUTLINE_MAX_NODES = 200
+
+export function emptyOutline(): StoredOutline {
+  return { version: 1, nodes: [], sourceSig: '', extractedAt: 0, adopted: false }
+}
+
+export function createOutlineNode(init?: Partial<OutlineNode>): OutlineNode {
+  return {
+    id: init?.id?.trim() || `ol-${newId()}`,
+    title: (init?.title ?? '').trim().slice(0, OUTLINE_TITLE_MAX) || '新条目',
+    level: clampLevel(init?.level),
+    paragraphIds: cleanIds(init?.paragraphIds),
+    note: (init?.note ?? '').trim().slice(0, OUTLINE_NOTE_MAX) || undefined,
+    editedAt: init?.editedAt,
+  }
+}
+
+/** 层级夹到 [1, OUTLINE_MAX_LEVEL]；非整数按 1 处理 */
+export function clampLevel(level: unknown): number {
+  if (typeof level !== 'number' || !Number.isInteger(level)) return 1
+  return Math.min(OUTLINE_MAX_LEVEL, Math.max(1, level))
+}
+
+function cleanIds(raw: unknown): ID[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const id = item.trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push(id)
+  }
+  return out
+}
+
+/**
+ * 正文指纹：判断「提取之后正文有没有变」。
+ *
+ * 必须是廉价的（不能每次编辑都拼全文做 hash）：这里只做整数与短字符串运算。
+ * 允许漏报——只改中间某段的个别字可能不触发过期提示，大纲本来就是粗粒度的。
+ */
+export function sourceSignature(paragraphs: Paragraph[]): string {
+  if (!paragraphs.length) return '0:'
+  const lengths = paragraphs.map((p) => Array.from(p.text ?? '').length).join(',')
+  const head = Array.from(paragraphs[0]?.text ?? '').slice(0, 20).join('')
+  return `${paragraphs.length}:${lengths}:${head}`
+}
+
+/** 大纲是否需要提示「正文已变」 */
+export function isOutlineStale(outline: StoredOutline, paragraphs: Paragraph[]): boolean {
+  if (!outline.nodes.length) return false
+  return outline.sourceSig !== sourceSignature(paragraphs)
+}
+
+// ============================================================
+// 清洗：把 IndexedDB / 模型返回的脏数据洗干净
+// ============================================================
+
+/**
+ * 把外部数据（持久化读回 / 模型返回）清洗成合法的大纲节点数组。
+ * 坏数据直接丢，绝不抛错；层级不合法就夹到 [1,3]。
+ */
+export function normalizeOutlineNodes(raw: unknown): OutlineNode[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: OutlineNode[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const r = item as Partial<OutlineNode>
+    const id = typeof r.id === 'string' && r.id.trim() ? r.id.trim() : `ol-${newId()}`
+    if (seen.has(id)) continue
+    const title = typeof r.title === 'string' ? r.title.trim().slice(0, OUTLINE_TITLE_MAX) : ''
+    // 标题是大纲唯一的必需内容：空的没意义，丢掉
+    if (!title) continue
+    seen.add(id)
+    out.push({
+      id,
+      title,
+      level: clampLevel(r.level),
+      paragraphIds: cleanIds(r.paragraphIds),
+      note: typeof r.note === 'string' && r.note.trim() ? r.note.trim().slice(0, OUTLINE_NOTE_MAX) : undefined,
+      editedAt: typeof r.editedAt === 'number' && Number.isFinite(r.editedAt) ? r.editedAt : undefined,
+    })
+    if (out.length >= OUTLINE_MAX_NODES) break
+  }
+  return normalizeLevels(out)
+}
+
+/**
+ * 规范化层级跳跃：模型或手工数据可能从 level 1 直接跳到 level 3（中间没有 2），
+ * 渲染时会看起来像丢了父级。这里把跳跃压平，保证「每个 level N 之前一定有 level N-1」。
+ */
+export function normalizeLevels(nodes: OutlineNode[]): OutlineNode[] {
+  const out: OutlineNode[] = []
+  for (const node of nodes) {
+    const prevLevel = out.length ? out[out.length - 1].level : 0
+    // 第一个节点必须从 1 起；之后最多比前一个深一级
+    const maxAllowed = out.length ? Math.min(OUTLINE_MAX_LEVEL, prevLevel + 1) : 1
+    const level = Math.min(node.level, maxAllowed)
+    out.push(level === node.level ? node : { ...node, level })
+  }
+  return out
+}
+
+export function normalizeStoredOutline(raw: unknown): StoredOutline {
+  if (!raw || typeof raw !== 'object') return emptyOutline()
+  const r = raw as Partial<StoredOutline>
+  const nodes = normalizeOutlineNodes(r.nodes)
+  const prev = r.previous
+  return {
+    version: 1,
+    nodes,
+    sourceSig: typeof r.sourceSig === 'string' ? r.sourceSig : '',
+    extractedAt: typeof r.extractedAt === 'number' && Number.isFinite(r.extractedAt) ? r.extractedAt : 0,
+    // 没有节点就不算「已采纳」，否则空大纲会挂着一个无意义的采纳态
+    adopted: nodes.length > 0 && r.adopted === true,
+    previous:
+      prev && typeof prev === 'object'
+        ? {
+            nodes: normalizeOutlineNodes((prev as { nodes?: unknown }).nodes),
+            sourceSig: typeof (prev as { sourceSig?: unknown }).sourceSig === 'string' ? ((prev as { sourceSig: string }).sourceSig) : '',
+            extractedAt:
+              typeof (prev as { extractedAt?: unknown }).extractedAt === 'number'
+                ? ((prev as { extractedAt: number }).extractedAt)
+                : 0,
+            adopted: (prev as { adopted?: unknown }).adopted === true,
+          }
+        : undefined,
+  }
+}
+
+// ============================================================
+// 增删改与层级调整
+// ============================================================
+
+/**
+ * 新增节点：插在 fromIndex 之后（同级），或追加到末尾。
+ * 新节点继承插入位置的层级，避免用户刚加完就看到一个层级跳变。
+ */
+export function insertNode(
+  nodes: OutlineNode[],
+  init: Partial<OutlineNode>,
+  afterIndex?: number,
+): OutlineNode[] {
+  const anchorIndex =
+    typeof afterIndex === 'number' && afterIndex >= 0 && afterIndex < nodes.length ? afterIndex : null
+  // 没指定插入点时「锚点」是最后一个节点：在末尾追加应该和它同级
+  // （跟在第 1.2 节后面再加一条，用户想要的是「又一个 1.x」，不是跳回一级）
+  const anchor = anchorIndex === null ? (nodes.length ? nodes[nodes.length - 1] : null) : nodes[anchorIndex]
+  const node = createOutlineNode({
+    ...init,
+    level: init.level ?? anchor?.level ?? 1,
+  })
+  const out = nodes.slice()
+  const at = anchorIndex === null ? nodes.length : anchorIndex + 1
+  out.splice(at, 0, node)
+  return normalizeLevels(out)
+}
+
+/** 删除节点：只删节点本身，绝不连带删正文（正文由用户决定） */
+export function removeNode(nodes: OutlineNode[], id: ID): OutlineNode[] {
+  return nodes.filter((n) => n.id !== id)
+}
+
+/** 计算某节点「连同子节点」一共会删掉多少个（用于删除确认文案） */
+export function countWithDescendants(nodes: OutlineNode[], id: ID): number {
+  const index = nodes.findIndex((n) => n.id === id)
+  if (index < 0) return 0
+  const level = nodes[index].level
+  let count = 1
+  for (let i = index + 1; i < nodes.length; i++) {
+    if (nodes[i].level <= level) break
+    count += 1
+  }
+  return count
+}
+
+/** 改标题 / 要点：会刷新 editedAt（这是「待同步」判定的依据） */
+export function updateNode(
+  nodes: OutlineNode[],
+  id: ID,
+  patch: { title?: string; note?: string },
+  now: number,
+): OutlineNode[] {
+  const index = nodes.findIndex((n) => n.id === id)
+  if (index < 0) return nodes
+  const node = nodes[index]
+  let title = node.title
+  if (typeof patch.title === 'string') {
+    const trimmed = patch.title.trim().slice(0, OUTLINE_TITLE_MAX)
+    // 空标题不接受：标题是大纲的唯一必需内容
+    if (!trimmed) return nodes
+    title = trimmed
+  }
+  let note = node.note
+  if (typeof patch.note === 'string') {
+    const trimmed = patch.note.trim().slice(0, OUTLINE_NOTE_MAX)
+    note = trimmed || undefined
+  }
+  if (title === node.title && note === node.note) return nodes
+  return nodes.map((n) => (n.id === id ? { ...n, title, note, editedAt: now } : n))
+}
+
+/** 判断某个目标层级放在 index 位置是否合法：T>=2 时前面必须有一个 T-1 级的节点当父级 */
+function canPlaceAt(nodes: OutlineNode[], index: number, targetLevel: number): boolean {
+  if (targetLevel < 1 || targetLevel > OUTLINE_MAX_LEVEL) return false
+  if (targetLevel === 1) return true
+  for (let i = 0; i < index; i++) {
+    if (nodes[i].level === targetLevel - 1) return true
+  }
+  return false
+}
+
+/**
+ * 升 / 降级。
+ *
+ * 关键语义：**带着子树一起动**。把一节从 2 级升到 1 级时，它下面的 3 级条目会跟着变成 2 级，
+ * 否则会出现「3 级条目的父级还是原来那个 1 级节点」这种错乱结构。
+ * 所以改完目标节点后统一跑一次 normalizeLevels 把整棵树重新压平。
+ *
+ * 到边界（已在 1 级还想升、没有可当父级的前置节点）时原样返回同一引用，调用方据此跳过写盘。
+ */
+export function changeLevel(nodes: OutlineNode[], id: ID, delta: -1 | 1, now: number): OutlineNode[] {
+  const index = nodes.findIndex((n) => n.id === id)
+  if (index < 0) return nodes
+  const node = nodes[index]
+  const target = node.level + delta
+  if (!canPlaceAt(nodes, index, target)) return nodes
+
+  // 子树范围：紧跟其后、层级比它深的所有节点
+  let end = index + 1
+  while (end < nodes.length && nodes[end].level > node.level) end += 1
+
+  // 整棵子树统一位移（保持相对深度），而不是只改根节点再压平 ——
+  // 后者会把子节点按「逐级 +1」重新压平，导致孙子被抬成三级原来的深度，结构被压扁。
+  const shift = target - node.level
+  const changed = nodes.map((n, i) => {
+    if (i === index) return { ...n, level: target, editedAt: now }
+    if (i > index && i < end) {
+      return { ...n, level: clampLevel(n.level + shift) }
+    }
+    return n
+  })
+  return normalizeLevels(changed)
+}
+
+/** 移动节点到新下标（同级排序用；不改变层级、不重排正文） */
+export function moveNode(nodes: OutlineNode[], id: ID, toIndex: number): OutlineNode[] {
+  const from = nodes.findIndex((n) => n.id === id)
+  if (from < 0) return nodes
+  const target = Math.max(0, Math.min(nodes.length - 1, toIndex))
+  if (from === target) return nodes
+  const out = nodes.slice()
+  const [moved] = out.splice(from, 1)
+  out.splice(target, 0, moved)
+  return out
+}
+
+/** 节点对应的正文段落 id 集合（所有节点） */
+export function mappedParagraphIds(nodes: OutlineNode[]): Set<ID> {
+  const set = new Set<ID>()
+  for (const node of nodes) for (const id of node.paragraphIds) set.add(id)
+  return set
+}
+
+// ============================================================
+// 派生状态（不落盘）
+// ============================================================
+
+export type NodeSyncState = 'ok' | 'stale' | 'unwritten'
+
+/**
+ * 节点的一致性状态。
+ * - unwritten：没有任何对应正文
+ * - stale：节点在提取之后被编辑过（对应正文还没跟上）
+ * - ok：有映射且没被改过
+ *
+ * 只看 adopted 之后的编辑：草稿态不参与标注（避免「一提取就满屏标记」）。
+ */
+export function nodeSyncState(node: OutlineNode, outline: StoredOutline): NodeSyncState {
+  if (node.paragraphIds.length === 0) return 'unwritten'
+  if (!outline.adopted) return 'ok'
+  if (typeof node.editedAt === 'number' && node.editedAt > outline.extractedAt) return 'stale'
+  return 'ok'
+}
+
+/** 不属于任何节点的正文段落（游离内容） */
+export function orphanParagraphIds(nodes: OutlineNode[], paragraphs: Paragraph[]): Set<ID> {
+  const mapped = mappedParagraphIds(nodes)
+  const orphans = new Set<ID>()
+  for (const p of paragraphs) {
+    if (!mapped.has(p.id)) orphans.add(p.id)
+  }
+  return orphans
+}
+
+/** 大 copy 用：渲染时按层级缩进 */
+export function indentOf(level: number): number {
+  return Math.max(0, clampLevel(level) - 1)
+}
+
+/** 大纲非空时，作为上下文注入的纯文本骨架（只含标题与要点，不含正文内容） */
+export function outlineToText(nodes: OutlineNode[], opts: { includeNotes?: boolean } = {}): string {
+  const lines: string[] = []
+  for (const node of nodes) {
+    const indent = '  '.repeat(indentOf(node.level))
+    lines.push(`${indent}${node.level}. ${node.title}`)
+    if (opts.includeNotes && node.note) lines.push(`${indent}   要点：${node.note}`)
+  }
+  return lines.join('\n')
+}

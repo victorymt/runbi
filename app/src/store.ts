@@ -17,6 +17,7 @@ import type {
   ParkedTab,
   SheetKind,
   StoredContext,
+  StoredOutline,
   Toast,
 } from './types'
 import {
@@ -32,6 +33,18 @@ import { makeParagraph, newId, paragraphsFromText, docTitleFromText } from './li
 import { buildFimPrompt, buildPrompt } from './lib/context'
 import { chatConfigError, fimConfigError, streamChat, streamFim } from './lib/ai'
 import { shouldUseFim } from './lib/fim'
+import {
+  changeLevel,
+  createOutlineNode,
+  emptyOutline,
+  insertNode,
+  isOutlineStale,
+  moveNode,
+  removeNode,
+  sourceSignature,
+  updateNode,
+} from './lib/outline'
+import { extractOutline } from './lib/outline-extract'
 import {
   CARD_LABEL_MAX,
   CARD_TEXT_MAX,
@@ -67,6 +80,7 @@ import {
   loadSettings,
   saveDoc,
   saveDocContext,
+  saveDocOutline,
   saveOpenTabs,
   saveSettings,
 } from './lib/storage'
@@ -93,6 +107,10 @@ interface AppState {
 
   // ---- context ----
   contextCards: ContextCard[]
+  /** 当前文档的大纲（正文的结构契约）；空大纲 = 还没提取过 */
+  outline: StoredOutline
+  /** 正在提取大纲（用于面板按钮的 loading 态） */
+  outlineLoading: boolean
   /** 用户手动删掉/停用的自动上下文段落 id，切换段落重建时不再加回来 */
   autoExcluded: ID[]
 
@@ -159,6 +177,28 @@ interface AppState {
   removeContextCard: (id: ID) => void
   toggleContextCard: (id: ID) => void
   resetAutoExcluded: () => void
+
+  // ---- outline（大纲：正文的结构契约）----
+  /** 从当前正文提取大纲；返回是否成功（失败时 toast 说明原因） */
+  extractDocOutline: () => Promise<boolean>
+  /** 改节点标题 / 要点 */
+  updateOutlineNode: (id: ID, patch: { title?: string; note?: string }) => void
+  /** 新增节点：afterIndex 指定插在谁后面，省略则追加到末尾 */
+  addOutlineNode: (afterIndex?: number) => ID | null
+  /** 删除节点（不连带删正文） */
+  removeOutlineNode: (id: ID) => void
+  /** 升 / 降级 */
+  changeOutlineLevel: (id: ID, delta: -1 | 1) => void
+  /** 同级排序：移动到指定下标 */
+  moveOutlineNode: (id: ID, toIndex: number) => void
+  /** 采纳草稿（编辑任一节点也会自动采纳） */
+  adoptOutline: () => void
+  /** 恢复上一版大纲（重新提取 / 清空之前的那一版） */
+  restoreOutlinePrevious: () => void
+  /** 清空大纲（不删正文） */
+  clearOutline: () => void
+  /** 当前大纲相对正文是否已过期（派生，不存字段） */
+  isOutlineOutdated: () => boolean
 
   // ---- settings ----
   updateSettings: (patch: Partial<AiSettings>) => void
@@ -346,6 +386,27 @@ function persistUserContext(): void {
   })
 }
 
+/**
+ * 把当前文档的大纲写回 IndexedDB。
+ * 写失败不打断用户操作：大纲丢了还能重新提取，比卡住编辑流程好。
+ */
+function persistOutline(): void {
+  const { doc, outline } = useApp.getState()
+  if (!doc) return
+  void enqueueWrite(() => saveDocOutline(doc.id, outline)).catch(() => {
+    // 存不下就算了
+  })
+}
+
+/**
+ * 标记大纲为「已采纳」：草稿态不标注正文，用户编辑任一节点即视为采纳。
+ * 返回给 set 用的 patch（没有改动时返回 null）。
+ */
+function adoptedPatch(outline: StoredOutline): Partial<Pick<AppState, 'outline'>> | null {
+  if (outline.adopted) return null
+  return { outline: { ...outline, adopted: true } }
+}
+
 /** 断开合并窗口：切段落 / 切标签 / 撤销重做之后调用，别把两段无关的输入并成一步 */
 function resetHistoryMeta(): void {
   useApp.setState({ historyMeta: null })
@@ -418,10 +479,10 @@ function applySnapshot(snap: DocSnapshot): void {
 
 /** 把当前激活文档收进 parkedTabs（没有激活文档时原样返回副本） */
 function parkActiveTab(): Record<ID, ParkedTab> {
-  const { doc, activeParagraphId, contextCards, autoExcluded, history, parkedTabs } = useApp.getState()
+  const { doc, activeParagraphId, contextCards, autoExcluded, outline, history, parkedTabs } = useApp.getState()
   const next = { ...parkedTabs }
   if (doc) {
-    next[doc.id] = { doc, activeParagraphId, contextCards, autoExcluded, history }
+    next[doc.id] = { doc, activeParagraphId, contextCards, autoExcluded, outline, history }
   }
   return next
 }
@@ -459,6 +520,7 @@ function parkedEntryOf(doc: Doc, stored?: StoredContext): ParkedTab {
     activeParagraphId: doc.paragraphs[0]?.id ?? null,
     contextCards: ctx?.cards ?? [],
     autoExcluded: ctx?.autoExcluded ?? [],
+    outline: emptyOutline(),
     history: emptyHistory(),
   }
 }
@@ -533,7 +595,9 @@ function tabRestorePatch(tab: ParkedTab) {
     activeParagraphId: tab.activeParagraphId,
     contextCards: tab.contextCards,
     autoExcluded: tab.autoExcluded,
-    // 旧结构 / 外部构造的 ParkedTab 可能没有 history：补默认值，别让切过去后一编辑就抛 TypeError
+    // 旧结构 / 外部构造的 ParkedTab 可能没有 outline / history：补默认值，别让切过去后一操作就抛错
+    outline: tab.outline ?? emptyOutline(),
+    outlineLoading: false,
     history: tab.history ?? emptyHistory(),
     historyMeta: null,
     run: null,
@@ -572,6 +636,8 @@ export const useApp = create<AppState>((set, get) => ({
   activeParagraphId: null,
   contextCards: [],
   autoExcluded: [],
+  outline: emptyOutline(),
+  outlineLoading: false,
   history: emptyHistory(),
   historyMeta: null,
   run: null,
@@ -1040,6 +1106,144 @@ export const useApp = create<AppState>((set, get) => ({
     }
     persistUserContext()
     get().toast('已恢复自动上下文', 'success')
+  },
+
+  // ---------------- outline ----------------
+  extractDocOutline: async () => {
+    const { doc, settings, run } = get()
+    if (!doc) return false
+    // 正在流式生成时不允许并发提取：一次请求还没结束就去打第二次，容易两个都超时
+    if (run?.status === 'streaming') {
+      get().toast('等当前生成结束再提取大纲', 'error')
+      return false
+    }
+    set({ outlineLoading: true })
+    const result = await extractOutline({ settings, paragraphs: doc.paragraphs })
+    set({ outlineLoading: false })
+    if (!result.ok || !result.nodes) {
+      get().toast(result.error?.message ?? '提取失败', 'error')
+      return false
+    }
+    const prev = get().outline
+    // 旧大纲存进 previous 供「恢复上一版」；空大纲不值得存
+    const previous = prev.nodes.length
+      ? { nodes: prev.nodes, sourceSig: prev.sourceSig, extractedAt: prev.extractedAt, adopted: prev.adopted }
+      : prev.previous
+    set({
+      outline: {
+        version: 1,
+        nodes: result.nodes,
+        sourceSig: sourceSignature(doc.paragraphs),
+        extractedAt: Date.now(),
+        // 提取结果是草稿：不标注正文，等用户编辑/采纳
+        adopted: false,
+        previous,
+      },
+    })
+    persistOutline()
+    if (result.truncated && result.covered) {
+      get().toast(`正文较长，大纲只覆盖了前 ${result.covered.used}/${result.covered.total} 段`, 'info')
+    } else {
+      get().toast(`已提取 ${result.nodes.length} 个条目（草稿）`, 'success')
+    }
+    return true
+  },
+
+  updateOutlineNode: (id, patch) => {
+    const { outline } = get()
+    const next = updateNode(outline.nodes, id, patch, Date.now())
+    if (next === outline.nodes) return
+    // 编辑即采纳：用户投入了精力，草稿态到此结束
+    set({ outline: { ...outline, nodes: next, adopted: true } })
+    persistOutline()
+  },
+
+  addOutlineNode: (afterIndex) => {
+    const { outline, readOnly } = get()
+    if (readOnly) return null
+    const next = insertNode(outline.nodes, {}, afterIndex)
+    const added = next.find((n) => !outline.nodes.some((old) => old.id === n.id))
+    if (!added) return null
+    set({ outline: { ...outline, nodes: next, adopted: true } })
+    persistOutline()
+    return added.id
+  },
+
+  removeOutlineNode: (id) => {
+    const { outline, readOnly } = get()
+    if (readOnly) return
+    const next = removeNode(outline.nodes, id)
+    if (next.length === outline.nodes.length) return
+    // 只删节点，绝不连带删正文：正文保留，由用户决定怎么处理
+    set({ outline: { ...outline, nodes: next } })
+    persistOutline()
+    get().toast('已删除条目（正文未改动）', 'success')
+  },
+
+  changeOutlineLevel: (id, delta) => {
+    const { outline, readOnly } = get()
+    if (readOnly) return
+    const next = changeLevel(outline.nodes, id, delta, Date.now())
+    // 到边界不动：不写盘、也不报错（按钮本来就该禁用，这里只是兜底）
+    if (next === outline.nodes) return
+    set({ outline: { ...outline, nodes: next, adopted: true } })
+    persistOutline()
+  },
+
+  moveOutlineNode: (id, toIndex) => {
+    const { outline, readOnly } = get()
+    if (readOnly) return
+    const next = moveNode(outline.nodes, id, toIndex)
+    if (next === outline.nodes) return
+    set({ outline: { ...outline, nodes: next, adopted: true } })
+    persistOutline()
+  },
+
+  adoptOutline: () => {
+    const { outline } = get()
+    if (outline.adopted || !outline.nodes.length) return
+    set({ outline: { ...outline, adopted: true } })
+    persistOutline()
+    get().toast('已采纳大纲，正文偏离时会标记', 'success')
+  },
+
+  restoreOutlinePrevious: () => {
+    const { outline } = get()
+    if (!outline.previous) {
+      get().toast('没有可恢复的上一版', 'info')
+      return
+    }
+    const prev = outline.previous
+    set({
+      outline: {
+        version: 1,
+        nodes: prev.nodes,
+        sourceSig: prev.sourceSig,
+        extractedAt: prev.extractedAt,
+        adopted: prev.adopted,
+        // 单层回溯：恢复后不再保留更早的一版
+        previous: undefined,
+      },
+    })
+    persistOutline()
+    get().toast('已恢复上一版大纲', 'success')
+  },
+
+  clearOutline: () => {
+    const { outline, readOnly } = get()
+    if (readOnly) return
+    const previous = outline.nodes.length
+      ? { nodes: outline.nodes, sourceSig: outline.sourceSig, extractedAt: outline.extractedAt, adopted: outline.adopted }
+      : outline.previous
+    set({ outline: { ...emptyOutline(), previous } })
+    persistOutline()
+    get().toast('已清空大纲（正文未改动）', 'success')
+  },
+
+  isOutlineOutdated: () => {
+    const { doc, outline } = get()
+    if (!doc) return false
+    return isOutlineStale(outline, doc.paragraphs)
   },
 
   // ---------------- settings ----------------

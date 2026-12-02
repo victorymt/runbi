@@ -9,6 +9,7 @@
 // ============================================================
 
 import { clear } from 'idb-keyval'
+import { emptyOutline } from '../lib/outline'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useApp } from '../store'
 import { makeParagraph } from '../lib/paragraphs'
@@ -176,6 +177,7 @@ describe('多文档标签页', () => {
           activeParagraphId: a.paragraphs[0].id,
           contextCards: [],
           autoExcluded: [],
+          outline: emptyOutline(),
           history: { past: [], future: [] },
         },
       },

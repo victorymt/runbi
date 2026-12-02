@@ -1,7 +1,8 @@
 import { get, set, del } from 'idb-keyval'
-import type { AiSettings, Doc, DocMeta, ID, StoredContext } from '../types'
+import type { AiSettings, Doc, DocMeta, ID, StoredContext, StoredOutline } from '../types'
 import { DEFAULT_ACTIONS, normalizeActions } from './actions.ts'
 import { normalizeStoredContext } from './context-cards.ts'
+import { normalizeStoredOutline } from './outline.ts'
 import {
   AUTO_NEXT_DEFAULT,
   AUTO_NEXT_MAX,
@@ -26,6 +27,7 @@ const K_OPEN_TABS = 'runbi:open-tabs'
 const K_INDEX = 'runbi:docs:index'
 const docKey = (id: string) => `runbi:doc:${id}`
 const ctxKey = (id: string) => `runbi:doc-context:${id}`
+const outlineKey = (id: string) => `runbi:doc-outline:${id}`
 
 export const DEFAULT_SETTINGS: AiSettings = {
   baseUrl: '',
@@ -189,6 +191,19 @@ export async function saveDoc(doc: Doc): Promise<DocMeta[]> {
   return next
 }
 
+/** 读某篇文档的大纲；读不到 / 数据坏了都返回空大纲，不会 throw */
+export async function loadDocOutline(id: string): Promise<StoredOutline> {
+  try {
+    return normalizeStoredOutline(await get<unknown>(outlineKey(id)))
+  } catch {
+    return normalizeStoredOutline(undefined)
+  }
+}
+
+export async function saveDocOutline(id: string, outline: StoredOutline): Promise<void> {
+  await set(outlineKey(id), outline)
+}
+
 /** 读某篇文档持久化的上下文配置；读不到 / 数据坏了都返回空配置，不会 throw */
 export async function loadDocContext(id: string): Promise<StoredContext> {
   try {
@@ -204,8 +219,9 @@ export async function saveDocContext(id: string, ctx: StoredContext): Promise<vo
 
 export async function deleteDocData(id: string): Promise<DocMeta[]> {
   await del(docKey(id))
-  // 文档没了，它的上下文配置也必须一起删，否则同 id 重建（几乎不会但别留垃圾）会读到旧上下文
+  // 文档没了，它的上下文配置和大纲也必须一起删，否则同 id 重建会读到旧数据
   await del(ctxKey(id))
+  await del(outlineKey(id))
   const metas = await loadDocMetas()
   const next = metas.filter((m) => m.id !== id)
   await writeIndex(next)

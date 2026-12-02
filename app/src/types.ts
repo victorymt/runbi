@@ -25,11 +25,54 @@ export interface Doc {
  * 激活标签的内容仍然放在 store 顶层的 doc / activeParagraphId / contextCards / autoExcluded 上，
  * 这里只存「没被激活的那些」，切换标签时两边交换，编辑逻辑不用感知标签的存在。
  */
+/**
+ * 大纲节点：正文的结构契约里的一条。
+ *
+ * 扁平数组 + level 表达层级（不用嵌套 children）：
+ * - 删除 / 升降级 / 同级排序都是数组重排，逻辑简单且不会出现「父节点变空」这类树特有问题；
+ * - 渲染时按 level 算缩进即可。
+ *
+ * paragraphIds 存段落 id 而不是序号：前面删一段，映射不会整体错位（与上下文卡片同一约定）。
+ */
+export interface OutlineNode {
+  id: ID
+  title: string
+  /** 层级：1 起，上限 3（章 / 节 / 条） */
+  level: number
+  /** 该节点覆盖的正文段落（有序）。提取时由模型一并返回；手工新增的节点为空 */
+  paragraphIds: ID[]
+  /** 要点 / 要求：这一节要写什么。UI 默认折叠 */
+  note?: string
+  /** 节点最后一次被编辑的时间；用于派生「待同步」状态，不落盘状态本身 */
+  editedAt?: number
+}
+
+/**
+ * 按文档持久化的大纲。
+ * 注意：草稿 / 待同步 / 未写 / 游离这些状态一律**派生计算**，不存字段——
+ * 存下来会出现「撤销大纲编辑后标记残留」「正文删了标记还在」这类一致性问题。
+ */
+export interface StoredOutline {
+  version: 1
+  /** 扁平顺序即大纲顺序 */
+  nodes: OutlineNode[]
+  /** 提取时的正文指纹，用于判断大纲是否过期 */
+  sourceSig: string
+  /** 提取时间 */
+  extractedAt: number
+  /** 是否已被用户编辑 / 采纳：草稿态不标正文 */
+  adopted: boolean
+  /** 「恢复上一版」用的单层快照 */
+  previous?: { nodes: OutlineNode[]; sourceSig: string; extractedAt: number; adopted: boolean }
+}
+
 export interface ParkedTab {
   doc: Doc
   activeParagraphId: ID | null
   contextCards: ContextCard[]
   autoExcluded: ID[]
+  /** 这篇文档自己的大纲：切到后台再切回来不用重新读盘 */
+  outline: StoredOutline
   /** 这篇文档自己的撤销/重做历史：切到后台再切回来还能接着撤销 */
   history: EditHistory
 }

@@ -93,6 +93,8 @@ src/
     paragraphs.ts   文本 → 段落切分
     context.ts      prompt 组装 + token 预算裁剪（含 FIM 的前文/后文组装）
     context-cards.ts 上下文卡片：持久化数据清洗、悬空段落引用裁剪、手动卡排序（纯函数）
+    outline.ts      大纲纯逻辑：清洗 / 层级约束 / 增删改 / 正文指纹 / 派生状态（纯函数）
+    outline-extract.ts 从正文提取大纲：提示词、截断、JSON 解析、段落映射
     limits.ts       数值设置的默认值与上下限（设置面板 / 读回清洗 / 请求侧共用）
     fim.ts          FIM 补全的配置清洗与启用判定
     history.ts      撤销/重做：文档快照、连续输入合并、栈推进（纯函数）
@@ -132,7 +134,7 @@ scripts/
 ## 测试
 
 ```bash
-npm test            # 全部：139 项 lib 层 + 148 项组件层
+npm test            # 全部：161 项 lib 层 + 165 项组件层
 npm run test:lib    # 只跑 lib 层（Node 直跑 .ts，零依赖，1 秒内）
 npm run test:ui     # 只跑组件层（vitest + jsdom）
 npm run verify:tests  # 变异测试：确认这些测试真的能挡住它们保护的 bug

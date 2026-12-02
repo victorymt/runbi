@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabBar } from '../components/TabBar'
 import { useApp } from '../store'
 import type { Doc } from '../types'
+import { emptyOutline } from '../lib/outline'
 import { makeDoc, seedState } from './helpers'
 
 /** makeDoc 的入参是正文，这里要的是标签标题 */
@@ -21,7 +22,7 @@ function seedTabs(docs: Doc[]): void {
   const parkedTabs = Object.fromEntries(
     others.map((doc) => [
       doc.id,
-      { doc, activeParagraphId: doc.paragraphs[0].id, contextCards: [], autoExcluded: [], history: { past: [], future: [] } },
+      { doc, activeParagraphId: doc.paragraphs[0].id, contextCards: [], autoExcluded: [], outline: emptyOutline(), history: { past: [], future: [] } },
     ]),
   )
   seedState({

@@ -45,6 +45,37 @@ import {
   testFimConnection,
 } from '../src/lib/ai.ts'
 import {
+  OUTLINE_INPUT_MAX_CHARS,
+  buildOutlineMessages,
+  fitParagraphs,
+  mapParagraphIndexes,
+  nodesFromModelJson,
+  parseOutlineJson,
+} from '../src/lib/outline-extract.ts'
+import {
+  OUTLINE_MAX_LEVEL,
+  clampLevel,
+  OUTLINE_MAX_NODES,
+  changeLevel,
+  countWithDescendants,
+  createOutlineNode,
+  emptyOutline,
+  indentOf,
+  insertNode,
+  isOutlineStale,
+  mappedParagraphIds,
+  moveNode,
+  nodeSyncState,
+  normalizeLevels,
+  normalizeOutlineNodes,
+  normalizeStoredOutline,
+  orphanParagraphIds,
+  outlineToText,
+  removeNode,
+  sourceSignature,
+  updateNode,
+} from '../src/lib/outline.ts'
+import {
   MAX_TOKENS_DEFAULT,
   MAX_TOKENS_MAX,
   MAX_TOKENS_MIN,
@@ -2255,6 +2286,268 @@ test('actions: isDefaultActionOrder 判定当前是否已是默认顺序', () =>
   ok(!isDefaultActionOrder([...list].reverse()))
   // 只有自定义动作时，它们自己就是「默认顺序」
   ok(isDefaultActionOrder(namedActions('A', 'B')))
+})
+
+
+// ============================================================
+// outline.ts —— 大纲纯逻辑：清洗 / 层级 / 增删改 / 指纹 / 派生状态
+// ============================================================
+
+const olNode = (title, level = 1, ids = []) => createOutlineNode({ title, level, paragraphIds: ids })
+const titles = (nodes) => nodes.map((n) => `${n.level}${n.title}`)
+
+test('outline: 空数据清洗成空大纲，不抛错', () => {
+  eq(normalizeStoredOutline(undefined), emptyOutline())
+  eq(normalizeStoredOutline('bad'), emptyOutline())
+  eq(normalizeStoredOutline({ nodes: 'bad' }), emptyOutline())
+  // 没有节点就不算已采纳，避免空大纲挂着无意义的采纳态
+  eq(normalizeStoredOutline({ nodes: [], adopted: true }).adopted, false)
+})
+
+test('outline: 清洗丢坏节点、夹层级、去重段落引用', () => {
+  const nodes = normalizeOutlineNodes([
+    { id: 'a', title: '第一章', level: 1, paragraphIds: ['p1', 'p1', '', 3] },
+    { id: 'a', title: '重复 id', level: 1 },
+    { id: 'b', title: '   ', level: 1 }, // 空标题：大纲唯一必需内容，丢掉
+    { id: 'c', title: '第二章', level: 9 },
+    { title: '没有 id' },
+  ])
+  eq(titles(nodes), ['1第一章', '2第二章', '1没有 id'])
+  eq(nodes[0].paragraphIds, ['p1'])
+  // level 9 被夹到 2（前一个是 1，最多深一级）
+  eq(nodes[1].level, 2)
+  ok(nodes.every((n) => n.id))
+})
+
+test('outline: clampLevel 把任意输入夹到 1–3', () => {
+  eq(clampLevel(0), 1)
+  eq(clampLevel(-5), 1)
+  eq(clampLevel(1), 1)
+  eq(clampLevel(2), 2)
+  eq(clampLevel(3), 3)
+  eq(clampLevel(9), OUTLINE_MAX_LEVEL)
+  // 非整数 / 脏类型一律当 1
+  eq(clampLevel(1.5), 1)
+  eq(clampLevel('2'), 1)
+  eq(clampLevel(undefined), 1)
+})
+
+test('outline: 层级跳跃被压平（保证每个层级都有父级）', () => {
+  // 每次最多比前一个深一级：B 从 3 压到 2，C 的前一个是 2 所以能到 3
+  const nodes = normalizeLevels([olNode('A', 1), olNode('B', 3), olNode('C', 3)])
+  eq(nodes.map((n) => n.level), [1, 2, 3])
+  // 第一个节点必须从 1 起
+  eq(normalizeLevels([olNode('X', 3)]).map((n) => n.level), [1])
+  // 层级上限
+  eq(normalizeLevels([olNode('A', 1), olNode('B', 2), olNode('C', 3), olNode('D', 3)]).map((n) => n.level), [1, 2, 3, 3])
+})
+
+test('outline: 节点数量超上限时截断', () => {
+  const many = Array.from({ length: OUTLINE_MAX_NODES + 20 }, (_, i) => ({ id: `n${i}`, title: `节点${i}`, level: 1 }))
+  eq(normalizeOutlineNodes(many).length, OUTLINE_MAX_NODES)
+})
+
+test('outline: 正文指纹能发现增删段与改字数', () => {
+  const p1 = { id: 'p1', text: '第一段内容' }
+  const p2 = { id: 'p2', text: '第二段内容' }
+  const base = sourceSignature([p1])
+  eq(base, sourceSignature([{ ...p1 }]))
+  // 指纹必须以「段落数」开头：删段/加段必须能立刻看出来
+  eq(base.split(':')[0], '1')
+  eq(sourceSignature([p1, p2]).split(':')[0], '2')
+  ok(base !== sourceSignature([p1, p2]), '加一段应该改变指纹')
+  ok(base !== sourceSignature([{ ...p1, text: '第一段内容改了' }]), '改字数应该改变指纹')
+  eq(sourceSignature([]), '0:')
+})
+
+test('outline: 大纲过期判定（正文变了才算，空大纲不算过期）', () => {
+  const paragraphs = [{ id: 'p1', text: '正文' }]
+  const outline = { ...emptyOutline(), nodes: [olNode('A', 1, ['p1'])], sourceSig: sourceSignature(paragraphs) }
+  eq(isOutlineStale(outline, paragraphs), false)
+  ok(isOutlineStale(outline, [{ ...paragraphs[0], text: '正文变了' }]), '正文变了应判过期')
+  // 空大纲永远不算过期
+  eq(isOutlineStale(emptyOutline(), paragraphs), false)
+})
+
+test('outline: 插入节点继承锚点层级，追加到末尾', () => {
+  const nodes = [olNode('A', 1), olNode('B', 2)]
+  const appended = insertNode(nodes, { title: 'C' })
+  eq(titles(appended), ['1A', '2B', '2C'])
+  const inserted = insertNode(nodes, { title: 'X' }, 0)
+  eq(titles(inserted), ['1A', '1X', '2B'])
+})
+
+test('outline: 删除节点不影响其它节点，也不动正文映射的语义', () => {
+  const nodes = [olNode('A', 1, ['p1']), olNode('B', 2, ['p2']), olNode('C', 1, ['p3'])]
+  const left = removeNode(nodes, nodes[1].id)
+  eq(titles(left), ['1A', '1C'])
+  // 剩下的映射原样保留（删除大纲不等于删正文）
+  eq(left[1].paragraphIds, ['p3'])
+})
+
+test('outline: countWithDescendants 统计连同子节点要删几个', () => {
+  const nodes = [olNode('A', 1), olNode('A1', 2), olNode('A2', 2), olNode('A1a', 3), olNode('B', 1)]
+  eq(countWithDescendants(nodes, nodes[0].id), 4)
+  eq(countWithDescendants(nodes, nodes[3].id), 1)
+  eq(countWithDescendants(nodes, 'nope'), 0)
+})
+
+test('outline: 改标题 / 要点会刷新 editedAt，空标题被拒绝', () => {
+  const nodes = [olNode('A', 1, ['p1'])]
+  const updated = updateNode(nodes, nodes[0].id, { title: '新标题' }, 1000)
+  eq(updated[0].title, '新标题')
+  eq(updated[0].editedAt, 1000)
+  // 空标题不接受：原样返回同一引用
+  ok(updateNode(nodes, nodes[0].id, { title: '   ' }, 2000) === nodes)
+  // 内容没变也不写 editedAt
+  ok(updateNode(nodes, nodes[0].id, { title: 'A' }, 2000) === nodes)
+  // 要点可以清空
+  const withNote = updateNode(nodes, nodes[0].id, { note: '要点' }, 1000)
+  eq(withNote[0].note, '要点')
+  eq(updateNode(withNote, nodes[0].id, { note: '  ' }, 2000)[0].note, undefined)
+})
+
+test('outline: 升一级带着子树一起走', () => {
+  const nodes = [olNode('A', 1), olNode('B', 2), olNode('C', 3), olNode('D', 3)]
+  // B 从 2 升到 1：它下面的 C、D 跟着从 3 变 2（否则父级关系会错乱）
+  eq(changeLevel(nodes, nodes[1].id, -1, 1).map((n) => n.level), [1, 1, 2, 2])
+})
+
+test('outline: 降级需要有可当父级的前置节点，边界原样返回', () => {
+  const nodes = [olNode('A', 1), olNode('B', 1), olNode('C', 2)]
+  // 首个节点不能升级（已在 1 级）：原样返回同一引用
+  ok(changeLevel(nodes, nodes[0].id, -1, 1) === nodes)
+  // B 降级：前面有 A(1) 可以当父级。注意原本跟在 B 后面的 C(2) 现在成了 B 的子节点，
+  // 会跟着一起降一级变成 3 —— 这正是「带着子树走」的预期
+  eq(changeLevel(nodes, nodes[1].id, 1, 1).map((n) => n.level), [1, 2, 3])
+  // 已经在 3 级：不能再降
+  const deep = [olNode('A', 1), olNode('B', 2), olNode('C', 3)]
+  ok(changeLevel(deep, deep[2].id, 1, 1) === deep)
+  // 孤立数据：1 级节点后面直接跟 3 级（脏数据），升级时前面有 1 级可当父级 → 允许
+  const broken = [olNode('A', 1), olNode('C', 3)]
+  eq(changeLevel(broken, broken[1].id, -1, 1).map((n) => n.level), [1, 2])
+  // 降级的真正边界：只有 1 级节点、前面没有任何节点时，降级会造出「没有父级的二级」，
+  // 必须原样拒绝（这条以前被「前面有 A(1)」的例子掩盖了）
+  const solitary = [olNode('Solo', 1)]
+  ok(changeLevel(solitary, solitary[0].id, 1, 1) === solitary, '没有前置父级时降级应被拒绝')
+  // 反过来：后面还有 3 级？那前面依然没有 1 级，不能降
+  const lead = [olNode('X', 2), olNode('Y', 2)]
+  ok(changeLevel(lead, lead[0].id, 1, 1) === lead, '前面没有 level-1 时不能降级')
+})
+
+test('outline: 移动节点改变顺序但不改层级', () => {
+  const nodes = [olNode('A', 1), olNode('B', 2), olNode('C', 1)]
+  const moved = moveNode(nodes, nodes[2].id, 0)
+  eq(titles(moved), ['1C', '1A', '2B'])
+  // 位置没变：原样返回同一引用
+  ok(moveNode(nodes, nodes[0].id, 0) === nodes)
+  // 越界夹取
+  eq(titles(moveNode(nodes, nodes[0].id, 99)), ['2B', '1C', '1A'])
+})
+
+test('outline: 派生状态 ok / stale / unwritten', () => {
+  const adopted = { ...emptyOutline(), nodes: [olNode('A', 1, ['p1'])], extractedAt: 1000, adopted: true }
+  // 有映射、没改过 → ok
+  eq(nodeSyncState(adopted.nodes[0], adopted), 'ok')
+  // 提取后改过 → stale
+  const edited = { ...adopted, nodes: [{ ...adopted.nodes[0], editedAt: 2000 }] }
+  eq(nodeSyncState(edited.nodes[0], edited), 'stale')
+  // 没有映射 → unwritten
+  eq(nodeSyncState(olNode('B', 1, []), adopted), 'unwritten')
+  // 草稿态不标注：改过也是 ok
+  const draft = { ...adopted, adopted: false, nodes: [{ ...adopted.nodes[0], editedAt: 2000 }] }
+  eq(nodeSyncState(draft.nodes[0], draft), 'ok')
+})
+
+test('outline: 游离段落 = 不属于任何节点的正文', () => {
+  const nodes = [olNode('A', 1, ['p1', 'p2'])]
+  const paragraphs = [{ id: 'p1', text: 'a' }, { id: 'p2', text: 'b' }, { id: 'p3', text: 'c' }]
+  eq([...mappedParagraphIds(nodes)], ['p1', 'p2'])
+  eq([...orphanParagraphIds(nodes, paragraphs)], ['p3'])
+})
+
+test('outline: 注入文本只含标题与层级（可选要点），不含正文', () => {
+  const nodes = [olNode('第一章', 1), olNode('第一节', 2), olNode('第二节', 2)]
+  nodes[1].note = '交代人物'
+  const text = outlineToText(nodes)
+  includes(text, '1. 第一章')
+  includes(text, '  2. 第一节')
+  // 默认不带要点
+  excludes(text, '交代人物')
+  includes(outlineToText(nodes, { includeNotes: true }), '要点：交代人物')
+  eq(indentOf(1), 0)
+  eq(indentOf(OUTLINE_MAX_LEVEL), OUTLINE_MAX_LEVEL - 1)
+})
+
+// ============================================================
+// outline-extract.ts —— 提示词 / 截断 / JSON 解析与映射
+// ============================================================
+
+const olPara = (id, text) => ({ id, text })
+
+test('outline-extract: 提示词要求 JSON + 层级 + 段落映射', () => {
+  const messages = buildOutlineMessages([olPara('p1', '第一段'), olPara('p2', '第二段')])
+  eq(messages.length, 2)
+  eq(messages[0].role, 'system')
+  includes(messages[0].content, 'JSON')
+  includes(messages[0].content, '"level"')
+  includes(messages[0].content, '"paragraphs"')
+  includes(messages[1].content, '【第 1 段】第一段')
+  includes(messages[1].content, '共 2 段')
+})
+
+test('outline-extract: 正文超长时按段落截断，不切半个段落', () => {
+  const long = 'x'.repeat(OUTLINE_INPUT_MAX_CHARS)
+  const fit = fitParagraphs([olPara('p1', long), olPara('p2', '尾巴')])
+  eq(fit.used.length, 1)
+  eq(fit.truncated, true)
+  const small = fitParagraphs([olPara('p1', '短'), olPara('p2', '也短')])
+  eq(small.used.length, 2)
+  eq(small.truncated, false)
+})
+
+test('outline-extract: 从带说明文字 / 代码块的返回里抠出 JSON', () => {
+  eq(parseOutlineJson('{"nodes":[]}'), { nodes: [] })
+  eq(parseOutlineJson('好的，结果如下：\n{"nodes":[{"title":"A"}]}\n以上。'), { nodes: [{ title: 'A' }] })
+  eq(parseOutlineJson('```json\n{"nodes":[{"title":"B"}]}\n```'), { nodes: [{ title: 'B' }] })
+  // 代码块 + 前后说明同时出现时，优先用代码块里的 JSON
+  eq(parseOutlineJson('说明\n```json\n{"nodes":[{"title":"C"}]}\n```\n结尾'), { nodes: [{ title: 'C' }] })
+  // 没有代码块但 JSON 前面有 `{` 以外的花括号干扰：仍能取到最外层对象
+  eq(parseOutlineJson('前缀 {"nodes":[]} 后缀'), { nodes: [] })
+  eq(parseOutlineJson('完全不是 JSON'), null)
+  eq(parseOutlineJson(''), null)
+  // 截断的 JSON 不能崩
+  eq(parseOutlineJson('{"nodes":[{"title":'), null)
+})
+
+test('outline-extract: 段落序号转 id（越界 / 重复 / 非数字都丢掉）', () => {
+  const paragraphs = [olPara('p1', 'a'), olPara('p2', 'b'), olPara('p3', 'c')]
+  eq(mapParagraphIndexes([1, 3], paragraphs), ['p1', 'p3'])
+  eq(mapParagraphIndexes([1, 1, 9, 0, -1, 'x'], paragraphs), ['p1'])
+  eq(mapParagraphIndexes('bad', paragraphs), [])
+})
+
+test('outline-extract: 模型 JSON → 节点（序号映射按实际发送的段落）', () => {
+  const used = [olPara('p1', 'a'), olPara('p2', 'b')]
+  const nodes = nodesFromModelJson(
+    {
+      nodes: [
+        { title: '第一章', level: 1, paragraphs: [1, 2] },
+        { title: '第二章', level: 1, paragraphs: [99] },
+        { title: '', level: 1, paragraphs: [1] },
+      ],
+    },
+    used,
+  )
+  eq(nodes.length, 2) // 空标题被丢掉
+  eq(nodes[0].paragraphIds, ['p1', 'p2'])
+  eq(nodes[1].paragraphIds, [])
+  eq(nodes[1].title, '第二章')
+  // 顶层就是数组也能吃
+  eq(nodesFromModelJson([{ title: 'X', level: 1, paragraphs: [1] }], used).length, 1)
+  // 完全不像的数据：空
+  eq(nodesFromModelJson(null, used), [])
+  eq(nodesFromModelJson({ nodes: 'bad' }, used), [])
 })
 
 // ---------------- 执行 ----------------
