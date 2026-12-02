@@ -244,6 +244,41 @@ describe('大纲面板（阶段二）', () => {
     expect(labels()).toEqual(['第一章'])
   })
 
+  it('要点编辑按 Esc 也只取消编辑，不会连带关掉面板', async () => {
+    const user = userEvent.setup()
+    openPanel([node('第一章')])
+    render(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '给「第一章」加要点' }))
+    const textarea = screen.getByLabelText('编辑「第一章」的要点') as HTMLTextAreaElement
+    textarea.focus()
+    await user.type(textarea, '写了一半')
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByLabelText('编辑「第一章」的要点')).toBeNull()
+    expect(state().sheet).toBe('outline')
+    expect(state().outline.nodes[0].note).toBeUndefined()
+  })
+
+  it('大纲为空时「清空」按钮禁用', () => {
+    seedState({ doc: docWith(['第一段']), sheet: 'outline' })
+    render(<OutlineSheet />)
+    expect((screen.getByRole('button', { name: '清空' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('清空后空态文案指向「恢复上一版」', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    openPanel([node('第一章')])
+    render(<OutlineSheet />)
+
+    await user.click(screen.getByRole('button', { name: '清空' }))
+    expect(screen.getByText('大纲已清空')).toBeTruthy()
+    // 文案要指向按钮，否则用户不知道内容还能找回
+    expect(document.querySelector('.empty-hint')?.textContent).toContain('恢复上一版')
+    vi.restoreAllMocks()
+  })
+
   it('「恢复上一版」在有快照时可点，恢复后不再保留更早版本', async () => {
     const user = userEvent.setup()
     openPanel([node('第一章')], { previous: true })

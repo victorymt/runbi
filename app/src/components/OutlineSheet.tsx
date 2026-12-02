@@ -179,11 +179,18 @@ export function OutlineSheet() {
 
         {nodes.length === 0 ? (
           <div className="empty">
-            <div className="empty-title">还没有大纲</div>
+            {/* 清空后 previous 还在：这时空态必须指向「恢复上一版」，否则用户以为内容没了 */}
+            <div className="empty-title">{outline.previous ? '大纲已清空' : '还没有大纲'}</div>
             <div className="empty-hint">
-              点下面的按钮，从当前正文提取一份结构化大纲。
-              <br />
-              提取结果先是草稿，你可以改名、补要点、删改条目，采纳后再用来自检正文。
+              {outline.previous ? (
+                <>内容还在，点下面的「恢复上一版」就能找回来；也可以重新从正文提取。</>
+              ) : (
+                <>
+                  点下面的按钮，从当前正文提取一份结构化大纲。
+                  <br />
+                  提取结果先是草稿，你可以改名、补要点、删改条目，采纳后再用来自检正文。
+                </>
+              )}
             </div>
           </div>
         ) : (

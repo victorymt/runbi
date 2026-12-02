@@ -1451,6 +1451,27 @@ const MUTATIONS = [
     replace: '        {(nodes.length > 0 || outline.previous) && (',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
   },
+  {
+    name: '大纲面板：要点输入 Esc 阻断传播',
+    file: 'src/components/OutlineSheet.tsx',
+    search: '                              e.stopPropagation()\n                              setNoteId(null)',
+    replace: '                              setNoteId(null)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
+  },
+  {
+    name: '大纲面板：空大纲时「清空」禁用',
+    file: 'src/components/OutlineSheet.tsx',
+    search: '              disabled={readOnly || nodes.length === 0}',
+    replace: '              disabled={readOnly}',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
+  },
+  {
+    name: '大纲面板：清空后空态文案指向恢复上一版',
+    file: 'src/components/OutlineSheet.tsx',
+    search: "            <div className=\"empty-title\">{outline.previous ? '大纲已清空' : '还没有大纲'}</div>",
+    replace: "            <div className=\"empty-title\">还没有大纲</div>",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
+  },
 ]
 
 /** 备份：路径 -> 原始内容，异常退出时用它恢复 */
