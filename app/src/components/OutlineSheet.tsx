@@ -183,7 +183,11 @@ export function OutlineSheet() {
             <div className="empty-title">{outline.previous ? '大纲已清空' : '还没有大纲'}</div>
             <div className="empty-hint">
               {outline.previous ? (
-                <>内容还在，点下面的「恢复上一版」就能找回来；也可以重新从正文提取。</>
+                <>
+                  {readOnly
+                    ? '大纲已清空，内容还在；退出只读后可以用「恢复上一版」找回来。'
+                    : '内容还在，点下面的「恢复上一版」就能找回来；也可以重新从正文提取。'}
+                </>
               ) : (
                 <>
                   点下面的按钮，从当前正文提取一份结构化大纲。

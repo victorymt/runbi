@@ -279,6 +279,25 @@ describe('大纲面板（阶段二）', () => {
     vi.restoreAllMocks()
   })
 
+  it('只读 + 已清空时，空态文案不指引禁用的按钮', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    openPanel([node('第一章')])
+    const { rerender } = render(<OutlineSheet />)
+    await user.click(screen.getByRole('button', { name: '清空' }))
+
+    act(() => useApp.setState({ readOnly: true }))
+    rerender(<OutlineSheet />)
+
+    const restore = screen.getByRole('button', { name: '恢复上一版' }) as HTMLButtonElement
+    expect(restore.disabled).toBe(true)
+    // 提示不能叫用户去点一个灰掉的按钮
+    const hint = document.querySelector('.empty-hint')?.textContent ?? ''
+    expect(hint).toContain('退出只读')
+    expect(hint).not.toContain('点下面的')
+    vi.restoreAllMocks()
+  })
+
   it('「恢复上一版」在有快照时可点，恢复后不再保留更早版本', async () => {
     const user = userEvent.setup()
     openPanel([node('第一章')], { previous: true })
