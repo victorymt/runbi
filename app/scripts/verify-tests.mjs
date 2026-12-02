@@ -1691,14 +1691,14 @@ const MUTATIONS = [
   {
     name: '不在任何节点里的段落标成「大纲外」',
     file: 'src/lib/outline.ts',
-    search: "    if (!owner) {\n      marks.set(paragraph.id, 'orphan')\n      continue\n    }",
-    replace: "    if (!owner) {\n      continue\n    }",
+    search: "      if (paragraph.text.trim()) marks.set(paragraph.id, 'orphan')",
+    replace: "      marks.set(paragraph.id, 'orphan')",
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
     name: '节点被改过的段落标「待同步」',
     file: 'src/lib/outline.ts',
-    search: "    if (nodeSyncState(owner, outline) === 'stale') marks.set(paragraph.id, 'stale')",
+    search: '    if (owners.some((id) => staleNodeIds.has(id))) marks.set(paragraph.id, \'stale\')',
     replace: '    // 变异：不标待同步',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
@@ -1736,6 +1736,20 @@ const MUTATIONS = [
     search: '    const next = markNodeSynced(outline.nodes, id)',
     replace: '    const next = outline.nodes',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
+  },
+  {
+    name: '同一段被多个节点映射时，任一 stale 都要标',
+    file: 'src/lib/outline.ts',
+    search: '    if (owners.some((id) => staleNodeIds.has(id))) marks.set(paragraph.id, \'stale\')',
+    replace: '    if (staleNodeIds.has(owners[0])) marks.set(paragraph.id, \'stale\')',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '「已同步」不顺手把草稿变成已采纳',
+    file: 'src/store.ts',
+    search: '    set({ outline: { ...outline, nodes: next } })\n    persistOutline()\n    get().toast(\'已标记为同步\', \'success\')',
+    replace: '    set({ outline: { ...outline, nodes: next, adopted: true } })\n    persistOutline()\n    get().toast(\'已标记为同步\', \'success\')',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
 ]
 

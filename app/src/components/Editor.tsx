@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { paragraphOutlineMarks } from '../lib/outline'
+import type { ParagraphMark } from '../lib/outline'
 import type { JSX } from 'react'
+import type { ID } from '../types'
 import { useApp } from '../store'
 import { ParagraphBlock } from './ParagraphBlock'
 import { ResultCard } from './ResultCard'
@@ -120,7 +122,7 @@ export function Editor(): JSX.Element {
     [doc],
   )
   const outlineMarks = useMemo(
-    () => (doc ? paragraphOutlineMarks(outline.nodes, outline, doc.paragraphs) : new Map()),
+    () => (doc ? paragraphOutlineMarks(outline.nodes, outline, doc.paragraphs) : new Map<ID, ParagraphMark>()),
     [outline, doc],
   )
   const ctxIds = useMemo(() => {

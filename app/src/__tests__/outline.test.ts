@@ -439,6 +439,20 @@ describe('大纲 store（阶段一）', () => {
     expect(state().outline).toBe(before)
   })
 
+  it('「已同步」只改节点状态，不会顺手把草稿变成已采纳', async () => {
+    const doc = docWith(['甲段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id })
+    // 草稿态 + 被编辑过的节点（正常 UI 走不进来，但脏数据/旧版本可能留下这种组合）
+    seedOutline(doc, [{ ...node('第一章', 1, [doc.paragraphs[0].id]), editedAt: 5000 }], false)
+    await sleep(60)
+    expect(state().outline.adopted).toBe(false)
+
+    state().markOutlineNodeSynced('n-第一章')
+    expect(state().outline.nodes[0].editedAt).toBeUndefined()
+    // 采纳态是用户的显式动作，不能被「已同步」顺带改掉
+    expect(state().outline.adopted).toBe(false)
+  })
+
   it('只读模式下拖拽不生效', () => {
     const doc = docWith(['甲'])
     seedState({ doc, activeParagraphId: doc.paragraphs[0].id, readOnly: true })

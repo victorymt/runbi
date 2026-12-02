@@ -87,6 +87,13 @@ describe('正文的大纲标注', () => {
     expect(document.querySelector('.para-dot')).toBeNull()
   })
 
+  it('空段落不标（刚按回车新起一段时不该先看到提示）', () => {
+    seed(['甲', ''], (ids) => [node('o1', '第一章', [ids[0]])])
+    render(<Editor />)
+    // 第 2 段是空的：不标「大纲外内容」
+    expect(screen.getByLabelText('第 2 段正文').closest('.para')?.querySelector('.para-dot')).toBeNull()
+  })
+
   it('标记是派生的：点「已同步」后段落标记消失', () => {
     seed(['甲'], (ids) => [node('o1', '第一章', [ids[0]], 5000)])
     const { rerender } = render(<Editor />)

@@ -1065,7 +1065,8 @@ export const useApp = create<AppState>((set, get) => ({
     if (readOnly) return
     const next = markNodeSynced(outline.nodes, id)
     if (next === outline.nodes) return
-    set({ outline: { ...outline, nodes: next, adopted: true } })
+    // 不碰 adopted：能点「已同步」说明已是采纳态；带上它会让「点已同步」顺手把草稿变成采纳
+    set({ outline: { ...outline, nodes: next } })
     persistOutline()
     get().toast('已标记为同步', 'success')
   },

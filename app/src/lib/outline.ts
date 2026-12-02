@@ -469,17 +469,26 @@ export function paragraphOutlineMarks(
 ): Map<ID, ParagraphMark> {
   const marks = new Map<ID, ParagraphMark>()
   if (!outline.adopted || nodes.length === 0) return marks
-  const ownerOf = new Map<ID, OutlineNode>()
+  // 节点状态只算一次；同一段可能被多个节点映射（章覆盖 1-3 段、节又覆盖第 2 段），
+  // 用「后写覆盖」的单 owner 会让标记结果取决于节点顺序，被改的节点若是先出现的那个就漏标。
+  const staleNodeIds = new Set<ID>()
+  const ownersOf = new Map<ID, ID[]>()
   for (const node of nodes) {
-    for (const id of node.paragraphIds) ownerOf.set(id, node)
+    if (nodeSyncState(node, outline) === 'stale') staleNodeIds.add(node.id)
+    for (const id of node.paragraphIds) {
+      const list = ownersOf.get(id)
+      if (list) list.push(node.id)
+      else ownersOf.set(id, [node.id])
+    }
   }
   for (const paragraph of paragraphs) {
-    const owner = ownerOf.get(paragraph.id)
-    if (!owner) {
-      marks.set(paragraph.id, 'orphan')
+    const owners = ownersOf.get(paragraph.id)
+    if (!owners) {
+      // 空段落不标：段尾按回新生一段时用户还没开始写，先给个「大纲外内容」只会教人无视提示
+      if (paragraph.text.trim()) marks.set(paragraph.id, 'orphan')
       continue
     }
-    if (nodeSyncState(owner, outline) === 'stale') marks.set(paragraph.id, 'stale')
+    if (owners.some((id) => staleNodeIds.has(id))) marks.set(paragraph.id, 'stale')
   }
   return marks
 }

@@ -1933,7 +1933,14 @@ select {
 
 /* 「已同步」是行内的小动作按钮，不要撑高整行 */
 .outline-sync {
+  /* .btn--sm 的 min-height 会把这一行撑到 36px，必须显式清掉才真的是「行内小动作」 */
+  min-height: 0;
   padding: 1px 6px;
   font-size: 10px;
   line-height: 1.5;
+}
+
+.outline-sync:hover:not(:disabled) {
+  border-color: var(--ink-soft);
+  color: var(--ink);
 }

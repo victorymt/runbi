@@ -2767,12 +2767,31 @@ test('outline: 段落标注——待同步 / 大纲外，草稿态一律不标',
     { ...olNode('第一章', 1), paragraphIds: ['p1'], editedAt: 2000 },
     { ...olNode('第二章', 1), paragraphIds: ['p2'] },
   ]
-  const adopted = { version: 1, nodes, sourceSig: '', extractedAt: 1000, adopted: true }
+  const adopted = { ...emptyOutline(), nodes, extractedAt: 1000, adopted: true }
   const marks = paragraphOutlineMarks(nodes, adopted, paragraphs)
   // p1 所属节点在提取后被改过 → 待同步；p3 不属于任何节点 → 大纲外；p2 正常
   eq([...marks.keys()].sort(), ['p1', 'p3'])
   eq(marks.get('p1'), 'stale')
   eq(marks.get('p3'), 'orphan')
+
+  // 空段落不标：用户刚按回车新起一段、还没写内容时不该先看到「大纲外内容」
+  eq(paragraphOutlineMarks([{ ...olNode('甲', 1), paragraphIds: ['p1'] }], adopted, [
+    olPara('p1', '有内容'),
+    olPara('p9', '   '),
+  ]).size, 0)
+
+  // 同一段被多个节点映射（章覆盖 1-3、节又覆盖第 2）：任一节点 stale 就要标
+  const multi = [
+    { ...olNode('章', 1), paragraphIds: ['p1', 'p2'] },
+    { ...olNode('节', 2), paragraphIds: ['p2'], editedAt: 2000 },
+  ]
+  eq(
+    paragraphOutlineMarks(multi, { ...emptyOutline(), nodes: multi, extractedAt: 1000, adopted: true }, [
+      olPara('p1', '甲'),
+      olPara('p2', '乙'),
+    ]).get('p2'),
+    'stale',
+  )
 
   // 草稿态：一个都不标（否则点一次提取就满屏标记）
   const draft = { ...adopted, adopted: false }
@@ -2784,7 +2803,7 @@ test('outline: 段落标注——待同步 / 大纲外，草稿态一律不标',
 test('outline: 标记已同步清掉 editedAt，标记随之消失；再编辑会回来', () => {
   const paragraphs = [olPara('p1', '甲')]
   const nodes = [{ ...olNode('第一章', 1), paragraphIds: ['p1'], editedAt: 2000 }]
-  const outline = { version: 1, nodes, sourceSig: '', extractedAt: 1000, adopted: true }
+  const outline = { ...emptyOutline(), nodes, extractedAt: 1000, adopted: true }
   eq(paragraphOutlineMarks(nodes, outline, paragraphs).get('p1'), 'stale')
 
   const synced = markNodeSynced(nodes, nodes[0].id)
