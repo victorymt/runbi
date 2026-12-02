@@ -246,7 +246,10 @@ export async function extractOutline(opts: ExtractOutlineOptions): Promise<Extra
       if (timedOut) {
         return {
           ok: false,
-          error: { kind: 'network', message: `提取超时（${OUTLINE_TIMEOUT_MS / 1000} 秒），重试一次或换个更快的模型。` },
+          error: {
+            kind: 'network',
+            message: `提取超时（${Math.round((opts.timeoutMs ?? OUTLINE_TIMEOUT_MS) / 1000)} 秒），重试一次或换个更快的模型。`,
+          },
           covered,
           truncated,
         }

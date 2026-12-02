@@ -208,7 +208,8 @@ export function removeNodeKeepChildren(nodes: OutlineNode[], id: ID): OutlineNod
   const out = nodes.filter((_, i) => i !== index)
   // 原子树整体升一级，接替被删节点的位置
   const removedBefore = index
-  let end = index
+  // 从被删节点的下一项开始扫子树：nodes[index] 就是它自己，level 相等会让循环一次都不跑
+  let end = index + 1
   while (end < nodes.length && nodes[end].level > level) end += 1
   for (let i = removedBefore; i < end - 1; i++) {
     const current = out[i]

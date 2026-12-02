@@ -87,6 +87,39 @@ describe('大纲 store（阶段一）', () => {
     fetchSpy.mockRestore()
   })
 
+  it('切文档时进行中的提取被取消（不再白等 60s）', async () => {
+    const a = docWith(['A 段'], '文档 A')
+    const b = docWith(['B 段'], '文档 B')
+    await saveDoc(a)
+    await saveDoc(b)
+    seedState({ settings: { ...DEFAULT_SETTINGS, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' } })
+    await state().openDoc(a.id)
+
+    let aborted = false
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (_url, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => {
+              aborted = true
+              reject(new DOMException('aborted', 'AbortError'))
+            },
+            { once: true },
+          )
+        }),
+    )
+
+    const extracting = state().extractDocOutline()
+    await sleep(10)
+    await state().openDoc(b.id)
+    await extracting
+    // 切走后请求应被 abort（而不是继续挂到 60s 超时）
+    expect(aborted).toBe(true)
+    expect(state().outlineLoading).toBe(false)
+    fetchSpy.mockRestore()
+  })
+
   it('提取进行中重复点击不会再发一个请求', async () => {
     const doc = docWith(['甲段'])
     seedState({

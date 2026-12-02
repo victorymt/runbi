@@ -2453,8 +2453,8 @@ test('outline: 移动节点连同子树一起搬，不改层级', () => {
   eq(titles(moveNode(nodes, nodes[0].id, 2)), ['1C', '1A', '2B'])
   // 位置没变：原样返回同一引用
   ok(moveNode(nodes, nodes[0].id, 0) === nodes)
-  // 越界夹取到末尾
-  eq(titles(moveNode(nodes, nodes[2].id, 99)), ['1A', '2B', '1C'])
+  // 越界夹取到末尾：必须用**非末尾**节点，否则 from === target 会提前返回、夹取逻辑根本没跑
+  eq(titles(moveNode(nodes, nodes[0].id, 99)), ['1C', '1A', '2B'])
 })
 
 test('outline: 删除父节点会连同子树一起删（不留孤儿）', () => {
@@ -2468,6 +2468,10 @@ test('outline: 删除父节点会连同子树一起删（不留孤儿）', () =>
 test('outline: removeNodeKeepChildren 删掉一层但保留内容（子节点升一级）', () => {
   const nodes = [olNode('A', 1), olNode('A1', 2), olNode('A1a', 3), olNode('B', 1)]
   eq(titles(removeNodeKeepChildren(nodes, nodes[0].id)), ['1A1', '2A1a', '1B'])
+
+  // 多个同级子节点：全都要升一级，不能只升第一个（归一化会把其余压成错乱结构）
+  const multi = [olNode('X', 1), olNode('A', 2), olNode('A1', 3), olNode('A2', 3), olNode('B', 2)]
+  eq(titles(removeNodeKeepChildren(multi, multi[1].id)), ['1X', '2A1', '2A2', '2B'])
 })
 
 test('outline: 派生状态 ok / stale / unwritten', () => {

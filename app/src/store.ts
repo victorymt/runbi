@@ -401,6 +401,14 @@ function persistOutline(): void {
   })
 }
 
+/** 取消进行中的大纲提取：切标签 / 关闭面板时调用，别让已无意义的请求继续烧 token */
+function abortOutlineExtract(): void {
+  if (!outlineAbort) return
+  outlineAbort.abort()
+  outlineAbort = null
+  useApp.setState({ outlineLoading: false })
+}
+
 /** 断开合并窗口：切段落 / 切标签 / 撤销重做之后调用，别把两段无关的输入并成一步 */
 function resetHistoryMeta(): void {
   useApp.setState({ historyMeta: null })
@@ -485,6 +493,8 @@ function parkActiveTab(): Record<ID, ParkedTab> {
 function attachTab(doc: Doc, stored?: StoredContext, outline?: StoredOutline): void {
   const state = useApp.getState()
   stopStream()
+  // 切文档就取消进行中的大纲提取：结果已注定被丢弃，继续读流只是白烧 token
+  abortOutlineExtract()
   const parkedTabs = parkActiveTab()
   delete parkedTabs[doc.id]
   const tabIds = state.tabIds.includes(doc.id) ? state.tabIds : [...state.tabIds, doc.id]
@@ -701,6 +711,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   switchTab: (id) => {
+    abortOutlineExtract()
     const state = get()
     if (state.doc?.id === id) return
     if (!state.parkedTabs[id]) return

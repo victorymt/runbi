@@ -1237,6 +1237,20 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
   {
+    name: '只读模式锁住恢复上一版（restoreOutlinePrevious）',
+    file: 'src/store.ts',
+    search: '  restoreOutlinePrevious: () => {\n    const { outline, readOnly } = get()\n    if (readOnly) return',
+    replace: '  restoreOutlinePrevious: () => {\n    const { outline } = get()\n    if (false) return',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
+  },
+  {
+    name: '切文档时取消进行中的大纲提取',
+    file: 'src/store.ts',
+    search: '  // 切文档就取消进行中的大纲提取：结果已注定被丢弃，继续读流只是白烧 token\n  abortOutlineExtract()',
+    replace: '  // 变异：不取消提取',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
+  },
+  {
     name: '打开文档时读回持久化的大纲',
     file: 'src/store.ts',
     search: '    const [stored, outline] = await Promise.all([loadDocContext(id), loadDocOutline(id)])',
@@ -1272,7 +1286,7 @@ const MUTATIONS = [
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
-    name: '段落序号不接受布尔/数组等脏输入',
+    name: '段落序号重复项被去重',
     file: 'src/lib/outline-extract.ts',
     search: [
       "    } else if (typeof item === 'string' && /^\\d+$/.test(item.trim())) {",
