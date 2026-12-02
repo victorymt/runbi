@@ -1744,11 +1744,16 @@ select {
 .outline-no {
   flex: none;
   min-width: 16px;
-  padding-top: 2px;
+  /* 编号是 <button>（兼作拖拽手柄），必须清掉原生按钮外观 */
+  border: 0;
+  background: transparent;
+  appearance: none;
+  padding: 2px 0 0;
   font: 400 9.5px/1.8 var(--mono);
   letter-spacing: 0.08em;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  text-align: left;
 }
 
 .outline-main {
@@ -1830,10 +1835,16 @@ select {
 .outline-no--drag {
   cursor: grab;
   touch-action: none;
-  /* 手柄只有 16px 宽，扩大热区但不撑开布局 */
-  padding: 2px 6px 2px 0;
-  margin-left: -6px;
+  position: relative;
+  /* 编号本体只有 ~17px 高，直接用负 margin 撑宽会挤到标题。
+     用伪元素把可点区域撑到 44×44（iOS 的最小可点尺寸），不影响布局 */
   color: var(--ink-soft);
+}
+
+.outline-no--drag::after {
+  content: '';
+  position: absolute;
+  inset: -13px -14px;
 }
 
 .outline-no--drag:active {

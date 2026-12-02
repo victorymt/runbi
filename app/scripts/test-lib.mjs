@@ -75,6 +75,8 @@ import {
   outlineToText,
   removeNode,
   removeNodeKeepChildren,
+  canChangeLevel,
+  canReorder,
   siblingDropTarget,
   siblingRange,
   subtreeRange,
@@ -2507,6 +2509,53 @@ test('outline: siblingDropTarget 吸附到同级锚点（不制造跨级重挂�
   eq(siblingDropTarget(nodes, nodes[2].id, 1), null)
   // 落回原位：不移动
   eq(siblingDropTarget(nodes, C.id, 3), null)
+})
+
+test('outline: 向下拖过带子节点的兄弟要落到它的子树之后（等距平局）', () => {
+  // A(1) B(1) b1(2) C(1)：把 A 拖到 B 行的下半部
+  // dropIndex(0, 1, 'after') = 1 → anchor = 2，与锚点 1、3 等距
+  const nodes = [olNode('A', 1), olNode('B', 1), olNode('b1', 2), olNode('C', 1)]
+  const target = siblingDropTarget(nodes, nodes[0].id, 1)
+  // 必须落到 b1 之后（anchor 3 → rest 下标 2），不能夹回原位 0
+  ok(target !== null, '等距时不能退化成「不移动」')
+  eq(target, 2)
+  eq(titles(moveNode(nodes, nodes[0].id, target)), ['1B', '2b1', '1A', '1C'])
+})
+
+test('outline: 向上拖过带子节点的兄弟落到它之前', () => {
+  // 反向：把 C 向上拖到 b1 行 —— 应该落在 B 之前，而不是 B 的子树之后
+  const nodes = [olNode('A', 1), olNode('B', 1), olNode('b1', 2), olNode('C', 1)]
+  const target = siblingDropTarget(nodes, nodes[3].id, 1)
+  eq(target, 1)
+  eq(titles(moveNode(nodes, nodes[3].id, target)), ['1A', '1C', '1B', '2b1'])
+})
+
+test('outline: canReorder 判定有没有同级兄弟', () => {
+  const nodes = [olNode('A', 1), olNode('A1', 2), olNode('B', 1)]
+  ok(canReorder(nodes, nodes[0].id), 'A 有 B 这个同级')
+  ok(!canReorder(nodes, nodes[1].id), 'A1 是独子，拖不动')
+  ok(!canReorder(nodes, '不存在'))
+})
+
+test('outline: canChangeLevel 与 changeLevel 的判定完全一致', () => {
+  // C(2) 带一个 3 级子节点 D：降级会让 D 变成 4 级，必须整体拒绝
+  const deep = [olNode('A', 1), olNode('B', 2), olNode('C', 2), olNode('D', 3)]
+  ok(!canChangeLevel(deep, deep[2].id, 1), '子树会超上限时按钮应置灰')
+  ok(changeLevel(deep, deep[2].id, 1, 1) === deep, 'changeLevel 也必须拒绝')
+  // 反过来每一处允许的都必须真的生效（防止两处判定漂移）
+  for (const nodes of [
+    [olNode('A', 1), olNode('B', 2)],
+    [olNode('A', 1), olNode('B', 1), olNode('C', 2)],
+    [olNode('A', 1), olNode('B', 2), olNode('C', 3)],
+  ]) {
+    for (const node of nodes) {
+      for (const delta of [-1, 1]) {
+        const allowed = canChangeLevel(nodes, node.id, delta)
+        const changed = changeLevel(nodes, node.id, delta, 1) !== nodes
+        eq(changed, allowed, `${node.title} ${delta > 0 ? '降' : '升'}级：判定与执行必须一致`)
+      }
+    }
+  }
 })
 
 test('outline: 同级排序时整棵子树跟着走', () => {

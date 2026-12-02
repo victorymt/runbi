@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useApp } from '../store'
-import { countWithDescendants, isOutlineStale, nodeSyncState, OUTLINE_MAX_LEVEL, siblingAnchors } from '../lib/outline'
+import { canChangeLevel, canReorder, countWithDescendants, isOutlineStale, nodeSyncState, OUTLINE_MAX_LEVEL } from '../lib/outline'
 import type { OutlineNode } from '../types'
 import { Sheet } from './Sheet'
 import { useDragSort } from './useDragSort'
@@ -55,22 +55,26 @@ export function OutlineSheet() {
       if (node) dragNode(node.id, to)
     },
   })
-  /** 这一行能不能拖：同级至少要有一个兄弟（只有自己时拖不动） */
-  function canDrag(nodeId: string): boolean {
-    return !readOnly && siblingAnchors(nodes, nodeId).length > 2
-  }
-  /** 能不能升/降级：交给 lib 判定，按钮只是把边界情况视觉上置灰 */
-  function canChangeLevel(node: OutlineNode, delta: -1 | 1): boolean {
-    if (readOnly) return false
-    const target = node.level + delta
-    if (target < 1 || target > OUTLINE_MAX_LEVEL) return false
-    if (delta === 1) {
-      // 降级要求前面有可当父级的节点
-      const index = nodes.findIndex((n) => n.id === node.id)
-      for (let i = 0; i < index; i++) if (nodes[i].level === target - 1) return true
-      return false
+  // 每行要问 2~3 次「能不能拖 / 能不能升降」，一次性算好再查表：
+  // 否则每行都要 findIndex + 两段扫描，整份大纲是 O(n²)
+  const rowLimits = useMemo(() => {
+    const map = new Map<string, { drag: boolean; up: boolean; down: boolean }>()
+    for (const node of nodes) {
+      map.set(node.id, {
+        drag: !readOnly && canReorder(nodes, node.id),
+        // 交给 lib 判定：与 changeLevel 共用同一份规则，避免按钮可点却没反应
+        up: !readOnly && canChangeLevel(nodes, node.id, -1),
+        down: !readOnly && canChangeLevel(nodes, node.id, 1),
+      })
     }
-    return true
+    return map
+  }, [nodes, readOnly])
+  const limitsOf = (id: string) => rowLimits.get(id) ?? { drag: false, up: false, down: false }
+  /** 拖拽手柄的提示：只读和「没有兄弟」是两回事，别都写成「无需排序」 */
+  const dragHint = (node: OutlineNode): string => {
+    if (readOnly) return '只读状态下不能调整顺序'
+    if (!canReorder(nodes, node.id)) return '同级没有其他条目，无需排序'
+    return '按住拖动，调整同级顺序'
   }
   // 直接算而不是调 store 的 isOutlineOutdated()：后者是普通函数，组件不会因正文变化重渲染，
   // 过期提示会一直停在打开面板那一刻的状态
@@ -243,10 +247,10 @@ export function OutlineSheet() {
                   {/* 编号同时充当拖拽手柄：数字本身就是每行的锚点，再单开一列太挤 */}
                   <button
                     type="button"
-                    className={`outline-no${canDrag(node.id) ? ' outline-no--drag' : ''}`}
+                    className={`outline-no${limitsOf(node.id).drag ? ' outline-no--drag' : ''}`}
                     aria-label={`拖动「${node.title}」调整同级顺序`}
-                    title={canDrag(node.id) ? '按住拖动，调整同级顺序' : '同级没有其他条目，无需排序'}
-                    disabled={!canDrag(node.id)}
+                    title={dragHint(node)}
+                    disabled={!limitsOf(node.id).drag}
                     onPointerDown={(e) => drag.onHandlePointerDown(index, e)}
                     onPointerMove={drag.onHandlePointerMove}
                     onPointerUp={drag.onHandlePointerUp}
@@ -324,9 +328,9 @@ export function OutlineSheet() {
                       type="button"
                       className="card-tool outline-level"
                       aria-label={`把「${node.title}」升一级`}
-                      title="升一级（←）"
+                      title="升一级"
                       onClick={() => changeLevel(node.id, -1)}
-                      disabled={!canChangeLevel(node, -1)}
+                      disabled={!limitsOf(node.id).up}
                     >
                       ←
                     </button>
@@ -334,9 +338,9 @@ export function OutlineSheet() {
                       type="button"
                       className="card-tool outline-level"
                       aria-label={`把「${node.title}」降一级`}
-                      title="降一级（→）"
+                      title="降一级"
                       onClick={() => changeLevel(node.id, 1)}
-                      disabled={!canChangeLevel(node, 1)}
+                      disabled={!limitsOf(node.id).down}
                     >
                       →
                     </button>

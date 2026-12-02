@@ -1237,11 +1237,10 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
   {
-    name: 'removeNodeKeepChildren 从被删节点的下一项扫子树',
+    name: 'removeNodeKeepChildren 把所有子节点都升一级',
     file: 'src/lib/outline.ts',
-    search:
-      '  // 从被删节点的下一项开始扫子树：nodes[index] 就是它自己，level 相等会让循环一次都不跑\n  let end = index + 1\n  while (end < nodes.length && nodes[end].level > level) end += 1',
-    replace: '  let end = index\n  while (end < nodes.length && nodes[end].level > level) end += 1',
+    search: '  for (let i = index; i < end - 1; i++) {',
+    replace: '  for (let i = index; i < index + 1; i++) {',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -1313,13 +1312,7 @@ const MUTATIONS = [
     replace: '  const out = [...rest.slice(0, target), block[0], ...rest.slice(target)]',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
-  {
-    name: '子树会超出层级上限时整体拒绝升降级',
-    file: 'src/lib/outline.ts',
-    search: '    if (nodes[i].level + shift > OUTLINE_MAX_LEVEL) return nodes',
-    replace: '    // 变异：超限也继续（会被夹取压平）',
-    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
-  },
+
   {
     name: '单段超长时截断（不会整段发出去）',
     file: 'src/lib/outline-extract.ts',
@@ -1482,15 +1475,15 @@ const MUTATIONS = [
   {
     name: '同级拖拽吸附到最近的同级锚点（跨级不重挂）',
     file: 'src/lib/outline.ts',
-    search: '  let best = anchors[0]\n  for (const candidate of anchors) {\n    if (Math.abs(candidate - anchor) < Math.abs(best - anchor)) best = candidate\n  }',
-    replace: '  const best = anchor',
+    search: '  const preferLater = anchor > index',
+    replace: '  const preferLater = false',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
     name: '同级只有一个条目时不许拖',
     file: 'src/lib/outline.ts',
-    search: '  if (anchors.length <= 2) return null',
-    replace: '  if (anchors.length === 0) return null',
+    search: '  if (!canReorder(nodes, id)) return null',
+    replace: '  if (!siblingAnchors(nodes, id).length) return null',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -1515,10 +1508,10 @@ const MUTATIONS = [
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
-    name: '拖拽排序只读时被拒绝',
+    name: '拖拽排序只读时被拒绝（走 moveOutlineNode 的守卫）',
     file: 'src/store.ts',
-    search: '  dragOutlineNode: (id, dropTo) => {\n    const { outline, readOnly } = get()\n    if (readOnly) return',
-    replace: '  dragOutlineNode: (id, dropTo) => {\n    const { outline } = get()\n    if (false) return',
+    search: '  moveOutlineNode: (id, toIndex) => {\n    const { outline, readOnly } = get()\n    if (readOnly) return',
+    replace: '  moveOutlineNode: (id, toIndex) => {\n    const { outline } = get()\n    if (false) return',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
   {
@@ -1538,15 +1531,43 @@ const MUTATIONS = [
   {
     name: '大纲面板：升降级按钮的边界禁用',
     file: 'src/components/OutlineSheet.tsx',
-    search: '                      disabled={!canChangeLevel(node, -1)}',
+    search: '                      disabled={!limitsOf(node.id).up}',
     replace: '                      disabled={false}',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
   },
   {
     name: '大纲面板：同级无兄弟时拖拽手柄禁用',
     file: 'src/components/OutlineSheet.tsx',
-    search: '                    disabled={!canDrag(node.id)}',
+    search: '                    disabled={!limitsOf(node.id).drag}',
     replace: '                    disabled={false}',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
+  },
+  {
+    name: '升降级按钮与 changeLevel 共用一份判定（子树超上限要置灰）',
+    file: 'src/components/OutlineSheet.tsx',
+    search: '        down: !readOnly && canChangeLevel(nodes, node.id, 1),',
+    replace: '        down: !readOnly && node.level < OUTLINE_MAX_LEVEL,',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
+  },
+  {
+    name: 'canChangeLevel 拦住「子树会超出层级上限」',
+    file: 'src/lib/outline.ts',
+    search: '    if (nodes[i].level + shift > OUTLINE_MAX_LEVEL) return false',
+    replace: '    if (false) return false',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'canReorder 需要第二个同级兄弟',
+    file: 'src/lib/outline.ts',
+    search: '  return siblingAnchors(nodes, id).length > 2',
+    replace: '  return siblingAnchors(nodes, id).length > 0',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '只读时拖拽提示说的是只读而非「无需排序」',
+    file: 'src/components/OutlineSheet.tsx',
+    search: "    if (readOnly) return '只读状态下不能调整顺序'",
+    replace: "    if (readOnly) return '同级没有其他条目，无需排序'",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
   },
 ]

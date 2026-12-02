@@ -402,6 +402,26 @@ describe('大纲面板（阶段二）', () => {
     expect((screen.getByRole('button', { name: '把「孤立条目」降一级' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('子树会超出层级上限时降级按钮置灰（不能可点却没反应）', () => {
+    // A(1) B(2) C(2) D(3)：C 带着 3 级子节点 D，降级会让 D 变成 4 级
+    openPanel([node('A', 1), node('B', 2), node('C', 2), node('D', 3)])
+    render(<OutlineSheet />)
+
+    const down = screen.getByRole('button', { name: '把「C」降一级' }) as HTMLButtonElement
+    expect(down.disabled).toBe(true)
+  })
+
+  it('只读模式下拖拽手柄提示的是只读，而不是「无需排序」', () => {
+    openPanel([node('第一章'), node('第二章')])
+    useApp.setState({ readOnly: true })
+    render(<OutlineSheet />)
+
+    const handle = screen.getByRole('button', { name: '拖动「第一章」调整同级顺序' }) as HTMLButtonElement
+    expect(handle.disabled).toBe(true)
+    expect(handle.title).toContain('只读')
+    expect(handle.title).not.toContain('无需排序')
+  })
+
   it('只读模式下升降级与拖拽都被禁用', () => {
     openPanel([node('第一章'), node('第二章')])
     useApp.setState({ readOnly: true })

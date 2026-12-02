@@ -204,14 +204,10 @@ export function removeNode(nodes: OutlineNode[], id: ID): OutlineNode[] {
 export function removeNodeKeepChildren(nodes: OutlineNode[], id: ID): OutlineNode[] {
   const index = nodes.findIndex((n) => n.id === id)
   if (index < 0) return nodes
-  const level = nodes[index].level
+  const { end } = subtreeRange(nodes, index)
   const out = nodes.filter((_, i) => i !== index)
   // 原子树整体升一级，接替被删节点的位置
-  const removedBefore = index
-  // 从被删节点的下一项开始扫子树：nodes[index] 就是它自己，level 相等会让循环一次都不跑
-  let end = index + 1
-  while (end < nodes.length && nodes[end].level > level) end += 1
-  for (let i = removedBefore; i < end - 1; i++) {
+  for (let i = index; i < end - 1; i++) {
     const current = out[i]
     if (current) out[i] = { ...current, level: clampLevel(current.level - 1) }
   }
@@ -222,13 +218,7 @@ export function removeNodeKeepChildren(nodes: OutlineNode[], id: ID): OutlineNod
 export function countWithDescendants(nodes: OutlineNode[], id: ID): number {
   const index = nodes.findIndex((n) => n.id === id)
   if (index < 0) return 0
-  const level = nodes[index].level
-  let count = 1
-  for (let i = index + 1; i < nodes.length; i++) {
-    if (nodes[i].level <= level) break
-    count += 1
-  }
-  return count
+  return subtreeRange(nodes, index).end - index
 }
 
 /** 改标题 / 要点：会刷新 editedAt（这是「待同步」判定的依据） */
@@ -276,25 +266,36 @@ function canPlaceAt(nodes: OutlineNode[], index: number, targetLevel: number): b
  *
  * 到边界（已在 1 级还想升、没有可当父级的前置节点）时原样返回同一引用，调用方据此跳过写盘。
  */
+/**
+ * 这个节点能不能升 / 降一级。changeLevel 与 UI 的按钮置灰共用这一份判定 ——
+ * 之前在组件里重写了一遍规则，漏掉「子树整体位移后会超上限」这条，导致按钮可点但点了没反应。
+ */
+export function canChangeLevel(nodes: OutlineNode[], id: ID, delta: -1 | 1): boolean {
+  const index = nodes.findIndex((n) => n.id === id)
+  if (index < 0) return false
+  const node = nodes[index]
+  const target = node.level + delta
+  if (!canPlaceAt(nodes, index, target)) return false
+  const { end } = subtreeRange(nodes, index)
+  const shift = target - node.level
+  // 位移后子树会超出层级上限：整体拒绝（与「到边界不动」同一语义）
+  for (let i = index + 1; i < end; i++) {
+    if (nodes[i].level + shift > OUTLINE_MAX_LEVEL) return false
+  }
+  return true
+}
+
 export function changeLevel(nodes: OutlineNode[], id: ID, delta: -1 | 1, now: number): OutlineNode[] {
   const index = nodes.findIndex((n) => n.id === id)
   if (index < 0) return nodes
+  if (!canChangeLevel(nodes, id, delta)) return nodes
   const node = nodes[index]
   const target = node.level + delta
-  if (!canPlaceAt(nodes, index, target)) return nodes
-
-  // 子树范围：紧跟其后、层级比它深的所有节点
-  let end = index + 1
-  while (end < nodes.length && nodes[end].level > node.level) end += 1
+  const { end } = subtreeRange(nodes, index)
 
   // 整棵子树统一位移（保持相对深度），而不是只改根节点再压平 ——
   // 后者会把子节点按「逐级 +1」重新压平，结构被压扁。
   const shift = target - node.level
-  // 位移后子树会超出层级上限吗？会的话整体拒绝（与「到边界不动」同一语义），
-  // 绝不能夹取后再压平 —— 那会把孙节点压成子节点的同级，父级关系直接丢失。
-  for (let i = index + 1; i < end; i++) {
-    if (nodes[i].level + shift > OUTLINE_MAX_LEVEL) return nodes
-  }
   const changed = nodes.map((n, i) => {
     if (i === index) return { ...n, level: target, editedAt: now }
     if (i > index && i < end) {
@@ -348,8 +349,9 @@ export function siblingRange(nodes: OutlineNode[], id: ID): { start: number; end
   const level = nodes[index].level
   let start = index
   while (start > 0 && nodes[start - 1].level >= level) start -= 1
-  let end = index + 1
-  while (end < nodes.length && nodes[end].level >= level) end += 1
+  // 同级区间向右延伸到下一个更浅的节点之前；复用子树边界的那套扫描口径
+  let end = subtreeRange(nodes, index).end
+  while (end < nodes.length && nodes[end].level >= level) end = subtreeRange(nodes, end).end
   return { start, end, level }
 }
 
@@ -382,18 +384,33 @@ export function siblingDropTarget(nodes: OutlineNode[], id: ID, dropTo: number):
   const blockLen = blockEnd - blockStart
   const anchors = siblingAnchors(nodes, id)
   // 只剩自己一个兄弟：没有可排序的对象，拖拽直接不生效
-  if (anchors.length <= 2) return null
+  if (!canReorder(nodes, id)) return null
 
   // 落点是「移走一个元素」语义，先还原成原数组里的插入锚点
   const anchor = dropTo <= index ? dropTo : dropTo + 1
 
+  // 等距时按拖动方向取：向下拖要落到「跨过的那个兄弟的整棵子树之后」，
+  // 否则两个候选等距时会永远取靠前的那个，结果等于原位、拖拽静默失效
+  // （落点线画了但什么都没发生）。
+  const preferLater = anchor > index
   let best = anchors[0]
   for (const candidate of anchors) {
-    if (Math.abs(candidate - anchor) < Math.abs(best - anchor)) best = candidate
+    const distance = Math.abs(candidate - anchor)
+    const bestDistance = Math.abs(best - anchor)
+    if (distance < bestDistance || (preferLater && distance === bestDistance)) best = candidate
   }
   // 插回原位：不产生新数组，也不写盘
   if (best === index) return null
   return best < index ? best : best - blockLen
+}
+
+/**
+ * 这个节点能不能参与同级拖拽排序。
+ * 只有它自己一个同级时拖了也没有意义（不论拖多远都夹回原位），UI 直接把手柄置灰。
+ */
+export function canReorder(nodes: OutlineNode[], id: ID): boolean {
+  // anchors = 兄弟数 + 1（末尾那个锚点），所以 > 2 才表示至少有第二个兄弟
+  return siblingAnchors(nodes, id).length > 2
 }
 
 /** 节点对应的正文段落 id 集合（所有节点） */

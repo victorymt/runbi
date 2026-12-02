@@ -1236,16 +1236,14 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   dragOutlineNode: (id, dropTo) => {
-    const { outline, readOnly } = get()
-    if (readOnly) return
+    const { outline } = get()
+    // 只读守卫由 moveOutlineNode 统一负责（这里直接复用它落定）
     // 吸附在 lib 里做：落点若落在别的兄弟的子树中间，直接用它会被 normalizeLevels
     // 静默改写成「成了那个兄弟的子节点」——用户以为在排序，实际改了父子关系
     const target = siblingDropTarget(outline.nodes, id, dropTo)
     if (target === null) return
-    const next = moveNode(outline.nodes, id, target)
-    if (next === outline.nodes) return
-    set({ outline: { ...outline, nodes: next, adopted: true } })
-    persistOutline()
+    // 落定后的写入与 moveOutlineNode 完全一致，直接复用，免得以后加撤销/toast 只改一处
+    get().moveOutlineNode(id, target)
   },
 
   adoptOutline: () => {
