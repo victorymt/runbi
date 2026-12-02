@@ -1119,8 +1119,8 @@ const MUTATIONS = [
   {
     name: '游离段落 = 不在任何节点映射里的段落',
     file: 'src/lib/outline.ts',
-    search: '    if (!mapped.has(p.id)) orphans.add(p.id)',
-    replace: '    orphans.add(p.id)',
+    search: '  return paragraph.text.trim() !== \'\' && !mapped.has(paragraph.id)',
+    replace: '  return !mapped.has(paragraph.id)',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -1691,8 +1691,8 @@ const MUTATIONS = [
   {
     name: '不在任何节点里的段落标成「大纲外」',
     file: 'src/lib/outline.ts',
-    search: "      if (paragraph.text.trim()) marks.set(paragraph.id, 'orphan')",
-    replace: "      marks.set(paragraph.id, 'orphan')",
+    search: "      if (isOrphanParagraph(paragraph, mapped)) marks.set(paragraph.id, 'orphan')",
+    replace: "      if (false) marks.set(paragraph.id, 'orphan')",
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -1738,10 +1738,10 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
   },
   {
-    name: '同一段被多个节点映射时，任一 stale 都要标',
+    name: '同一段被多个节点映射时按 last-wins 取 owner（回归：先出现的节点 stale 也要标）',
     file: 'src/lib/outline.ts',
     search: '    if (owners.some((id) => staleNodeIds.has(id))) marks.set(paragraph.id, \'stale\')',
-    replace: '    if (staleNodeIds.has(owners[0])) marks.set(paragraph.id, \'stale\')',
+    replace: '    if (staleNodeIds.has(owners[owners.length - 1])) marks.set(paragraph.id, \'stale\')',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {

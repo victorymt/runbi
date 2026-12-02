@@ -481,11 +481,11 @@ export function paragraphOutlineMarks(
       else ownersOf.set(id, [node.id])
     }
   }
+  const mapped = mappedParagraphIds(nodes)
   for (const paragraph of paragraphs) {
     const owners = ownersOf.get(paragraph.id)
     if (!owners) {
-      // 空段落不标：段尾按回新生一段时用户还没开始写，先给个「大纲外内容」只会教人无视提示
-      if (paragraph.text.trim()) marks.set(paragraph.id, 'orphan')
+      if (isOrphanParagraph(paragraph, mapped)) marks.set(paragraph.id, 'orphan')
       continue
     }
     if (owners.some((id) => staleNodeIds.has(id))) marks.set(paragraph.id, 'stale')
@@ -540,11 +540,20 @@ export function nodeSyncState(node: OutlineNode, outline: StoredOutline): NodeSy
 }
 
 /** 不属于任何节点的正文段落（游离内容） */
+/**
+ * 「这一段的正文不在大纲覆盖范围内」——侧栏标注与游离段落集合共用这一份判定。
+ * 空段落一律不算：用户刚按回车新起一段、还没写内容时不该被当成「大纲外内容」，
+ * 否则批量动作（把游离段落加进大纲）也会把空段一起拉进去。
+ */
+export function isOrphanParagraph(paragraph: Paragraph, mapped: Set<ID>): boolean {
+  return paragraph.text.trim() !== '' && !mapped.has(paragraph.id)
+}
+
 export function orphanParagraphIds(nodes: OutlineNode[], paragraphs: Paragraph[]): Set<ID> {
   const mapped = mappedParagraphIds(nodes)
   const orphans = new Set<ID>()
   for (const p of paragraphs) {
-    if (!mapped.has(p.id)) orphans.add(p.id)
+    if (isOrphanParagraph(p, mapped)) orphans.add(p.id)
   }
   return orphans
 }

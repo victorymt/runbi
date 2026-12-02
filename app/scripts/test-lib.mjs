@@ -2781,15 +2781,31 @@ test('outline: 段落标注——待同步 / 大纲外，草稿态一律不标',
   ]).size, 0)
 
   // 同一段被多个节点映射（章覆盖 1-3、节又覆盖第 2）：任一节点 stale 就要标
+  // stale 必须放在**先出现**的节点上：旧实现是 last-wins（owner 恒取最后出现的节点），
+  // 把 stale 放在后出现的节点上，旧代码同样会标出来，用例挡不住真正的回归。
   const multi = [
-    { ...olNode('章', 1), paragraphIds: ['p1', 'p2'] },
-    { ...olNode('节', 2), paragraphIds: ['p2'], editedAt: 2000 },
+    { ...olNode('章', 1), paragraphIds: ['p1', 'p2'], editedAt: 2000 },
+    { ...olNode('节', 2), paragraphIds: ['p2'] },
   ]
   eq(
     paragraphOutlineMarks(multi, { ...emptyOutline(), nodes: multi, extractedAt: 1000, adopted: true }, [
       olPara('p1', '甲'),
       olPara('p2', '乙'),
     ]).get('p2'),
+    'stale',
+  )
+
+  // 反方向：stale 落在后出现的节点上也要标（first-wins 的实现会漏）
+  const multiReverse = [
+    { ...olNode('章', 1), paragraphIds: ['p1', 'p2'] },
+    { ...olNode('节', 2), paragraphIds: ['p2'], editedAt: 2000 },
+  ]
+  eq(
+    paragraphOutlineMarks(
+      multiReverse,
+      { ...emptyOutline(), nodes: multiReverse, extractedAt: 1000, adopted: true },
+      [olPara('p1', '甲'), olPara('p2', '乙')],
+    ).get('p2'),
     'stale',
   )
 
@@ -2836,6 +2852,8 @@ test('outline: 游离段落 = 不属于任何节点的正文', () => {
   const paragraphs = [{ id: 'p1', text: 'a' }, { id: 'p2', text: 'b' }, { id: 'p3', text: 'c' }]
   eq([...mappedParagraphIds(nodes)], ['p1', 'p2'])
   eq([...orphanParagraphIds(nodes, paragraphs)], ['p3'])
+  // 空段落不算游离：与正文侧标注共用 isOrphanParagraph，两处口径必须一致
+  eq([...orphanParagraphIds(nodes, [...paragraphs, { id: 'p4', text: '   ' }])], ['p3'])
 })
 
 test('outline: 注入文本只含标题与层级（可选要点），不含正文', () => {
