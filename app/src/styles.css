@@ -1836,16 +1836,25 @@ select {
   cursor: grab;
   touch-action: none;
   position: relative;
-  /* 编号本体只有 ~17px 高。用伪元素把热区撑到约 44×43（iOS 的最小可点尺寸），不影响布局：
-     右侧只扩到行内 gap（10px）为止 —— 再过去就盖在标题文字上，点标题第一个字会被手柄吞掉、
-     进不了行内编辑；多出来的宽度给左侧的空白缩进区，不压任何内容。 */
+  /* 编号本体只有 ~17px 高，用伪元素把热区撑到约 44×43（iOS 的最小可点尺寸），不撑开布局。
+     右侧只扩到行内 10px 的 gap 为止 —— 再过去就盖在标题文字上，点标题第一个字会被手柄吞掉、
+     进不了行内编辑。左侧不扩：一级行的 padding-left 本来就是 0，再扩就跑到行框外，
+     那段区域 touch-action: none 会吞掉滚动。只有二级/三级行才有可用的缩进空白，单独覆盖。 */
   color: var(--ink-soft);
 }
 
 .outline-no--drag::after {
   content: '';
   position: absolute;
-  inset: -13px -10px -13px -18px;
+  /* 左侧不扩：一级行的 padding-left 是 0，扩出去就落在行框外，那段区域的
+     touch-action: none 会吞掉滚动。只有二级/三级行才有缩进空白可用（见下）。 */
+  inset: -13px -10px -13px 0;
+}
+
+/* 二级/三级行有 (level-1)*18px 的缩进空白，可以把热区往左铺满，不碰任何内容 */
+.outline-row[data-level='2'] .outline-no--drag::after,
+.outline-row[data-level='3'] .outline-no--drag::after {
+  left: -18px;
 }
 
 .outline-no--drag:active {
