@@ -1623,3 +1623,95 @@ select {
   outline-offset: -2px;
 }
 
+
+
+/* ============================================================
+   提示词按钮排序（动作列表）
+   排序模式下手柄出现、编辑/删除入口收起；拖动中给抬起 + 落点占位两种反馈。
+   ============================================================ */
+
+.sort-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.action-sort-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.action-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 15px 2px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+  transition: background 0.12s, opacity 0.12s, transform 0.12s;
+}
+
+/* 被拖动的那一行：抬起（底色 + 内描边 + 轻微阴影），并用半透明表示「暂时离开原位」 */
+.action-row--dragging {
+  z-index: 2;
+  background: var(--surface);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+  opacity: 0.92;
+  box-shadow: 0 2px 10px oklch(20% 0.018 70 / 0.12);
+}
+
+/* 落点占位：在上方/下方画一条 2px 强调色插入线，两行之间的缝隙一眼能看出来 */
+.action-row--placeholder-before::before,
+.action-row--placeholder-after::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--accent);
+}
+
+.action-row--placeholder-before::before {
+  top: -1px;
+}
+
+.action-row--placeholder-after::after {
+  bottom: -1px;
+}
+
+.action-drag-handle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: -8px 0 -8px -8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  letter-spacing: 0;
+  cursor: grab;
+  /* 手柄上只做拖动：禁掉浏览器自己的滚动/长按选中，否则手机上拖不动 */
+  touch-action: none;
+  user-select: none;
+}
+
+.action-drag-handle:active {
+  cursor: grabbing;
+  color: var(--accent);
+}
+
+.action-drag-handle:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -2px;
+}

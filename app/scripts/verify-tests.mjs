@@ -880,6 +880,78 @@ const MUTATIONS = [
     replace: '    // 变异：保存不写回',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx'] },
   },
+  {
+    name: '拖动落点换算修正「移走造成的位移」',
+    file: 'src/lib/actions.ts',
+    search: '  return fromIndex < slot ? slot - 1 : slot',
+    replace: '  return slot',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '位置没变化时返回同一引用（store 靠它跳过写盘）',
+    file: 'src/lib/actions.ts',
+    search: '  if (from === target) return actions',
+    replace: '  // 变异：位置相同也返回新数组',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '恢复默认排序只调顺序、不动提示词',
+    file: 'src/lib/actions.ts',
+    search: '    if (ranked.has(action.id)) builtins.push(action)',
+    replace: '    if (ranked.has(action.id)) builtins.push({ ...action, instruction: "" })',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '自定义动作在恢复默认排序后仍保留',
+    file: 'src/lib/actions.ts',
+    search: '  return [...builtins, ...customs]',
+    replace: '  return builtins',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '排序位置没变化时不写盘',
+    file: 'src/store.ts',
+    search:
+      '    const next = moveActionOrder(list, id, toIndex)\n    // 没变化（找不到 / 位置相同）就别写盘，避免白写一次 IndexedDB\n    if (next === list) return',
+    replace:
+      '    const next = moveActionOrder(list, id, toIndex)\n    // 变异：无论有没有变化都写盘\n    void 0',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/actionOrder.test.ts'] },
+  },
+  {
+    name: '新增动作追加到末尾，不打乱已有顺序',
+    file: 'src/store.ts',
+    search: '    const merged = exists ? list.map((a) => (a.id === action.id ? action : a)) : [...list, action]',
+    replace: '    const merged = exists ? list.map((a) => (a.id === action.id ? action : a)) : [action, ...list]',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/actionOrder.test.ts'] },
+  },
+  {
+    name: '排序模式下收起编辑与删除入口',
+    file: 'src/components/ActionEditorSheet.tsx',
+    search: '                  {!sorting && (\n                    <>\n                      <button',
+    replace: '                  {true && (\n                    <>\n                      <button',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ActionSort.test.tsx'] },
+  },
+  {
+    name: '只有一个动作时排序按钮禁用',
+    file: 'src/components/ActionEditorSheet.tsx',
+    search: '              disabled={actions.length < 2}',
+    replace: '              disabled={false}',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ActionSort.test.tsx'] },
+  },
+  {
+    name: '拖动落点按下半区插到目标之后（含位移修正）',
+    file: 'src/components/useDragSort.ts',
+    search: '      const to = dropIndex(from, overIndex, position)',
+    replace: '      const to = overIndex',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/dragSort.test.tsx'] },
+  },
+  {
+    name: '拖动松手在列表外视为取消',
+    file: 'src/components/useDragSort.ts',
+    search: '      if (overIndex === null) return // 松手在列表外：当作取消',
+    replace: '      // 变异：松手在列表外也提交到第一行',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/dragSort.test.tsx'] },
+  },
 ]
 
 /** 备份：路径 -> 原始内容，异常退出时用它恢复 */

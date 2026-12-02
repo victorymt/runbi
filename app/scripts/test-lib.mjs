@@ -23,7 +23,18 @@ import {
   buildPrompt,
   estimateBudget,
 } from '../src/lib/context.ts'
-import { CUSTOM_ACTION, DEFAULT_ACTIONS, actionMeta, createAction, normalizeActions } from '../src/lib/actions.ts'
+import {
+  CUSTOM_ACTION,
+  DEFAULT_ACTIONS,
+  actionMeta,
+  createAction,
+  defaultActionOrder,
+  dropIndex,
+  isDefaultActionOrder,
+  moveActionOrder,
+  moveActionStep,
+  normalizeActions,
+} from '../src/lib/actions.ts'
 import {
   chatCompletionsUrl,
   fimCompletionsUrl,
@@ -2159,6 +2170,93 @@ test('context-cards: 持久化只取手动卡', () => {
     noteCard({ id: 'u1' }),
   ]
   eq(userCardsOf(cards).map((c) => c.id), ['u1'])
+})
+
+
+// ============================================================
+// actions.ts —— 按钮排序（拖拽落点 / 单步移动 / 恢复默认顺序）
+// ============================================================
+
+const namedActions = (...names) => names.map((name, i) => createAction({ id: `a${i}-${name}`, label: name }))
+
+test('actions: moveActionOrder 把动作移到目标下标（前移 / 后移 / 相邻）', () => {
+  const list = namedActions('A', 'B', 'C', 'D')
+  const ids = (arr) => arr.map((a) => a.label)
+  eq(ids(moveActionOrder(list, list[0].id, 2)), ['B', 'C', 'A', 'D'])
+  eq(ids(moveActionOrder(list, list[3].id, 1)), ['A', 'D', 'B', 'C'])
+  eq(ids(moveActionOrder(list, list[1].id, 2)), ['A', 'C', 'B', 'D'])
+  // 位置相同：原样返回同一个引用（store 靠 === 跳过写盘）
+  ok(moveActionOrder(list, list[1].id, 1) === list)
+})
+
+test('actions: moveActionOrder 越界夹取，找不到 id 时原样返回', () => {
+  const list = namedActions('A', 'B', 'C')
+  const ids = (arr) => arr.map((a) => a.label)
+  eq(ids(moveActionOrder(list, list[0].id, 99)), ['B', 'C', 'A'])
+  eq(ids(moveActionOrder(list, list[2].id, -5)), ['C', 'A', 'B'])
+  ok(moveActionOrder(list, 'nope', 1) === list)
+  // 只有一个动作：任何移动都是原样
+  const single = namedActions('只有一个')
+  ok(moveActionOrder(single, single[0].id, 0) === single)
+})
+
+test('actions: dropIndex 换算拖动落点（往后拖要修正移走造成的位移）', () => {
+  // 元素在 0，放到 2 的下半 => 缝隙 3，移走前面元素后是 2
+  eq(dropIndex(0, 2, 'after'), 2)
+  // 元素在 0，放到 2 的上半 => 缝隙 2，移走后是 1
+  eq(dropIndex(0, 2, 'before'), 1)
+  // 元素在 3，放到 1 的上半 => 缝隙 1，前面没有元素被移走，仍是 1
+  eq(dropIndex(3, 1, 'before'), 1)
+  // 相邻互换
+  eq(dropIndex(1, 2, 'after'), 2)
+  eq(dropIndex(2, 1, 'before'), 1)
+})
+
+test('actions: moveActionStep 到边界时不动，否则移动一格', () => {
+  const list = namedActions('A', 'B', 'C')
+  const ids = (arr) => arr.map((a) => a.label)
+  eq(ids(moveActionStep(list, list[1].id, -1)), ['B', 'A', 'C'])
+  eq(ids(moveActionStep(list, list[1].id, 1)), ['A', 'C', 'B'])
+  ok(moveActionStep(list, list[0].id, -1) === list)
+  ok(moveActionStep(list, list[2].id, 1) === list)
+  ok(moveActionStep(list, 'nope', 1) === list)
+})
+
+test('actions: defaultActionOrder 内置按内置顺序在前，自定义保持相对顺序在后', () => {
+  // 用户把动作打乱，并插了两个自定义动作
+  const custom1 = createAction({ id: 'act-1', label: '改口径' })
+  const custom2 = createAction({ id: 'act-2', label: '客户版' })
+  const shuffled = [
+    custom1,
+    actionMeta('continue', DEFAULT_ACTIONS),
+    actionMeta('polish', DEFAULT_ACTIONS),
+    custom2,
+    actionMeta('shorten', DEFAULT_ACTIONS),
+  ]
+  const ordered = defaultActionOrder(shuffled)
+  eq(ordered.map((a) => a.label), ['润色', '续写', '缩写', '改口径', '客户版'])
+  // 只调顺序：动作对象本身（提示词等）不换
+  eq(ordered[0], actionMeta('polish', DEFAULT_ACTIONS))
+  eq(ordered.length, shuffled.length)
+})
+
+test('actions: 恢复默认顺序不影响提示词与自定义动作', () => {
+  const polish = { ...actionMeta('polish', DEFAULT_ACTIONS), instruction: '我自己改过的润色提示词' }
+  const custom = createAction({ id: 'act-x', label: '我的动作', instruction: '我的提示词' })
+  const list = [custom, polish, actionMeta('continue', DEFAULT_ACTIONS)]
+  const ordered = defaultActionOrder(list)
+  eq(ordered.map((a) => a.label), ['润色', '续写', '我的动作'])
+  eq(ordered[0].instruction, '我自己改过的润色提示词')
+  eq(ordered[2].instruction, '我的提示词')
+})
+
+test('actions: isDefaultActionOrder 判定当前是否已是默认顺序', () => {
+  const list = DEFAULT_ACTIONS.map((a) => ({ ...a }))
+  ok(isDefaultActionOrder(list))
+  ok(isDefaultActionOrder(defaultActionOrder([...list].reverse())))
+  ok(!isDefaultActionOrder([...list].reverse()))
+  // 只有自定义动作时，它们自己就是「默认顺序」
+  ok(isDefaultActionOrder(namedActions('A', 'B')))
 })
 
 // ---------------- 执行 ----------------

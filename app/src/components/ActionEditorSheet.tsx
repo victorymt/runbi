@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useApp } from '../store'
-import { HINT_MAX, INSTRUCTION_MAX, LABEL_MAX, SYSTEM_EXTRA_MAX } from '../lib/actions'
+import { HINT_MAX, INSTRUCTION_MAX, LABEL_MAX, SYSTEM_EXTRA_MAX, isDefaultActionOrder } from '../lib/actions'
 import type { ActionMeta } from '../types'
 import { Sheet } from './Sheet'
+import { useDragSort } from './useDragSort'
 
 function preview(text: string, max = 70): string {
   const t = text.replace(/\s+/g, ' ').trim()
@@ -22,18 +23,37 @@ export function ActionEditorSheet() {
   const saveAction = useApp((s) => s.saveAction)
   const deleteAction = useApp((s) => s.deleteAction)
   const resetActions = useApp((s) => s.resetActions)
+  const moveAction = useApp((s) => s.moveAction)
+  const moveActionBy = useApp((s) => s.moveActionBy)
+  const resetActionOrder = useApp((s) => s.resetActionOrder)
   const newAction = useApp((s) => s.newAction)
   const openSheet = useApp((s) => s.openSheet)
   const closeSheet = useApp((s) => s.closeSheet)
   const toast = useApp((s) => s.toast)
 
   const [draft, setDraft] = useState<ActionMeta | null>(null)
+  // 排序模式：默认关闭。开启后列表项变成可拖动、编辑/删除入口暂时收起，
+  // 避免「想拖却点进了编辑」「拖动中误删」这两类误操作。
+  const [sorting, setSorting] = useState(false)
   const isEditing = draft !== null
   const isNew = draft ? !actions.some((a) => a.id === draft.id) : false
 
+  const drag = useDragSort({
+    enabled: sorting && !isEditing,
+    count: actions.length,
+    onDrop: (from, to) => {
+      const moved = actions[from]
+      if (!moved) return
+      moveAction(moved.id, to)
+    },
+  })
+
   // 面板收起时丢掉草稿，下次打开是干净的列表
   useEffect(() => {
-    if (sheet !== 'actions') setDraft(null)
+    if (sheet !== 'actions') {
+      setDraft(null)
+      setSorting(false)
+    }
   }, [sheet])
 
   function save() {
@@ -243,43 +263,138 @@ export function ActionEditorSheet() {
             </div>
           </div>
 
-          {actions.map((action) => (
-            <div className="list-item" key={action.id}>
-              <div className="list-item-main">
-                <div className="list-item-title">{action.label}</div>
-                <div className="small muted">{action.hint || '（没有说明）'}</div>
-                <div className="small muted">{preview(action.instruction) || '（提示词为空）'}</div>
-              </div>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={`编辑动作《${action.label}》`}
-                onClick={() => setDraft({ ...action })}
-              >
-                ✏️
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={`删除动作《${action.label}》`}
-                onClick={() => remove(action)}
-              >
-                🗑️
-              </button>
-            </div>
-          ))}
+          <div className="row row--between sort-bar">
+            <span className="field-hint">
+              {sorting ? '拖动 ⠿ 手柄调整顺序，松手后立即保存' : '顺序就是 dock 和动作面板里的顺序'}
+            </span>
+            <button
+              type="button"
+              className={sorting ? 'btn btn--sm btn--primary' : 'btn btn--sm'}
+              aria-pressed={sorting}
+              onClick={() => setSorting((v) => !v)}
+              // 只有一个动作时没有可排的东西：直接禁用并说明原因
+              disabled={actions.length < 2}
+              title={actions.length < 2 ? '只有一个动作，不需要排序' : undefined}
+            >
+              {sorting ? '完成排序' : '排序'}
+            </button>
+          </div>
+
+          <ul className="action-sort-list">
+            {actions.map((action, index) => {
+              const placeholder = drag.placeholderAt(index)
+              const dragging = drag.isDragging(index)
+              return (
+                <li
+                  key={action.id}
+                  data-drag-row={index}
+                  className={[
+                    'action-row',
+                    dragging ? 'action-row--dragging' : '',
+                    placeholder ? `action-row--placeholder-${placeholder}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  aria-label={`${action.label}${sorting ? `，第 ${index + 1} 个` : ''}`}
+                >
+                  {sorting && (
+                    <span
+                      className="action-drag-handle"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`拖动《${action.label}》调整顺序`}
+                      onPointerDown={(e) => drag.onHandlePointerDown(index, e)}
+                      onPointerMove={drag.onHandlePointerMove}
+                      onPointerUp={drag.onHandlePointerUp}
+                      onPointerCancel={drag.onHandlePointerCancel}
+                      onKeyDown={(e) => {
+                        // 键盘等价路径：↑/↓ 移动一格，Home/End 移到两端
+                        if (e.key === 'ArrowUp') {
+                          e.preventDefault()
+                          moveActionBy(action.id, -1)
+                        } else if (e.key === 'ArrowDown') {
+                          e.preventDefault()
+                          moveActionBy(action.id, 1)
+                        } else if (e.key === 'Home') {
+                          e.preventDefault()
+                          moveAction(action.id, 0)
+                        } else if (e.key === 'End') {
+                          e.preventDefault()
+                          moveAction(action.id, actions.length - 1)
+                        }
+                      }}
+                    >
+                      ⠿
+                    </span>
+                  )}
+                  <div className="list-item-main">
+                    <div className="list-item-title">{action.label}</div>
+                    <div className="small muted">{action.hint || '（没有说明）'}</div>
+                    {!sorting && <div className="small muted">{preview(action.instruction) || '（提示词为空）'}</div>}
+                  </div>
+                  {!sorting && (
+                    <>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={`编辑动作《${action.label}》`}
+                        onClick={() => setDraft({ ...action })}
+                      >
+                        ✏️
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={`删除动作《${action.label}》`}
+                        onClick={() => remove(action)}
+                      >
+                        🗑️
+                      </button>
+                    </>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
 
           <div className="row row--between">
-            <span className="field-hint">至少保留一个动作</span>
-            <button type="button" className="btn btn--sm" onClick={restore}>
+            <span className="field-hint">
+              {sorting ? '排序模式下暂不提供删除，先点「完成排序」' : '至少保留一个动作'}
+            </span>
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={restore}
+              disabled={sorting}
+              title={sorting ? '先完成排序' : undefined}
+            >
               恢复默认
+            </button>
+          </div>
+
+          <div className="row row--between">
+            <span className="field-hint">只调整顺序：内置动作回到内置顺序，自定义动作接在后面</span>
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={resetActionOrder}
+              disabled={sorting || isDefaultActionOrder(actions)}
+              title={
+                sorting
+                  ? '先完成排序'
+                  : isDefaultActionOrder(actions)
+                    ? '已经是默认排序'
+                    : undefined
+              }
+            >
+              恢复默认排序
             </button>
           </div>
 
           <div className="card card--muted">
             <div className="card-list">
               <div className="field-hint">
-                dock 上最多显示前 3 个动作，其余的在「⋯」里。想换 dock 的按钮，删掉前面的就行。
+                dock 上最多显示前 3 个动作，其余的在「⋯」里 —— 排序会直接改变 dock 上的按钮。
               </div>
             </div>
           </div>

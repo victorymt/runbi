@@ -138,6 +138,71 @@ export function normalizeActions(raw: unknown): ActionMeta[] {
   return out.length > 0 ? out : DEFAULT_ACTIONS.map((a) => ({ ...a }))
 }
 
+// ============================================================
+// 按钮排序（内置 + 自定义统一按 settings.actions 的数组顺序）
+//
+// 顺序就是数组顺序：dock、动作面板、设置里的列表都直接读它，所以「排好序」= 排好这个数组。
+// 这些函数都是纯函数，方便 lib 层直接测；store 只负责把结果写回 settings。
+// ============================================================
+
+/**
+ * 把某个动作移动到「移走之后」的下标 toIndex。
+ * 越界会被夹到合法范围；找不到 / 只有一个动作时原样返回（用 === 判断，store 据此跳过写盘）。
+ */
+export function moveActionOrder(actions: ActionMeta[], id: AiActionId, toIndex: number): ActionMeta[] {
+  const from = actions.findIndex((a) => a.id === id)
+  if (from < 0) return actions
+  const target = Math.max(0, Math.min(actions.length - 1, toIndex))
+  if (from === target) return actions
+  const next = actions.slice()
+  const [moved] = next.splice(from, 1)
+  next.splice(target, 0, moved)
+  return next
+}
+
+/**
+ * 拖动落点 → 最终下标。
+ * fromIndex / overIndex 是「拖动前」的原始下标，position 是落在目标行的上半还是下半。
+ * 先把插入点换算成原始数组里的缝隙，再修正：把元素从前面移走会让后面的缝隙整体左移一位。
+ */
+export function dropIndex(fromIndex: number, overIndex: number, position: 'before' | 'after'): number {
+  const slot = position === 'after' ? overIndex + 1 : overIndex
+  return fromIndex < slot ? slot - 1 : slot
+}
+
+/** 键盘/按钮用的单步移动：到边界时返回原数组（不写盘、不 toast） */
+export function moveActionStep(actions: ActionMeta[], id: AiActionId, dir: -1 | 1): ActionMeta[] {
+  const from = actions.findIndex((a) => a.id === id)
+  if (from < 0) return actions
+  const target = from + dir
+  if (target < 0 || target >= actions.length) return actions
+  return moveActionOrder(actions, id, target)
+}
+
+/**
+ * 恢复默认排序的内容（不改提示词、不删动作）：
+ * 内置动作按 DEFAULT_ACTIONS 的顺序排在前面，用户自己加的动作保持原有相对顺序接在后面。
+ * 这样「恢复默认排序」是可撤销的心智模型：只动顺序，不动你写的提示词。
+ */
+export function defaultActionOrder(actions: ActionMeta[]): ActionMeta[] {
+  const ranked = new Map(DEFAULT_ACTIONS.map((a, i) => [a.id, i]))
+  const builtins: ActionMeta[] = []
+  const customs: ActionMeta[] = []
+  for (const action of actions) {
+    if (ranked.has(action.id)) builtins.push(action)
+    else customs.push(action)
+  }
+  builtins.sort((a, b) => (ranked.get(a.id) ?? 0) - (ranked.get(b.id) ?? 0))
+  return [...builtins, ...customs]
+}
+
+/** 当前顺序是否已经是默认顺序（用来决定「恢复默认排序」按钮要不要禁用） */
+export function isDefaultActionOrder(actions: ActionMeta[]): boolean {
+  const mine = actions.map((a) => a.id)
+  const expected = defaultActionOrder(actions).map((a) => a.id)
+  return mine.every((id, i) => id === expected[i])
+}
+
 /**
  * 按 id 取动作定义。
  * 找不到时（例如动作已被删除，但结果卡还挂着一个进行中的 run）退到一个安全的占位定义，

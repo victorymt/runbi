@@ -19,7 +19,15 @@ import type {
   StoredContext,
   Toast,
 } from './types'
-import { actionMeta, createAction, normalizeActions } from './lib/actions'
+import {
+  actionMeta,
+  createAction,
+  defaultActionOrder,
+  isDefaultActionOrder,
+  moveActionOrder,
+  moveActionStep,
+  normalizeActions,
+} from './lib/actions'
 import { makeParagraph, newId, paragraphsFromText, docTitleFromText } from './lib/paragraphs'
 import { buildFimPrompt, buildPrompt } from './lib/context'
 import { chatConfigError, fimConfigError, streamChat, streamFim } from './lib/ai'
@@ -160,6 +168,12 @@ interface AppState {
   deleteAction: (id: AiActionId) => void
   resetActions: () => void
   newAction: () => ActionMeta
+  /** 拖拽落点排序：把 id 移到 toIndex（越界夹取，无变化时不写盘） */
+  moveAction: (id: AiActionId, toIndex: number) => void
+  /** 键盘 / 按钮用的单步排序；到边界时什么都不做 */
+  moveActionBy: (id: AiActionId, dir: -1 | 1) => void
+  /** 恢复默认排序：内置动作按内置顺序在前，自定义动作保持相对顺序在后；不动提示词、不删动作 */
+  resetActionOrder: () => void
 
   // ---- ai run ----
   startRun: (actionId: AiActionId, opts?: { instruction?: string; mode?: ApplyMode }) => Promise<void>
@@ -1072,6 +1086,32 @@ export const useApp = create<AppState>((set, get) => ({
   resetActions: () => {
     get().updateSettings({ actions: normalizeActions(undefined) })
     get().toast('已恢复默认动作', 'success')
+  },
+
+  moveAction: (id, toIndex) => {
+    const list = get().settings.actions
+    const next = moveActionOrder(list, id, toIndex)
+    // 没变化（找不到 / 位置相同）就别写盘，避免白写一次 IndexedDB
+    if (next === list) return
+    get().updateSettings({ actions: next })
+  },
+
+  moveActionBy: (id, dir) => {
+    const list = get().settings.actions
+    const next = moveActionStep(list, id, dir)
+    if (next === list) return
+    get().updateSettings({ actions: next })
+  },
+
+  resetActionOrder: () => {
+    const list = get().settings.actions
+    const next = defaultActionOrder(list)
+    if (isDefaultActionOrder(list)) {
+      get().toast('已经是默认排序', 'info')
+      return
+    }
+    get().updateSettings({ actions: next })
+    get().toast('已恢复默认排序（只调整顺序，提示词和动作都没变）', 'success')
   },
 
   newAction: () => createAction(),
