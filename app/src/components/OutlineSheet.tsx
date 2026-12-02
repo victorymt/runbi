@@ -73,7 +73,7 @@ export function OutlineSheet() {
   /** 拖拽手柄的提示：只读和「没有兄弟」是两回事，别都写成「无需排序」 */
   const dragHint = (node: OutlineNode): string => {
     if (readOnly) return '只读状态下不能调整顺序'
-    if (!canReorder(nodes, node.id)) return '同级没有其他条目，无需排序'
+    if (!limitsOf(node.id).drag) return '同级没有其他条目，无需排序'
     return '按住拖动，调整同级顺序'
   }
   // 直接算而不是调 store 的 isOutlineOutdated()：后者是普通函数，组件不会因正文变化重渲染，

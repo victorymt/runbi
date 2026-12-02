@@ -1836,15 +1836,16 @@ select {
   cursor: grab;
   touch-action: none;
   position: relative;
-  /* 编号本体只有 ~17px 高，直接用负 margin 撑宽会挤到标题。
-     用伪元素把可点区域撑到 44×44（iOS 的最小可点尺寸），不影响布局 */
+  /* 编号本体只有 ~17px 高。用伪元素把热区撑到 44×44（iOS 的最小可点尺寸），不影响布局；
+     但右侧只能扩到行内 gap（10px）为止 —— 再过去就盖在标题文字上，
+     点标题第一个字会被手柄吞掉，进不了行内编辑 */
   color: var(--ink-soft);
 }
 
 .outline-no--drag::after {
   content: '';
   position: absolute;
-  inset: -13px -14px;
+  inset: -13px -10px;
 }
 
 .outline-no--drag:active {

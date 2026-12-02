@@ -258,17 +258,11 @@ function canPlaceAt(nodes: OutlineNode[], index: number, targetLevel: number): b
 }
 
 /**
- * 升 / 降级。
- *
- * 关键语义：**带着子树一起动**。把一节从 2 级升到 1 级时，它下面的 3 级条目会跟着变成 2 级，
- * 否则会出现「3 级条目的父级还是原来那个 1 级节点」这种错乱结构。
- * 所以改完目标节点后统一跑一次 normalizeLevels 把整棵树重新压平。
- *
- * 到边界（已在 1 级还想升、没有可当父级的前置节点）时原样返回同一引用，调用方据此跳过写盘。
- */
 /**
- * 这个节点能不能升 / 降一级。changeLevel 与 UI 的按钮置灰共用这一份判定 ——
- * 之前在组件里重写了一遍规则，漏掉「子树整体位移后会超上限」这条，导致按钮可点但点了没反应。
+ * 这个节点能不能升 / 降一级。
+ *
+ * changeLevel 与 UI 的按钮置灰共用这一份判定 —— 之前在组件里重写了一遍规则，
+ * 漏掉「子树整体位移后会超上限」这条，导致按钮可点但点了完全没反应。
  */
 export function canChangeLevel(nodes: OutlineNode[], id: ID, delta: -1 | 1): boolean {
   const index = nodes.findIndex((n) => n.id === id)
@@ -285,6 +279,16 @@ export function canChangeLevel(nodes: OutlineNode[], id: ID, delta: -1 | 1): boo
   return true
 }
 
+/**
+ * 升 / 降级。
+ *
+ * 关键语义：**带着子树一起动**。把一节从 2 级升到 1 级时，它下面的 3 级条目会跟着变成 2 级，
+ * 否则会出现「3 级条目的父级还是原来那个 1 级节点」这种错乱结构。
+ * 所以位移是按整棵子树统一算的，改完再跑一次 normalizeLevels 把树压平。
+ *
+ * 到边界（已在 1 级还想升、没有可当父级的前置节点、子树位移会超上限）时原样返回同一引用，
+ * 调用方据此跳过写盘。判定见 canChangeLevel。
+ */
 export function changeLevel(nodes: OutlineNode[], id: ID, delta: -1 | 1, now: number): OutlineNode[] {
   const index = nodes.findIndex((n) => n.id === id)
   if (index < 0) return nodes
@@ -384,7 +388,8 @@ export function siblingDropTarget(nodes: OutlineNode[], id: ID, dropTo: number):
   const blockLen = blockEnd - blockStart
   const anchors = siblingAnchors(nodes, id)
   // 只剩自己一个兄弟：没有可排序的对象，拖拽直接不生效
-  if (!canReorder(nodes, id)) return null
+  // （anchors = 兄弟数 + 1，所以 <= 2 就是没有第二个兄弟；直接复用上面算好的结果，别再扫一遍）
+  if (anchors.length <= 2) return null
 
   // 落点是「移走一个元素」语义，先还原成原数组里的插入锚点
   const anchor = dropTo <= index ? dropTo : dropTo + 1
