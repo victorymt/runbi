@@ -8,7 +8,7 @@
 
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { OutlineBar } from '../components/OutlineBar'
 import { sourceSignature } from '../lib/outline'
 import { makeParagraph } from '../lib/paragraphs'
@@ -126,6 +126,39 @@ describe('大纲条（正文下方常驻结构）', () => {
     await user.click(screen.getByRole('button', { name: '展开大纲条' }))
     expect(state().outlineBarOpen).toBe(true)
     expect(document.querySelectorAll('.outline-chip')).toHaveLength(2)
+  })
+
+  it('收起再展开后当前条目仍被高亮（条目区被卸载过，effect 要重跑）', async () => {
+    // jsdom 没实现滚动：补一个 spy，否则这条用例只断言了 CSS 类、挡不住「不滚」的回归
+    const scrollIntoView = vi.fn()
+    const original = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoView
+    const user = userEvent.setup()
+    const d = docWith(['甲段', '乙段', '丙段'])
+    seedState({ doc: d, activeParagraphId: d.paragraphs[1].id })
+    useApp.setState({
+      outline: {
+        version: 1,
+        nodes: [node('n1', '第一章', 1, [d.paragraphs[0].id]), node('n2', '第二章', 1, [d.paragraphs[1].id])],
+        sourceSig: '',
+        extractedAt: 1,
+        adopted: true,
+      },
+    })
+    render(<OutlineBar />)
+    expect(document.querySelector('.outline-chip--current')?.textContent).toBe('第二章')
+
+    await user.click(screen.getByRole('button', { name: '收起大纲条' }))
+    expect(document.querySelector('.outline-chip--current')).toBeNull()
+
+    scrollIntoView.mockClear()
+    await user.click(screen.getByRole('button', { name: '展开大纲条' }))
+    // 条目区重新挂载：当前条目必须重新成为高亮那个，而且要被滚进可视区
+    const current = document.querySelector('.outline-chip--current')
+    expect(current?.textContent).toBe('第二章')
+    expect(scrollIntoView).toHaveBeenCalled()
+    expect(scrollIntoView.mock.contexts).toContain(current)
+    Element.prototype.scrollIntoView = original
   })
 
   it('条目区与「编辑 / 收起」分成两层（按钮不能被条目的横向滚动带走）', () => {

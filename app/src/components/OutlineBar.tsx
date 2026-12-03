@@ -7,7 +7,7 @@
 // 当前光标所在段落属于哪一条，那一条就高亮 —— 用户不用展开面板也知道自己在写第几节。
 // ============================================================
 
-import { useEffect, useMemo, useRef } from 'react'
+import { useCallback, useMemo } from 'react'
 import type { JSX } from 'react'
 import { useApp } from '../store'
 import { nodeForParagraph } from '../lib/outline'
@@ -29,26 +29,25 @@ export function useOutlineBar(): { visible: boolean; open: boolean } {
 export function OutlineBar(): JSX.Element | null {
   const outline = useApp((s) => s.outline)
   const activeId = useApp((s) => s.activeParagraphId)
-  const open = useApp((s) => s.outlineBarOpen)
   const toggle = useApp((s) => s.toggleOutlineBar)
   const locateNode = useApp((s) => s.locateOutlineNode)
   const openSheet = useApp((s) => s.openSheet)
 
-  const { visible } = useOutlineBar()
+  // 展开态只从 hook 取一处：两处各自订阅同一个 primitive 不会多渲染，
+  // 但以后在 hook 里改 open 的语义时会静默不同步
+  const { visible, open } = useOutlineBar()
   const nodes = outline.nodes
   const currentId = useMemo(
     () => nodeForParagraph(nodes, activeId)?.id ?? null,
     [nodes, activeId],
   )
-  const currentRef = useRef<HTMLButtonElement | null>(null)
-
-  // 光标换段时把当前条目滑进可视区：条是横向滚动的，不主动滚用户就看不见自己在哪。
-  // 依赖里带上 visible / 条目数：首次挂载时条还没布局完，只跟 currentId 会在拿到最终宽度前
-  // 就滚一次，结果当前条目仍然停在可视区外（实测踩过）。
-  useEffect(() => {
-    if (!currentId || !visible) return
-    currentRef.current?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
-  }, [currentId, visible, nodes.length])
+  // 用 callback ref 而不是 useEffect 滚：条目区会被收起/展开整块卸载再挂载，
+  // 用 effect 得把 open、条目数、可见性都塞进依赖，漏一个就会出现「展开了但当前条目
+  // 仍停在屏幕外、高亮白做」——这正是实测踩到的坑。ref 在挂载时天然被调用，不依赖依赖数组。
+  const scrollCurrentIntoView = useCallback((el: HTMLButtonElement | null) => {
+    if (!el) return
+    el.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+  }, [])
 
   if (!visible) return null
 
@@ -78,7 +77,7 @@ export function OutlineBar(): JSX.Element | null {
           return (
             <button
               key={node.id}
-              ref={isCurrent ? currentRef : undefined}
+              ref={isCurrent ? scrollCurrentIntoView : undefined}
               type="button"
               className={`outline-chip${isCurrent ? ' outline-chip--current' : ''}`}
               data-level={node.level}

@@ -2063,6 +2063,13 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineBar.test.tsx'] },
   },
   {
+    name: '大纲条：展开后要把当前条目滚进可视区（callback ref）',
+    file: 'src/components/OutlineBar.tsx',
+    search: "    if (!el) return\n    el.scrollIntoView({ inline: 'nearest', block: 'nearest' })",
+    replace: "    if (!el) return",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineBar.test.tsx'] },
+  },
+  {
     name: '大纲条：按钮不能放进会横向滚动的条目区',
     file: 'src/components/OutlineBar.tsx',
     search: '      <div className="outline-bar-actions">',
