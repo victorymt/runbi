@@ -2051,6 +2051,23 @@ body:has(.app--bar-collapsed) {
   color: var(--accent);
 }
 
+/* 当前大纲条目覆盖的段落：常驻的段落带，随光标移动。
+   极淡的强调色底 + 段首一条短竖线，扫一眼就知道「这一节到哪儿为止」。
+   排除当前编辑段：它有 --tint 底和强调色竖线，不能被盖住。 */
+.para--section:not(.para--active) {
+  background: color-mix(in oklab, var(--accent) 4%, transparent);
+}
+
+/* 段首的短竖线跟着带子走，比铺满底色更省视觉噪音；
+   每段一条（段落之间有 28px 间距），读起来是「一段一段」而不是「一整块」 */
+.para--section::before {
+  background: color-mix(in oklab, var(--accent) 35%, transparent);
+}
+
+.para--section.para--active::before {
+  background: var(--accent);
+}
+
 /* 被定位到的段落：底色短暂点亮，1.6 秒后自动消失。
    排除当前编辑段：它本来就有 var(--tint) 底色，覆盖掉会在 1.6 秒后闪一下变回来 */
 .para--located:not(.para--active) {

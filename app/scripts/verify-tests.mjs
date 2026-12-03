@@ -1988,8 +1988,8 @@ const MUTATIONS = [
   {
     name: '高亮只覆盖被定位的那几段',
     file: 'src/components/ParagraphBlock.tsx',
-    search: "        located ? ' para--located' : ''",
-    replace: "        false ? ' para--located' : ''",
+    search: "      }${located ? ' para--located' : ''}`}",
+    replace: "      }${false ? ' para--located' : ''}`}",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
   },
   {
@@ -2097,6 +2097,34 @@ const MUTATIONS = [
     file: 'src/components/Editor.tsx',
     search: "  const appClass = outlineBar.visible\n    ? `app app--bar${outlineBar.open ? '' : ' app--bar-collapsed'}`\n    : 'app'",
     replace: "  const appClass = `app app--bar${outlineBar.open ? '' : ' app--bar-collapsed'}`",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
+  },
+  {
+    name: '段落带要跟着光标换节',
+    file: 'src/components/Editor.tsx',
+    search: '    const current = nodeForParagraph(nodes, activeId)',
+    replace: '    const current = nodes[0] ?? null',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
+  },
+  {
+    name: '段落带只覆盖当前条目的段落',
+    file: 'src/components/Editor.tsx',
+    search: '    return new Set(current?.paragraphIds ?? [])',
+    replace: '    return new Set(nodes.flatMap((n) => n.paragraphIds))',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
+  },
+  {
+    name: '草稿态不铺段落带',
+    file: 'src/components/Editor.tsx',
+    search: "    if (!nodes.length || !outline.adopted) return new Set<string>()",
+    replace: '    if (!nodes.length) return new Set<string>()',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
+  },
+  {
+    name: '段落带要落到 DOM 类上',
+    file: 'src/components/ParagraphBlock.tsx',
+    search: "        inSection ? ' para--section' : ''",
+    replace: "        false ? ' para--section' : ''",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
   },
 ]

@@ -107,6 +107,30 @@ describe('正文的大纲标注', () => {
     expect(document.querySelector('[data-para-index="3"]')?.classList.contains('para--located')).toBe(false)
   })
 
+  it('当前条目覆盖的段落带常驻底色（不点也能看出这一节到哪儿）', () => {
+    seed(['甲', '乙', '丙', '丁'], (ids) => [
+      node('o1', '第一章', [ids[0], ids[1]]),
+      node('o2', '第二章', [ids[2], ids[3]]),
+    ])
+    const { rerender } = render(<Editor />)
+    const sectionIndexes = () =>
+      [...document.querySelectorAll('.para--section')].map((el) => el.getAttribute('data-para-index'))
+
+    // 光标在第 1 段 → 带子覆盖第 1–2 段
+    expect(sectionIndexes()).toEqual(['1', '2'])
+
+    // 光标移到第 3 段 → 带子跟着换到第 3–4 段（常驻，不需要点任何东西）
+    act(() => useApp.setState({ activeParagraphId: state().doc!.paragraphs[2].id }))
+    rerender(<Editor />)
+    expect(sectionIndexes()).toEqual(['3', '4'])
+  })
+
+  it('草稿态没有段落带（标记只在采纳后出现）', () => {
+    seed(['甲', '乙'], (ids) => [node('o1', '第一章', [ids[0]])], false)
+    render(<Editor />)
+    expect(document.querySelectorAll('.para--section')).toHaveLength(0)
+  })
+
   it('根节点给大纲条加对应的类（CSS 高度靠它，拼错就会塌成 0 高）', () => {
     seed(['甲', '乙', '丙'], (ids) => [node('o1', '第一章', [ids[0]])])
     const { rerender } = render(<Editor />)

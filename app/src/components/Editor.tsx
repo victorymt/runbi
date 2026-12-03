@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { paragraphOutlineMarks } from '../lib/outline'
+import { nodeForParagraph, paragraphOutlineMarks } from '../lib/outline'
 import type { ParagraphMark } from '../lib/outline'
 import type { JSX } from 'react'
 import type { ID } from '../types'
@@ -19,6 +19,15 @@ export function Editor(): JSX.Element {
   const outline = useApp((s) => s.outline)
   const locatedRange = useApp((s) => s.locatedRange)
   const outlineBar = useOutlineBar()
+  // 当前光标所在条目覆盖的段落：正文里给这几段铺一层很淡的底，
+  // 让人不用打开面板也能看出「这一节从第几段到第几段」。
+  // 跟随光标，所以是常驻的段落带，而不是点一下才闪的定位高亮。
+  const sectionIds = useMemo(() => {
+    const nodes = outline.nodes
+    if (!nodes.length || !outline.adopted) return new Set<string>()
+    const current = nodeForParagraph(nodes, activeId)
+    return new Set(current?.paragraphIds ?? [])
+  }, [outline.nodes, outline.adopted, activeId])
   const clearLocatedRange = useApp((s) => s.clearLocatedRange)
   const backToList = useApp((s) => s.backToList)
   const renameDoc = useApp((s) => s.renameDoc)
@@ -310,6 +319,7 @@ export function Editor(): JSX.Element {
                   located={
                     locatedRange !== null && i + 1 >= locatedRange.from && i + 1 <= locatedRange.to
                   }
+                  inSection={sectionIds.has(p.id)}
                 />
                 {/* 结果卡就挂在被改的那一段后面，一眼能看到改的是哪段 */}
                 {resultTargetId === p.id && <ResultCard />}

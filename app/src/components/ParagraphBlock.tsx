@@ -105,9 +105,19 @@ interface ParagraphBlockProps {
   outlineMark?: ParagraphMark | null
   /** 刚被大纲条目定位到：短暂高亮，帮用户在长文里认出「就是这几段」 */
   located?: boolean
+  /** 属于当前大纲条目覆盖的段落：常驻的段落带，随光标移动而变 */
+  inSection?: boolean
 }
 
-export function ParagraphBlock({ para, index, active, inContext, outlineMark, located }: ParagraphBlockProps): JSX.Element {
+export function ParagraphBlock({
+  para,
+  index,
+  active,
+  inContext,
+  outlineMark,
+  located,
+  inSection,
+}: ParagraphBlockProps): JSX.Element {
   const taRef = useRef<HTMLTextAreaElement | null>(null)
   const boxRef = useRef<HTMLDivElement | null>(null)
   const composingRef = useRef(false)
@@ -309,8 +319,8 @@ export function ParagraphBlock({ para, index, active, inContext, outlineMark, lo
     <div
       ref={boxRef}
       className={`para${active ? ' para--active' : ''}${inContext ? ' para--ctx' : ''}${
-        located ? ' para--located' : ''
-      }`}
+        inSection ? ' para--section' : ''
+      }${located ? ' para--located' : ''}`}
       data-para-index={index + 1}
       onClick={handleBoxClick}
     >
