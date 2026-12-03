@@ -1939,7 +1939,7 @@ const MUTATIONS = [
   {
     name: '重新检查后「已写入」复位（id 每轮重编号）',
     file: 'src/components/OutlineSheet.tsx',
-    search: '  useEffect(() => {\n    setAppliedIssues([])\n  }, [check])',
+    search: '  if (appliedFor !== check) {\n    setAppliedFor(check)\n    setAppliedIssues([])\n  }',
     replace: '  // 变异：不重置已写入',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineCheck.test.tsx'] },
   },

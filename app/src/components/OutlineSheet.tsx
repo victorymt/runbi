@@ -70,6 +70,15 @@ export function OutlineSheet() {
   const isCheckStale = useApp((s) => s.isOutlineCheckStale)
   /** 已写进要点的结论 id：避免连点重复追加 */
   const [appliedIssues, setAppliedIssues] = useState<string[]>([])
+  /** 这批「已写入」属于哪一轮结论 */
+  const [appliedFor, setAppliedFor] = useState(check)
+  // 结论换了（重新检查 / 切文档 / 清空）就在**渲染期**复位：
+  // issue.id 每轮都从 i-0 重新编号，不复位会让新一轮的问题一渲染就显示「已写入」并禁用。
+  // 用 useEffect 复位不行 —— 它在绘制之后才跑，会先闪一帧「已写入」再变回来。
+  if (appliedFor !== check) {
+    setAppliedFor(check)
+    setAppliedIssues([])
+  }
 
   /** 正在编辑的节点 id（行内输入） */
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -143,11 +152,6 @@ export function OutlineSheet() {
     setJustAdded(null)
   }, [open])
 
-  // 结论换了（重新检查 / 切文档 / 清空）就把「已写入」清空：
-  // issue.id 每轮都从 i-0 重新编号，不清会让新一轮的问题一渲染就显示「已写入」并被禁用
-  useEffect(() => {
-    setAppliedIssues([])
-  }, [check])
 
   // 新增节点后自动进入编辑并聚焦：少一次点击
   useEffect(() => {
