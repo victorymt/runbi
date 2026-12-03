@@ -5,7 +5,7 @@
 // （撤销/改回来自动消失）、大纲外内容要能认出来。
 // ============================================================
 
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Editor } from '../components/Editor'
 import { useApp } from '../store'
@@ -92,6 +92,19 @@ describe('正文的大纲标注', () => {
     render(<Editor />)
     // 第 2 段是空的：不标「大纲外内容」
     expect(screen.getByLabelText('第 2 段正文').closest('.para')?.querySelector('.para-dot')).toBeNull()
+  })
+
+  it('定位到某条大纲时，只有它覆盖的段落被高亮', () => {
+    seed(['甲', '乙', '丙'], (ids) => [node('o1', '第一章', [ids[0], ids[1]])])
+    const { rerender } = render(<Editor />)
+    expect(document.querySelector('.para--located')).toBeNull()
+
+    act(() => useApp.setState({ locatedRange: { from: 1, to: 2 } }))
+    rerender(<Editor />)
+    const located = document.querySelectorAll('.para--located')
+    expect(located).toHaveLength(2)
+    // 第 3 段不在范围内
+    expect(document.querySelector('[data-para-index="3"]')?.classList.contains('para--located')).toBe(false)
   })
 
   it('标记是派生的：点「已同步」后段落标记消失', () => {

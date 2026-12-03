@@ -103,9 +103,11 @@ interface ParagraphBlockProps {
   inContext: boolean
   /** 大纲一致性标注：待同步 / 大纲外（派生自大纲，不落盘） */
   outlineMark?: ParagraphMark | null
+  /** 刚被大纲条目定位到：短暂高亮，帮用户在长文里认出「就是这几段」 */
+  located?: boolean
 }
 
-export function ParagraphBlock({ para, index, active, inContext, outlineMark }: ParagraphBlockProps): JSX.Element {
+export function ParagraphBlock({ para, index, active, inContext, outlineMark, located }: ParagraphBlockProps): JSX.Element {
   const taRef = useRef<HTMLTextAreaElement | null>(null)
   const boxRef = useRef<HTMLDivElement | null>(null)
   const composingRef = useRef(false)
@@ -306,7 +308,10 @@ export function ParagraphBlock({ para, index, active, inContext, outlineMark }: 
   return (
     <div
       ref={boxRef}
-      className={`para${active ? ' para--active' : ''}${inContext ? ' para--ctx' : ''}`}
+      className={`para${active ? ' para--active' : ''}${inContext ? ' para--ctx' : ''}${
+        located ? ' para--located' : ''
+      }`}
+      data-para-index={index + 1}
       onClick={handleBoxClick}
     >
       {/* 版心左栏：mono 段号。点留白也进编辑（handleBoxClick 委托到整块） */}

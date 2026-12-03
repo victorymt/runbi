@@ -1957,6 +1957,41 @@ const MUTATIONS = [
     replace: '                              disabled={readOnly}',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineCheck.test.tsx'] },
   },
+  {
+    name: '段落范围从映射 id 折算成第几段',
+    file: 'src/lib/outline.ts',
+    search: '    if (idx < from) from = idx\n    if (idx > to) to = idx',
+    replace: '    from = 0\n    to = paragraphs.length - 1',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '不连续覆盖的标签要说明「几处」',
+    file: 'src/lib/outline.ts',
+    search: '  if (range.count === range.to - range.from + 1) return `第 ${range.from}–${range.to} 段`',
+    replace: '  if (true) return `第 ${range.from}–${range.to} 段`',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '定位会收起面板（否则手机上看不到正文）',
+    file: 'src/store.ts',
+    search: '    set({ locatedRange: { from: range.from, to: range.to }, sheet: null })',
+    replace: '    set({ locatedRange: { from: range.from, to: range.to } })',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
+  },
+  {
+    name: '条目显示可点的段落范围（不是「N 段」）',
+    file: 'src/components/OutlineSheet.tsx',
+    search: '                      {rangeOf(node) ? (',
+    replace: '                      {false ? (',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
+  },
+  {
+    name: '高亮只覆盖被定位的那几段',
+    file: 'src/components/ParagraphBlock.tsx',
+    search: "        located ? ' para--located' : ''",
+    replace: "        false ? ' para--located' : ''",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
+  },
 ]
 
 /** 备份：路径 -> 原始内容，异常退出时用它恢复 */

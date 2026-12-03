@@ -41,26 +41,47 @@ function extractTarget(messages) {
 function buildOutlineReply(payload) {
   const user = (payload.messages || []).find((m) => m.role === 'user')?.content || ''
   // 放宽空白：提示词侧若改成【第1段】/ 多空格，这里不会静默退化成空大纲
-  const numbers = [...user.matchAll(/【第\s*(\d+)\s*段】/g)].map((m) => Number(m[1]))
-  if (!numbers.length) return JSON.stringify({ nodes: [] })
+  const paras = [...user.matchAll(/【第\s*(\d+)\s*段】([^]*?)(?=\n\n【第|$)/g)].map((m) => ({
+    no: Number(m[1]),
+    text: m[2].trim(),
+  }))
+  if (!paras.length) return JSON.stringify({ nodes: [] })
+
+  // mock 不真懂内容，但也不能返回「第 1 部分（第 1–2 段）」这种空标题 ——
+  // 那会让手机端联调时误以为「提取就是这么简略」。这里拿每段开头几个字当标题，
+  // 并按「2–3 段一节、每 2 节一章」造出两层结构，形状贴近真实模型的输出。
+  const head = (text) => {
+    const t = text.replace(/[「」『』（）()【】\s]/g, '')
+    return t.length > 12 ? `${t.slice(0, 12)}…` : t || '（空段）'
+  }
   const nodes = []
-  for (let i = 0; i < numbers.length; i += 2) {
-    const group = numbers.slice(i, i + 2)
+  let chapter = 0
+  for (let i = 0; i < paras.length; i += 4) {
+    chapter += 1
+    const chapterParas = paras.slice(i, i + 4)
     nodes.push({
-      title: `第 ${Math.floor(i / 2) + 1} 部分（第 ${group[0]}–${group[group.length - 1]} 段）`,
+      title: head(chapterParas[0].text),
       level: 1,
-      paragraphs: group,
-      note: i === 0 ? '开篇，交代场景与人物' : undefined,
+      paragraphs: chapterParas.map((p) => p.no),
+      note: chapter === 1 ? '开篇，交代时间地点与人物' : undefined,
     })
+    // 每章再切成 2 段一节。节标题故意取该节的**第二段**开头：
+    // 章标题已经用了首段，复用会让「章」和它的第一节标题一模一样，看起来像 bug。
+    // 只剩一段的章不再拆节，否则「章」和「节」标题完全重复。
+    if (chapterParas.length < 2) continue
+    for (let j = 0; j < chapterParas.length; j += 2) {
+      const section = chapterParas.slice(j, j + 2)
+      const label = (section[1] ?? section[0]).text
+      nodes.push({
+        title: head(label),
+        level: 2,
+        paragraphs: section.map((p) => p.no),
+      })
+    }
   }
   return JSON.stringify({ nodes })
 }
 
-/**
- * 语义偏离检查：识别到「对照大纲」提示词时返回结构化结论。
- * 条目编号从请求里的 #N 里挑第二个（不足则用 0 表示整体问题），
- * 这样端到端验证能走通「映射回节点 → 跑偏徽标」这条链路。
- */
 function buildCheckReply(payload) {
   const user = (payload.messages || []).find((m) => m.role === 'user')?.content || ''
   // 只在【大纲】区块里数编号：正文里若出现 "#1 " 之类的文本（markdown 标题、编号列表）
@@ -89,8 +110,11 @@ function buildCheckReply(payload) {
 function buildReply(payload) {
   const text = extractTarget(payload.messages || [])
   const sys = (payload.messages || []).find((m) => m.role === 'system')?.content || ''
-  if (/结构化大纲/.test(sys)) return buildOutlineReply(payload)
-  if (/对照大纲/.test(sys)) return buildCheckReply(payload)
+  // 分派按**输出契约**而不是提示词散文：提示词改写过一次，写死「结构化大纲」就让 mock
+  // 静默掉进通用分支、返回一句普通话，前端报「模型没有返回可解析的…」而看不出是 mock 的锅。
+  // 契约里出现 "issues" 就是语义检查，出现 "nodes" 就是大纲提取。
+  if (/"issues"\s*:/.test(sys) || /对照大纲/.test(sys)) return buildCheckReply(payload)
+  if (/"nodes"\s*:/.test(sys) || /大纲/.test(sys)) return buildOutlineReply(payload)
   const isContinue = /续写|接着往下写/.test(JSON.stringify(payload.messages || []))
   if (isContinue) {
     return `（mock 续写）接着上一段，故事继续往下走：${text.slice(0, 20)}……风吹过来，纸页翻了一下。`

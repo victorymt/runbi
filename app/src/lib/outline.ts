@@ -520,6 +520,45 @@ export function markNodeSynced(nodes: OutlineNode[], id: ID): OutlineNode[] {
   return next
 }
 
+/** 大纲节点覆盖的段落位置（1-based，闭区间） */
+export interface ParagraphRange {
+  from: number
+  to: number
+  /** 实际覆盖的段落数（可能少于 to-from+1，若中间有段未被任何节点覆盖） */
+  count: number
+}
+
+/**
+ * 节点覆盖了正文的第几段到第几段。
+ *
+ * 用一个按钮把「大纲条目 → 正文位置」这层关系显式呈现出来：
+ * 用户看得到 `paragraphIds` 的映射结果，才可能相信侧栏那些红点灰点的含义。
+ */
+export function paragraphRangeOf(node: OutlineNode, paragraphs: Paragraph[]): ParagraphRange | null {
+  if (!node.paragraphIds.length) return null
+  const indexOf = new Map<ID, number>()
+  paragraphs.forEach((p, i) => indexOf.set(p.id, i))
+  let from = Number.POSITIVE_INFINITY
+  let to = -1
+  let count = 0
+  for (const id of node.paragraphIds) {
+    const idx = indexOf.get(id)
+    if (idx === undefined) continue
+    count += 1
+    if (idx < from) from = idx
+    if (idx > to) to = idx
+  }
+  if (count === 0) return null
+  return { from: from + 1, to: to + 1, count }
+}
+
+/** 范围的人类可读标签：「第 3 段」「第 3–5 段」「第 3、5 段」 */
+export function rangeLabel(range: ParagraphRange): string {
+  if (range.from === range.to) return `第 ${range.from} 段`
+  if (range.count === range.to - range.from + 1) return `第 ${range.from}–${range.to} 段`
+  return `第 ${range.from}–${range.to} 段（${range.count} 处）`
+}
+
 /** 节点对应的正文段落 id 集合（所有节点） */
 export function mappedParagraphIds(nodes: OutlineNode[]): Set<ID> {
   const set = new Set<ID>()

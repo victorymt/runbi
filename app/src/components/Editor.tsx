@@ -16,6 +16,8 @@ export function Editor(): JSX.Element {
   const resultTargetId = useApp((s) => (s.run ? s.run.targetParagraphId : null))
   const contextCards = useApp((s) => s.contextCards)
   const outline = useApp((s) => s.outline)
+  const locatedRange = useApp((s) => s.locatedRange)
+  const clearLocatedRange = useApp((s) => s.clearLocatedRange)
   const backToList = useApp((s) => s.backToList)
   const renameDoc = useApp((s) => s.renameDoc)
   const openSheet = useApp((s) => s.openSheet)
@@ -116,6 +118,16 @@ export function Editor(): JSX.Element {
     { label: '撤销', icon: '↶', hint: '撤销（Ctrl+Z / ⌘Z）', enabled: canUndo, run: undo },
     { label: '重做', icon: '↷', hint: '重做（Ctrl+Shift+Z / Ctrl+Y）', enabled: canRedo, run: redo },
   ]
+
+  // 从大纲条目「看这几段」：滚到第一段并高亮，1.6 秒后自动清掉高亮。
+  // 不抢焦点（手机上激活段落会弹键盘，挡住要看的正文）。
+  useEffect(() => {
+    if (!locatedRange) return
+    const el = document.querySelector(`[data-para-index="${locatedRange.from}"]`)
+    el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    const timer = window.setTimeout(() => clearLocatedRange(), 1600)
+    return () => window.clearTimeout(timer)
+  }, [locatedRange, clearLocatedRange])
 
   const chars = useMemo(
     () => doc?.paragraphs.reduce((n, p) => n + p.text.length, 0) ?? 0,
@@ -287,6 +299,9 @@ export function Editor(): JSX.Element {
                   active={p.id === activeId}
                   inContext={ctxIds.has(p.id)}
                   outlineMark={outlineMarks.get(p.id)}
+                  located={
+                    locatedRange !== null && i + 1 >= locatedRange.from && i + 1 <= locatedRange.to
+                  }
                 />
                 {/* 结果卡就挂在被改的那一段后面，一眼能看到改的是哪段 */}
                 {resultTargetId === p.id && <ResultCard />}

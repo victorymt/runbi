@@ -3,6 +3,8 @@ import type { CSSProperties } from 'react'
 import { useApp } from '../store'
 import {
   canChangeLevel,
+  paragraphRangeOf,
+  rangeLabel,
   canReorder,
   countWithDescendants,
   isOutlineStale,
@@ -68,6 +70,7 @@ export function OutlineSheet() {
   const dismissAll = useApp((s) => s.dismissAllOutlineIssues)
   const applyIssueToNote = useApp((s) => s.applyOutlineIssueToNote)
   const isCheckStale = useApp((s) => s.isOutlineCheckStale)
+  const locateNode = useApp((s) => s.locateOutlineNode)
   /** 已写进要点的结论 id：避免连点重复追加 */
   const [appliedIssues, setAppliedIssues] = useState<string[]>([])
   /** 这批「已写入」属于哪一轮结论 */
@@ -130,6 +133,12 @@ export function OutlineSheet() {
     return map
   }, [nodes, readOnly])
   const limitsOf = (id: string) => rowLimits.get(id) ?? { drag: false, up: false, down: false }
+  // 节点 → 正文段落范围（「第 3–5 段」）。节点被删/段落被删都会变，跟着 doc 重算。
+  const rangeOf = (node: OutlineNode): { label: string } | null => {
+    if (!doc) return null
+    const range = paragraphRangeOf(node, doc.paragraphs)
+    return range ? { label: rangeLabel(range) } : null
+  }
   /** 拖拽手柄的提示：只读和「没有兄弟」是两回事，别都写成「无需排序」 */
   const dragHint = (node: OutlineNode): string => {
     if (readOnly) return '只读状态下不能调整顺序'
@@ -476,7 +485,20 @@ export function OutlineSheet() {
                         </>
                       )}
                       {deviateIds.has(node.id) && <span className="outline-tag outline-tag--deviate">跑偏</span>}
-                      <span className="outline-count">{node.paragraphIds.length} 段</span>
+                      {/* 段落范围做成一枚按钮：这是用户唯一能看见「这条大纲对应正文哪里」的地方 */}
+                      {rangeOf(node) ? (
+                        <button
+                          type="button"
+                          className="outline-range"
+                          aria-label={`跳到「${node.title}」覆盖的${rangeOf(node)!.label}`}
+                          title="跳到这几段并高亮"
+                          onClick={() => locateNode(node.id)}
+                        >
+                          {rangeOf(node)!.label}
+                        </button>
+                      ) : (
+                        <span className="outline-count">0 段</span>
+                      )}
                     </div>
                   </div>
 

@@ -1995,3 +1995,34 @@ select {
 }
 
 
+
+/* 大纲条目上的段落范围按钮：告诉用户「这条对应正文哪几段」，点一下跳过去 */
+.outline-range {
+  padding: 1px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  font: 500 9.5px/1.6 var(--mono);
+  letter-spacing: 0.04em;
+  color: var(--ink-soft);
+  cursor: pointer;
+  /* 视觉很小，热区撑到 32px 高，手机上点得中 */
+  position: relative;
+}
+
+.outline-range::after {
+  content: '';
+  position: absolute;
+  inset: -8px -6px;
+}
+
+.outline-range:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* 被定位到的段落：底色短暂点亮，1.6 秒后自动消失 */
+.para--located {
+  background: color-mix(in oklab, var(--accent) 6%, transparent);
+  transition: background 220ms ease;
+}

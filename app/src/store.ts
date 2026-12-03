@@ -41,6 +41,7 @@ import {
   isOutlineStale,
   OUTLINE_NOTE_MAX,
   outlineSignature,
+  paragraphRangeOf,
   markNodeSynced,
   moveNode,
   removeNode,
@@ -123,6 +124,8 @@ interface AppState {
   outlineCheckLoading: boolean
   /** 本轮被用户忽略的问题 id */
   outlineCheckDismissed: ID[]
+  /** 「看这几段」：从大纲条目定位到正文时的高亮范围（1-based 闭区间，临时，不落盘） */
+  locatedRange: { from: number; to: number } | null
   /** 用户手动删掉/停用的自动上下文段落 id，切换段落重建时不再加回来 */
   autoExcluded: ID[]
 
@@ -227,6 +230,10 @@ interface AppState {
   applyOutlineIssueToNote: (id: string) => boolean
   /** 检查结果相对当前大纲 / 正文是否已过期（派生） */
   isOutlineCheckStale: () => boolean
+  /** 从大纲条目跳到它覆盖的正文：滚动到第一段并高亮整段范围（不抢焦点，手机上不弹键盘） */
+  locateOutlineNode: (id: ID) => boolean
+  /** 清掉定位高亮 */
+  clearLocatedRange: () => void
 
   // ---- settings ----
   updateSettings: (patch: Partial<AiSettings>) => void
@@ -652,6 +659,7 @@ function tabRestorePatch(tab: ParkedTab) {
     outlineCheck: null,
     outlineCheckLoading: false,
     outlineCheckDismissed: [],
+    locatedRange: null,
     history: tab.history ?? emptyHistory(),
     historyMeta: null,
     run: null,
@@ -695,6 +703,7 @@ export const useApp = create<AppState>((set, get) => ({
   outlineCheck: null,
   outlineCheckLoading: false,
   outlineCheckDismissed: [],
+  locatedRange: null,
   history: emptyHistory(),
   historyMeta: null,
   run: null,
@@ -1230,6 +1239,23 @@ export const useApp = create<AppState>((set, get) => ({
     get().updateOutlineNode(node.id, { note: clipped })
     get().toast('已写进要点', 'success')
     return true
+  },
+
+  locateOutlineNode: (id) => {
+    const { outline, doc } = get()
+    const node = outline.nodes.find((n) => n.id === id)
+    if (!doc || !node) return false
+    // 只读模式也允许定位：这是纯查看，不写任何东西
+    const range = paragraphRangeOf(node, doc.paragraphs)
+    if (!range) return false
+    // 收起面板再定位：手机上大纲面板占满屏，不收起根本看不到正文
+    set({ locatedRange: { from: range.from, to: range.to }, sheet: null })
+    return true
+  },
+
+  clearLocatedRange: () => {
+    if (!get().locatedRange) return
+    set({ locatedRange: null })
   },
 
   isOutlineCheckStale: () => {

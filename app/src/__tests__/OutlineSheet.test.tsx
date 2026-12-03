@@ -462,6 +462,40 @@ describe('大纲面板（阶段二）', () => {
     expect(screen.queryByText('待同步')).toBeNull()
   })
 
+  it('条目上显示正文段落范围，点一下定位过去', async () => {
+    const user = userEvent.setup()
+    const doc = docWith(['甲段', '乙段', '丙段'])
+    seedState({ doc, activeParagraphId: doc.paragraphs[0].id, sheet: 'outline' })
+    useApp.setState({
+      outline: {
+        version: 1,
+        nodes: [
+          { id: 'n-第一章', title: '第一章', level: 1, paragraphIds: [doc.paragraphs[0].id, doc.paragraphs[1].id] },
+          { id: 'n-第二章', title: '第二章', level: 1, paragraphIds: [doc.paragraphs[2].id] },
+        ],
+        sourceSig: sourceSignature(doc.paragraphs),
+        extractedAt: Date.now(),
+        adopted: true,
+      },
+    })
+    render(<OutlineSheet />)
+
+    expect(screen.getByRole('button', { name: '跳到「第一章」覆盖的第 1–2 段' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '跳到「第二章」覆盖的第 3 段' })).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: '跳到「第一章」覆盖的第 1–2 段' }))
+    // 定位要收起面板，否则手机上根本看不到正文
+    expect(state().sheet).toBeNull()
+    expect(state().locatedRange).toEqual({ from: 1, to: 2 })
+  })
+
+  it('没有映射到段落的条目显示「0 段」而不是可点的范围', () => {
+    openPanel([node('第一章'), node('第二章')])
+    render(<OutlineSheet />)
+    expect(screen.getAllByText('0 段')).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: /跳到/ })).toBeNull()
+  })
+
   it('未写正文的条目显示「尚无正文」标记', () => {
     openPanel([node('有正文', 1, ['p1']), node('还没写', 1, [])])
     render(<OutlineSheet />)

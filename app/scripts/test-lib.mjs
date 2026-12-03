@@ -89,6 +89,8 @@ import {
   sourceSignature,
   updateNode,
   outlineToContextText,
+  paragraphRangeOf,
+  rangeLabel,
   markNodeSynced,
   paragraphOutlineMarks,
 } from '../src/lib/outline.ts'
@@ -382,6 +384,24 @@ test('context: 上下文卡和目标段落在 prompt 里', () => {
   includes(built.promptPreview, '【System】')
   includes(built.promptPreview, '【User】')
   includes(built.promptPreview, '【任务】')
+})
+
+test('outline: 节点覆盖的段落范围与标签', () => {
+  const paragraphs = [olPara('p1', '甲'), olPara('p2', '乙'), olPara('p3', '丙'), olPara('p4', '丁')]
+  // 连续一段
+  const one = { ...olNode('第一章', 1), paragraphIds: ['p2'] }
+  eq(paragraphRangeOf(one, paragraphs), { from: 2, to: 2, count: 1 })
+  eq(rangeLabel(paragraphRangeOf(one, paragraphs)), '第 2 段')
+  // 连续多段
+  const span = { ...olNode('第二章', 1), paragraphIds: ['p2', 'p3', 'p4'] }
+  eq(rangeLabel(paragraphRangeOf(span, paragraphs)), '第 2–4 段')
+  // 不连续：count 少于 to-from+1，标签要说明「几处」
+  const scattered = { ...olNode('第三章', 1), paragraphIds: ['p1', 'p3'] }
+  eq(paragraphRangeOf(scattered, paragraphs), { from: 1, to: 3, count: 2 })
+  eq(rangeLabel(paragraphRangeOf(scattered, paragraphs)), '第 1–3 段（2 处）')
+  // 段落已被删：映射里只剩失效 id，视为没有范围
+  eq(paragraphRangeOf({ ...olNode('第四章', 1), paragraphIds: ['gone'] }, paragraphs), null)
+  eq(paragraphRangeOf({ ...olNode('第五章', 1), paragraphIds: [] }, paragraphs), null)
 })
 
 test('outline: 注入文本带层级编号，可按最大层截断', () => {
