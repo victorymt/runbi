@@ -2076,6 +2076,27 @@ const MUTATIONS = [
     replace: '      <div className="outline-bar-scroll">',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineBar.test.tsx'] },
   },
+  {
+    name: '大纲条可见时根节点要带 app--bar（CSS 高度靠它）',
+    file: 'src/components/Editor.tsx',
+    search: "  const appClass = outlineBar.visible\n    ? `app app--bar${outlineBar.open ? '' : ' app--bar-collapsed'}`\n    : 'app'",
+    replace: "  const appClass = outlineBar.visible ? 'app app--bar' : 'app'",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
+  },
+  {
+    name: '大纲条收起时根节点要带 app--bar-collapsed',
+    file: 'src/components/Editor.tsx',
+    search: "    ? `app app--bar${outlineBar.open ? '' : ' app--bar-collapsed'}`",
+    replace: '    ? `app app--bar`',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
+  },
+  {
+    name: '不可见时不能带 app--bar（否则正文多留一块空白）',
+    file: 'src/components/Editor.tsx',
+    search: "  const appClass = outlineBar.visible\n    ? `app app--bar${outlineBar.open ? '' : ' app--bar-collapsed'}`\n    : 'app'",
+    replace: "  const appClass = outlineBar.open ? `app app--bar` : 'app'",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
+  },
 ]
 
 /** 备份：路径 -> 原始内容，异常退出时用它恢复 */

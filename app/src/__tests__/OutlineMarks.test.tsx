@@ -107,6 +107,28 @@ describe('正文的大纲标注', () => {
     expect(document.querySelector('[data-para-index="3"]')?.classList.contains('para--located')).toBe(false)
   })
 
+  it('根节点给大纲条加对应的类（CSS 高度靠它，拼错就会塌成 0 高）', () => {
+    seed(['甲', '乙', '丙'], (ids) => [node('o1', '第一章', [ids[0]])])
+    const { rerender } = render(<Editor />)
+    const appClass = () => document.querySelector('.app')?.className ?? ''
+    expect(appClass()).toContain('app--bar')
+    expect(appClass()).not.toContain('app--bar-collapsed')
+
+    act(() => useApp.setState({ outlineBarOpen: false }))
+    rerender(<Editor />)
+    expect(appClass()).toContain('app--bar-collapsed')
+
+    // 草稿态没有条，两个类都不该出现（否则正文底部多留一块空白）
+    act(() =>
+      useApp.setState({
+        outlineBarOpen: true,
+        outline: { ...state().outline, adopted: false },
+      }),
+    )
+    rerender(<Editor />)
+    expect(appClass()).not.toContain('app--bar')
+  })
+
   it('标记是派生的：点「已同步」后段落标记消失', () => {
     seed(['甲'], (ids) => [node('o1', '第一章', [ids[0]], 5000)])
     const { rerender } = render(<Editor />)
