@@ -2080,7 +2080,7 @@ const MUTATIONS = [
     name: '大纲条可见时根节点要带 app--bar（CSS 高度靠它）',
     file: 'src/components/Editor.tsx',
     search: "  const appClass = outlineBar.visible\n    ? `app app--bar${outlineBar.open ? '' : ' app--bar-collapsed'}`\n    : 'app'",
-    replace: "  const appClass = outlineBar.visible ? 'app app--bar' : 'app'",
+    replace: "  const appClass = 'app'",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
   },
   {
@@ -2091,10 +2091,12 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
   },
   {
-    name: '不可见时不能带 app--bar（否则正文多留一块空白）',
+    // 与上一条区分：这条只去掉 visible 判断、保留 collapsed 分支，
+    // 这样「草稿态两者都不含」那半段断言才有独立的保护（否则两个变异行为等价）
+    name: '不可见时不能带 app--bar（草稿态不留白）',
     file: 'src/components/Editor.tsx',
     search: "  const appClass = outlineBar.visible\n    ? `app app--bar${outlineBar.open ? '' : ' app--bar-collapsed'}`\n    : 'app'",
-    replace: "  const appClass = outlineBar.open ? `app app--bar` : 'app'",
+    replace: "  const appClass = `app app--bar${outlineBar.open ? '' : ' app--bar-collapsed'}`",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
   },
 ]
