@@ -2013,7 +2013,9 @@ select {
 .outline-range::after {
   content: '';
   position: absolute;
-  inset: -8px -6px;
+  /* 只向下扩：.outline-meta 的 margin-top 只有 5px，向上扩会压到标题下沿，
+     点标题就进不了行内编辑（.outline-sync 踩过同一个坑） */
+  inset: 0 -6px -12px;
 }
 
 .outline-range:hover:not(:disabled) {
@@ -2021,8 +2023,9 @@ select {
   color: var(--accent);
 }
 
-/* 被定位到的段落：底色短暂点亮，1.6 秒后自动消失 */
-.para--located {
+/* 被定位到的段落：底色短暂点亮，1.6 秒后自动消失。
+   排除当前编辑段：它本来就有 var(--tint) 底色，覆盖掉会在 1.6 秒后闪一下变回来 */
+.para--located:not(.para--active) {
   background: color-mix(in oklab, var(--accent) 6%, transparent);
   transition: background 220ms ease;
 }

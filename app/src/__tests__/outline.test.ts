@@ -832,6 +832,28 @@ describe('大纲 store（阶段一）', () => {
     fetchSpy.mockRestore()
   })
 
+  it('定位高亮不会跨「离开正文」残留', async () => {
+    const a = docWith(['甲段', '乙段'], '文档 A')
+    await saveDoc(a)
+    seedState({ settings: { ...DEFAULT_SETTINGS, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' } })
+    await state().openDoc(a.id)
+    seedOutline(a, [node('第一章', 1, [a.paragraphs[0].id])])
+
+    // 正常定位
+    expect(state().locateOutlineNode('n-第一章')).toBe(true)
+    expect(state().locatedRange).toEqual({ from: 1, to: 1 })
+
+    // 回列表：Editor 会卸载、定时器被取消，必须在这里清掉，否则下次打开会莫名自动滚
+    state().backToList()
+    expect(state().locatedRange).toBeNull()
+
+    // 再次打开同一篇（走「已打开」分支）也不该带出旧值
+    await state().openDoc(a.id)
+    useApp.setState({ locatedRange: { from: 1, to: 2 } })
+    await state().openDoc(a.id)
+    expect(state().locatedRange).toBeNull()
+  })
+
   it('只读模式下拖拽不生效', () => {
     const doc = docWith(['甲'])
     seedState({ doc, activeParagraphId: doc.paragraphs[0].id, readOnly: true })

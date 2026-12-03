@@ -1981,7 +1981,7 @@ const MUTATIONS = [
   {
     name: '条目显示可点的段落范围（不是「N 段」）',
     file: 'src/components/OutlineSheet.tsx',
-    search: '                      {rangeOf(node) ? (',
+    search: '                      {rangeLabels.has(node.id) ? (',
     replace: '                      {false ? (',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
   },
@@ -1991,6 +1991,27 @@ const MUTATIONS = [
     search: "        located ? ' para--located' : ''",
     replace: "        false ? ' para--located' : ''",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
+  },
+  {
+    name: '提示词要求父级覆盖子级段落',
+    file: 'src/lib/outline-extract.ts',
+    search: "    '- 父级必须覆盖它下面所有子级的段落（父级与子级允许重叠），子级只覆盖自己那几段。',",
+    replace: '    // 变异：不声明父级映射约定',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '回列表要清掉定位高亮',
+    file: 'src/store.ts',
+    search: '    set({ listOpen: true, sheet: null, run: null, locatedRange: null })',
+    replace: '    set({ listOpen: true, sheet: null, run: null })',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
+  },
+  {
+    name: '再次打开同一篇要清掉定位高亮',
+    file: 'src/store.ts',
+    search: '      set({ listOpen: false, sheet: null, locatedRange: null })',
+    replace: '      set({ listOpen: false, sheet: null })',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
 ]
 

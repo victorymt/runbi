@@ -34,18 +34,23 @@ function extractTarget(messages) {
 }
 
 /**
- * 大纲提取：识别到「结构化大纲」提示词时返回 JSON 节点数组。
+ * 大纲提取：system 里出现 "nodes" 输出契约时返回 JSON 节点数组（按输入段落造两层结构）。
  * 段落序号直接从【第 N 段】标签里读，按每 2 段一组做平铺一级大纲 ——
  * 够用于端到端验证「提取 → 面板 → 注入」，不需要真模型。
  */
 function buildOutlineReply(payload) {
   const user = (payload.messages || []).find((m) => m.role === 'user')?.content || ''
   // 放宽空白：提示词侧若改成【第1段】/ 多空格，这里不会静默退化成空大纲
-  const paras = [...user.matchAll(/【第\s*(\d+)\s*段】([^]*?)(?=\n\n【第|$)/g)].map((m) => ({
+  // 分隔符与 outline-extract.ts 的 join('\\n\\n') 耦合：改成单换行会让前瞻永不命中，
+  // 第一段把后面全部吞掉，退化成「整篇一个大纲条目」，且没有任何报错
+  const paras = [...user.matchAll(/【第\s*(\d+)\s*段】([\s\S]*?)(?=\n\n【第|$)/g)].map((m) => ({
     no: Number(m[1]),
     text: m[2].trim(),
   }))
   if (!paras.length) return JSON.stringify({ nodes: [] })
+  if (paras.length === 1 && /【第\s*\d+\s*段】/.test(paras[0].text)) {
+    console.warn('[mock] 段落之间没有空行分隔，大纲会退化成 1 条')
+  }
 
   // mock 不真懂内容，但也不能返回「第 1 部分（第 1–2 段）」这种空标题 ——
   // 那会让手机端联调时误以为「提取就是这么简略」。这里拿每段开头几个字当标题，
@@ -113,8 +118,11 @@ function buildReply(payload) {
   // 分派按**输出契约**而不是提示词散文：提示词改写过一次，写死「结构化大纲」就让 mock
   // 静默掉进通用分支、返回一句普通话，前端报「模型没有返回可解析的…」而看不出是 mock 的锅。
   // 契约里出现 "issues" 就是语义检查，出现 "nodes" 就是大纲提取。
-  if (/"issues"\s*:/.test(sys) || /对照大纲/.test(sys)) return buildCheckReply(payload)
-  if (/"nodes"\s*:/.test(sys) || /大纲/.test(sys)) return buildOutlineReply(payload)
+  if (/"issues"\s*:/.test(sys)) return buildCheckReply(payload)
+  if (/"nodes"\s*:/.test(sys)) return buildOutlineReply(payload)
+  // 契约没命中就明说，别用 /大纲/ 兜底：用户自定义 systemPrompt 里只要出现「大纲」
+  // 就会被劫持成大纲回复，也会把「提示词把 nodes 字段改了」这种漂移悄悄盖住
+  if (/大纲/.test(sys)) console.warn('[mock] 提示词提到大纲，但输出契约里没有 "nodes" / "issues"，按普通对话处理')
   const isContinue = /续写|接着往下写/.test(JSON.stringify(payload.messages || []))
   if (isContinue) {
     return `（mock 续写）接着上一段，故事继续往下走：${text.slice(0, 20)}……风吹过来，纸页翻了一下。`

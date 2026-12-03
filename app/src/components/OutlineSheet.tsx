@@ -134,11 +134,18 @@ export function OutlineSheet() {
   }, [nodes, readOnly])
   const limitsOf = (id: string) => rowLimits.get(id) ?? { drag: false, up: false, down: false }
   // 节点 → 正文段落范围（「第 3–5 段」）。节点被删/段落被删都会变，跟着 doc 重算。
-  const rangeOf = (node: OutlineNode): { label: string } | null => {
-    if (!doc) return null
-    const range = paragraphRangeOf(node, doc.paragraphs)
-    return range ? { label: rangeLabel(range) } : null
-  }
+  // 与 rowLimits 同一处理：本组件订阅整个 doc、正文每敲一个字都会重渲染，
+  // 而 paragraphRangeOf 每次调用都要重建一遍段落索引（O(段数)）。放渲染里会被
+  // 调「节点数 × 3」次，退化成 O(节点数 × 段数)。
+  const rangeLabels = useMemo(() => {
+    const map = new Map<string, string>()
+    if (!doc) return map
+    for (const node of nodes) {
+      const range = paragraphRangeOf(node, doc.paragraphs)
+      if (range) map.set(node.id, rangeLabel(range))
+    }
+    return map
+  }, [nodes, doc])
   /** 拖拽手柄的提示：只读和「没有兄弟」是两回事，别都写成「无需排序」 */
   const dragHint = (node: OutlineNode): string => {
     if (readOnly) return '只读状态下不能调整顺序'
@@ -486,15 +493,15 @@ export function OutlineSheet() {
                       )}
                       {deviateIds.has(node.id) && <span className="outline-tag outline-tag--deviate">跑偏</span>}
                       {/* 段落范围做成一枚按钮：这是用户唯一能看见「这条大纲对应正文哪里」的地方 */}
-                      {rangeOf(node) ? (
+                      {rangeLabels.has(node.id) ? (
                         <button
                           type="button"
                           className="outline-range"
-                          aria-label={`跳到「${node.title}」覆盖的${rangeOf(node)!.label}`}
+                          aria-label={`跳到「${node.title}」覆盖的${rangeLabels.get(node.id)}`}
                           title="跳到这几段并高亮"
                           onClick={() => locateNode(node.id)}
                         >
-                          {rangeOf(node)!.label}
+                          {rangeLabels.get(node.id)}
                         </button>
                       ) : (
                         <span className="outline-count">0 段</span>

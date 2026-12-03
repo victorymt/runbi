@@ -749,7 +749,10 @@ export const useApp = create<AppState>((set, get) => ({
     const state = get()
     // 已经打开：直接切过去（也包括当前激活的那一篇）
     if (state.doc?.id === id) {
-      set({ listOpen: false, sheet: null })
+      // 顺带清掉上次的定位高亮：它由 Editor 里的定时器负责清，
+      // 若用户在 1.6 秒内回过列表，Editor 卸载时定时器被取消，值会一直留着，
+      // 再打开这篇就会「没人要求地自动滚一下」
+      set({ listOpen: false, sheet: null, locatedRange: null })
       persistTabsSnapshot()
       return
     }
@@ -825,6 +828,10 @@ export const useApp = create<AppState>((set, get) => ({
       historyMeta: null,
       run: null,
       sheet: null,
+      // 关掉最后一个标签也是「离开正文」：定位高亮不能留到下次打开
+      locatedRange: null,
+      outlineCheck: null,
+      outlineCheckDismissed: [],
       listOpen: true,
     })
     persistTabsSnapshot()
@@ -835,7 +842,9 @@ export const useApp = create<AppState>((set, get) => ({
     // 回列表后 Editor 会卸载，但 SSE 不会自己停：不中断的话请求会在后台继续读流、
     // 白烧 token，用户还看不到任何进度
     stopStream()
-    set({ listOpen: true, sheet: null, run: null })
+    // locatedRange 由 Editor 的定时器清；Editor 马上要卸载，定时器会被取消，
+    // 所以在这里一并清掉，否则下次打开同一篇会莫名其妙自动滚一次
+    set({ listOpen: true, sheet: null, run: null, locatedRange: null })
     persistTabsSnapshot()
   },
 
