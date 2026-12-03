@@ -2061,8 +2061,10 @@ body:has(.app--bar-collapsed) {
   right: 0;
   bottom: calc(var(--dock-h) + var(--safe-b));
   z-index: 19;
-  /* 高度只有一个来源：正文留白、toast 偏移也都读 --outline-bar-h */
-  height: var(--outline-bar-h);
+  /* 高度只有一个来源：正文留白、toast 偏移也都读 --outline-bar-h。
+     max() 兜底：变量只有被祖先的 body:has(.app--bar) 覆盖才有值，若 :has 不被支持
+     或 .app--bar 类没加上，它会停在 0px —— 条会塌成一条线、条目溢出到 dock 上。 */
+  height: max(var(--outline-bar-h), 30px);
   border-top: 1px solid var(--line);
   background: var(--paper);
 }
