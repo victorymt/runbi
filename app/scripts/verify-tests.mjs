@@ -2007,6 +2007,13 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
   {
+    name: '关掉最后一个标签要清掉定位高亮',
+    file: 'src/store.ts',
+    search: '      // 关掉最后一个标签也是「离开正文」：定位高亮不能留到下次打开\n      locatedRange: null,',
+    replace: '      // 变异：保留定位高亮',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
+  },
+  {
     name: '再次打开同一篇要清掉定位高亮',
     file: 'src/store.ts',
     search: '      set({ listOpen: false, sheet: null, locatedRange: null })',

@@ -34,9 +34,10 @@ function extractTarget(messages) {
 }
 
 /**
- * 大纲提取：system 里出现 "nodes" 输出契约时返回 JSON 节点数组（按输入段落造两层结构）。
- * 段落序号直接从【第 N 段】标签里读，按每 2 段一组做平铺一级大纲 ——
- * 够用于端到端验证「提取 → 面板 → 注入」，不需要真模型。
+ * 大纲提取：system 里出现 "nodes" 输出契约时返回 JSON 节点数组。
+ * 按输入段落造两层结构：每 4 段一章、章内每 2 段一节，章覆盖其下所有节的段落。
+ * 段落序号直接从【第 N 段】标签里读，标题取对应段落开头几个字。
+ * 够用于端到端验证「提取 → 面板 → 定位 → 注入」，不需要真模型。
  */
 function buildOutlineReply(payload) {
   const user = (payload.messages || []).find((m) => m.role === 'user')?.content || ''

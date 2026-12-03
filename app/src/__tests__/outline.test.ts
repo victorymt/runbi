@@ -852,6 +852,11 @@ describe('大纲 store（阶段一）', () => {
     useApp.setState({ locatedRange: { from: 1, to: 2 } })
     await state().openDoc(a.id)
     expect(state().locatedRange).toBeNull()
+
+    // 关掉最后一个标签也是离开正文，同样要清
+    useApp.setState({ locatedRange: { from: 1, to: 2 } })
+    state().closeTab(a.id)
+    expect(state().locatedRange).toBeNull()
   })
 
   it('只读模式下拖拽不生效', () => {

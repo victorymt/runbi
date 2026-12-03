@@ -3049,8 +3049,6 @@ test('outline-extract: 主动取消与超时的提示不同', async () => {
   }
 })
 
-// ---------------- 语义偏离检查 ----------------
-
 test('outline-extract: 提示词要求父级覆盖子级段落（否则章节映射为空、无法定位）', () => {
   const paragraphs = [olPara('p1', '甲'), olPara('p2', '乙')]
   const [system] = buildOutlineMessages(paragraphs)
@@ -3061,6 +3059,8 @@ test('outline-extract: 提示词要求父级覆盖子级段落（否则章节映
   includes(system.content, '同一层的条目之间不重叠')
   includes(system.content, '父级则重复列出子级的段落')
 })
+
+// ---------------- 语义偏离检查 ----------------
 
 test('outline-check: 提示词带条目编号与正文段号，并声明检查规则', () => {
   const nodes = [olNode('第一章 清晨', 1), olNode('豆浆摊', 2), olNode('第二章 归途', 1)]

@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react'
 import { useApp } from '../store'
 import {
   canChangeLevel,
+  paragraphIndex,
   paragraphRangeOf,
   rangeLabel,
   canReorder,
@@ -134,14 +135,15 @@ export function OutlineSheet() {
   }, [nodes, readOnly])
   const limitsOf = (id: string) => rowLimits.get(id) ?? { drag: false, up: false, down: false }
   // 节点 → 正文段落范围（「第 3–5 段」）。节点被删/段落被删都会变，跟着 doc 重算。
-  // 与 rowLimits 同一处理：本组件订阅整个 doc、正文每敲一个字都会重渲染，
-  // 而 paragraphRangeOf 每次调用都要重建一遍段落索引（O(段数)）。放渲染里会被
-  // 调「节点数 × 3」次，退化成 O(节点数 × 段数)。
+  // 与 rowLimits 同一处理：本组件订阅整个 doc，正文每敲一个字都会重渲染。
+  // 段落索引只建一次再按节点查表，整块是 O(段数 + 节点数)；若每个节点各自重建索引，
+  // 就会退化成 O(节点数 × 段数)。
   const rangeLabels = useMemo(() => {
     const map = new Map<string, string>()
     if (!doc) return map
+    const index = paragraphIndex(doc.paragraphs)
     for (const node of nodes) {
-      const range = paragraphRangeOf(node, doc.paragraphs)
+      const range = paragraphRangeOf(node, doc.paragraphs, index)
       if (range) map.set(node.id, rangeLabel(range))
     }
     return map
