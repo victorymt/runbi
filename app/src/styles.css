@@ -25,9 +25,11 @@
   /* 编辑稿不用圆角：组件统一 border-radius: 0 */
   /* 两行 dock 的实际高度：main 58 + sub 45 + padding ≈ 111 */
   --dock-h: 112px;
-  /* 大纲条占的高度：正文底部留白、toast 上移都读它。
-     0 是默认（没采纳大纲 / 面板打开时不留白），由 body:has(.app--bar) 覆盖 */
+  /* 大纲条占的高度：正文底部留白、toast 上移都读 --outline-bar-h。
+     两种形态的实际数字只在这里定义一次，下面四条规则只是按状态把它指过去 */
   --outline-bar-h: 0px;
+  --outline-bar-open-h: 42px;
+  --outline-bar-collapsed-h: 30px;
   --tap: 44px;
   --tab-h: 40px;
   --tab-hot-outset: max(0px, calc((var(--tap) - var(--tab-h)) / 2));
@@ -101,16 +103,24 @@ select {
   overflow: hidden;
 }
 
-/* 大纲条可见时把高度告诉整个页面：挂在 body 上的原因是 toast 栈是 .app 的兄弟节点，
-   挂在 .app 上它读不到。用 :has 而不是让两个组件各写一份数字，避免高度两处漂移
-   （本项目已在用 color-mix()，浏览器版本要求相当，:has 不是额外门槛）。
-   收起态的规则放后面：元素同时带两个类时后者胜出。 */
+/* 大纲条的高度：主来源挂在 .app 的类上（条、正文留白、scroll-margin 都在 .app 内，
+   不依赖 :has 是否被支持）。收起态放后面，元素同时带两个类时后者胜出。 */
+.app--bar {
+  --outline-bar-h: var(--outline-bar-open-h);
+}
+
+.app--bar-collapsed {
+  --outline-bar-h: var(--outline-bar-collapsed-h);
+}
+
+/* toast 栈是 .app 的兄弟节点，读不到 .app 上的变量，所以再给 body 挂一份。
+   这一份只为 toast 让位：即使 :has 不被支持，也只是 toast 压住条，不会让正文被盖住 */
 body:has(.app--bar) {
-  --outline-bar-h: 42px;
+  --outline-bar-h: var(--outline-bar-open-h);
 }
 
 body:has(.app--bar-collapsed) {
-  --outline-bar-h: 30px;
+  --outline-bar-h: var(--outline-bar-collapsed-h);
 }
 
 .topbar {
@@ -2061,10 +2071,8 @@ body:has(.app--bar-collapsed) {
   right: 0;
   bottom: calc(var(--dock-h) + var(--safe-b));
   z-index: 19;
-  /* 高度只有一个来源：正文留白、toast 偏移也都读 --outline-bar-h。
-     max() 兜底：变量只有被祖先的 body:has(.app--bar) 覆盖才有值，若 :has 不被支持
-     或 .app--bar 类没加上，它会停在 0px —— 条会塌成一条线、条目溢出到 dock 上。 */
-  height: max(var(--outline-bar-h), 30px);
+  /* 高度、正文留白、toast 偏移读的都是同一份 --outline-bar-h，不会各写一个数字 */
+  height: var(--outline-bar-h);
   border-top: 1px solid var(--line);
   background: var(--paper);
 }
