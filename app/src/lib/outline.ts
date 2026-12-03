@@ -528,18 +528,19 @@ export interface ParagraphRange {
   count: number
 }
 
-/**
- * 节点覆盖了正文的第几段到第几段。
- *
- * 用一个按钮把「大纲条目 → 正文位置」这层关系显式呈现出来：
- * 用户看得到 `paragraphIds` 的映射结果，才可能相信侧栏那些红点灰点的含义。
- */
 /** 段落 id → 下标。批量算多个节点时先建一次传进来，避免每个节点重建一遍（O(节点数 × 段数)） */
 export function paragraphIndex(paragraphs: Paragraph[]): Map<ID, number> {
   const index = new Map<ID, number>()
   paragraphs.forEach((p, i) => index.set(p.id, i))
   return index
 }
+
+/**
+ * 节点覆盖了正文的第几段到第几段。
+ *
+ * 用一个按钮把「大纲条目 → 正文位置」这层关系显式呈现出来：
+ * 用户看得到 `paragraphIds` 的映射结果，才可能相信侧栏那些红点灰点的含义。
+ */
 
 export function paragraphRangeOf(
   node: OutlineNode,
