@@ -387,8 +387,10 @@ body:has(.app--bar-collapsed) {
 }
 
 .para--ctx {
-  /* 上下文只用段首的 mono 标签提示，不再铺底色：铺底色会让段落重新变成一张卡片 */
-  background: transparent;
+  /* 上下文只用段首的 mono 标签提示，不铺自己的底色：铺底色会让段落重新变成一张卡片。
+     注意这里不再声明 background: transparent —— 段落带（.para--section）是「结构」维度的
+     常驻底色，比本条优先级高；写一条注定被覆盖的透明声明只会让人误以为上下文段不带带子。
+     上下文段落在当前条目里时，本来也应该跟着带子走，否则带子中间会破一个洞。 */
 }
 
 .para-head {

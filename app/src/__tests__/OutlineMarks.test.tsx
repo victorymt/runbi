@@ -125,6 +125,28 @@ describe('正文的大纲标注', () => {
     expect(sectionIndexes()).toEqual(['3', '4'])
   })
 
+  it('上下文段落也带段落带（否则带子中间会破一个洞）', () => {
+    seed(['甲', '乙'], (ids) => [node('o1', '第一章', [ids[0], ids[1]])])
+    const doc = state().doc!
+    useApp.setState({
+      contextCards: [
+        {
+          id: 'c1',
+          kind: 'paragraphs',
+          label: '上下文',
+          source: 'user',
+          enabled: true,
+          paragraphIds: [doc.paragraphs[0].id],
+        },
+      ],
+    })
+    render(<Editor />)
+    const first = document.querySelector('[data-para-index="1"]')
+    // 两个维度互不排斥：上下文是「进了提示词」，段落带是「属于这一节」
+    expect(first?.classList.contains('para--ctx')).toBe(true)
+    expect(first?.classList.contains('para--section')).toBe(true)
+  })
+
   it('草稿态没有段落带（标记只在采纳后出现）', () => {
     seed(['甲', '乙'], (ids) => [node('o1', '第一章', [ids[0]])], false)
     render(<Editor />)

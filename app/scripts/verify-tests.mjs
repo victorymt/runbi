@@ -2114,6 +2114,13 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
   },
   {
+    name: '上下文段落同样要带段落带（两维度不互斥）',
+    file: 'src/components/ParagraphBlock.tsx',
+    search: "        inSection ? ' para--section' : ''",
+    replace: "        inSection && !inContext ? ' para--section' : ''",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
+  },
+  {
     name: '草稿态不铺段落带',
     file: 'src/components/Editor.tsx',
     search: "    if (!nodes.length || !outline.adopted) return new Set<string>()",
