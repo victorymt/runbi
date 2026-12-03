@@ -541,7 +541,6 @@ export function paragraphIndex(paragraphs: Paragraph[]): Map<ID, number> {
  * 用一个按钮把「大纲条目 → 正文位置」这层关系显式呈现出来：
  * 用户看得到 `paragraphIds` 的映射结果，才可能相信侧栏那些红点灰点的含义。
  */
-
 export function paragraphRangeOf(
   node: OutlineNode,
   paragraphs: Paragraph[],
