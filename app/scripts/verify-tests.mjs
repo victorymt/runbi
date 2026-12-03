@@ -2020,6 +2020,55 @@ const MUTATIONS = [
     replace: '      set({ listOpen: false, sheet: null })',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
+  {
+    name: '大纲条：草稿态不显示',
+    file: 'src/components/OutlineBar.tsx',
+    search: '  const visible = Boolean(doc && outline.nodes.length && outline.adopted && sheet === null)',
+    replace: '  const visible = Boolean(doc && outline.nodes.length && sheet === null)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineBar.test.tsx'] },
+  },
+  {
+    name: '大纲条：面板打开时不显示（会被盖住）',
+    file: 'src/components/OutlineBar.tsx',
+    search: '  const visible = Boolean(doc && outline.nodes.length && outline.adopted && sheet === null)',
+    replace: '  const visible = Boolean(doc && outline.nodes.length && outline.adopted)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineBar.test.tsx'] },
+  },
+  {
+    name: '大纲条：当前条目取层级最深的一个',
+    file: 'src/lib/outline.ts',
+    search: '    if (!best || node.level > best.level) best = node',
+    replace: '    if (!best) best = node',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineBar.test.tsx'] },
+  },
+  {
+    name: '大纲条：点条目会定位并高亮对应段落',
+    file: 'src/components/OutlineBar.tsx',
+    search: '              onClick={() => locateNode(node.id)}',
+    replace: '              onClick={() => undefined}',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineBar.test.tsx'] },
+  },
+  {
+    name: '大纲条：「编辑」能打开面板',
+    file: 'src/components/OutlineBar.tsx',
+    search: "          onClick={() => openSheet('outline')}",
+    replace: '          onClick={() => undefined}',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineBar.test.tsx'] },
+  },
+  {
+    name: '大纲条：收起后不渲染条目',
+    file: 'src/components/OutlineBar.tsx',
+    search: '  if (!open) {',
+    replace: '  if (false) {',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineBar.test.tsx'] },
+  },
+  {
+    name: '大纲条：按钮不能放进会横向滚动的条目区',
+    file: 'src/components/OutlineBar.tsx',
+    search: '      <div className="outline-bar-actions">',
+    replace: '      <div className="outline-bar-scroll">',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineBar.test.tsx'] },
+  },
 ]
 
 /** 备份：路径 -> 原始内容，异常退出时用它恢复 */

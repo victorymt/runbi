@@ -7,6 +7,7 @@ import { useApp } from '../store'
 import { ParagraphBlock } from './ParagraphBlock'
 import { ResultCard } from './ResultCard'
 import { Dock } from './Dock'
+import { OutlineBar, useOutlineBar } from './OutlineBar'
 import { TabBar } from './TabBar'
 
 export function Editor(): JSX.Element {
@@ -17,6 +18,7 @@ export function Editor(): JSX.Element {
   const contextCards = useApp((s) => s.contextCards)
   const outline = useApp((s) => s.outline)
   const locatedRange = useApp((s) => s.locatedRange)
+  const outlineBar = useOutlineBar()
   const clearLocatedRange = useApp((s) => s.clearLocatedRange)
   const backToList = useApp((s) => s.backToList)
   const renameDoc = useApp((s) => s.renameDoc)
@@ -155,8 +157,14 @@ export function Editor(): JSX.Element {
 
   if (!doc) return <div className="app" />
 
+  // 大纲条是绝对定位在 dock 之上的：正文底部要按它的实际高度补留白，
+  // 否则最后一段会被它盖住（.app--bar / --bar-collapsed 只负责把高度告诉 CSS）
+  const appClass = outlineBar.visible
+    ? `app app--bar${outlineBar.open ? '' : ' app--bar-collapsed'}`
+    : 'app'
+
   return (
-    <div className="app">
+    <div className={appClass}>
       <header className="topbar">
         <button className="icon-btn" type="button" aria-label="返回文档列表" onClick={backToList}>
           ←
@@ -311,6 +319,8 @@ export function Editor(): JSX.Element {
         </div>
       </div>
 
+      {/* 大纲条放在正文与动作条之间：手机上这是唯一能「边看正文边看结构」的位置 */}
+      <OutlineBar />
       <Dock />
     </div>
   )

@@ -25,6 +25,9 @@
   /* 编辑稿不用圆角：组件统一 border-radius: 0 */
   /* 两行 dock 的实际高度：main 58 + sub 45 + padding ≈ 111 */
   --dock-h: 112px;
+  /* 大纲条占的高度：正文底部要按它留白，否则最后一段被盖住。
+     0 是默认（没采纳大纲 / 面板打开时不留白），由 .app--bar / --bar-collapsed 覆盖 */
+  --outline-bar-h: 0px;
   --tap: 44px;
   --tab-h: 40px;
   --tab-hot-outset: max(0px, calc((var(--tap) - var(--tab-h)) / 2));
@@ -91,9 +94,20 @@ select {
 
 .app {
   height: 100%;
+  /* dock 与大纲条都是 absolute bottom:0，需要一个定位祖先兜住（.app 正好铺满视口） */
+  position: relative;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+/* 大纲条可见时把高度告诉布局（正文底部留白靠它） */
+.app--bar {
+  --outline-bar-h: 42px;
+}
+
+.app--bar-collapsed {
+  --outline-bar-h: 30px;
 }
 
 .topbar {
@@ -286,7 +300,7 @@ select {
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 8px 0 calc(var(--dock-h) + var(--safe-b) + 24px);
+  padding: 8px 0 calc(var(--dock-h) + var(--safe-b) + var(--outline-bar-h) + 24px);
 }
 
 .editor-inner {
@@ -336,7 +350,7 @@ select {
   padding: 14px 0 14px 0;
   border-bottom: 1px solid var(--line);
   transition: background 0.15s;
-  scroll-margin-bottom: calc(var(--dock-h) + 80px);
+  scroll-margin-bottom: calc(var(--dock-h) + var(--outline-bar-h) + 80px);
 }
 
 .para::before {
@@ -2028,4 +2042,133 @@ select {
 .para--located:not(.para--active) {
   background: color-mix(in oklab, var(--accent) 6%, transparent);
   transition: background 220ms ease;
+}
+
+/* ============================================================
+   正文下方的大纲条（手机上看正文时同时看结构）
+   ============================================================ */
+
+.outline-bar {
+  display: flex;
+  align-items: center;
+  /* 浮在 dock 之上（dock 是 absolute bottom:0 的两行动作条），不参与 flex 占位 */
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--dock-h) + var(--safe-b));
+  z-index: 19;
+  height: 42px;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+
+/* 只让条目区滚动；右侧「编辑 / 收起」固定在条上，不跟着滚走 */
+.outline-bar-scroll {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.outline-bar-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.outline-bar-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px 0 4px;
+  /* 与条目区之间一道渐隐，提示「左边还能滑」 */
+  background: linear-gradient(to right, transparent, var(--paper) 12px);
+}
+
+.outline-chip {
+  flex: none;
+  max-width: 52vw;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  font: 400 12px/1.5 var(--serif);
+  color: var(--ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+/* 二级条目更小更淡：同一行里靠字号区分层级，比缩进省地方 */
+.outline-chip[data-level='2'] {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.outline-chip[data-level='3'] {
+  font-size: 10.5px;
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+/* 当前光标所在的条目：实心，一眼知道「我在写哪一节」 */
+.outline-chip--current {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.outline-chip--current[data-level='2'],
+.outline-chip--current[data-level='3'] {
+  color: var(--paper);
+  opacity: 1;
+}
+
+.outline-bar-edit,
+.outline-bar-collapse,
+.outline-bar-toggle {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  font: 500 11px/1.5 var(--mono);
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.outline-bar-edit {
+  height: 26px;
+  padding: 0 10px;
+}
+
+.outline-bar-collapse {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  font-size: 10px;
+}
+
+.outline-bar--collapsed {
+  height: 30px;
+  padding: 0 10px 0 0;
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.outline-bar-toggle {
+  height: 22px;
+  padding: 0 10px;
+  font-size: 10.5px;
+  gap: 4px;
 }

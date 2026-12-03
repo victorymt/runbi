@@ -569,6 +569,20 @@ export function rangeLabel(range: ParagraphRange): string {
   return `第 ${range.from}–${range.to} 段（${range.count} 处）`
 }
 
+/**
+ * 某个段落属于哪个大纲条目。一段可能被多个节点覆盖（父级覆盖子级），取**层级最深**的那个：
+ * 用户在看「第 3 段」时想知道的是「它写在第二节里」，不是「它属于第一章」。
+ */
+export function nodeForParagraph(nodes: OutlineNode[], paragraphId: ID | null): OutlineNode | null {
+  if (!paragraphId) return null
+  let best: OutlineNode | null = null
+  for (const node of nodes) {
+    if (!node.paragraphIds.includes(paragraphId)) continue
+    if (!best || node.level > best.level) best = node
+  }
+  return best
+}
+
 /** 节点对应的正文段落 id 集合（所有节点） */
 export function mappedParagraphIds(nodes: OutlineNode[]): Set<ID> {
   const set = new Set<ID>()

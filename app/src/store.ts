@@ -126,6 +126,12 @@ interface AppState {
   outlineCheckDismissed: ID[]
   /** 「看这几段」：从大纲条目定位到正文时的高亮范围（1-based 闭区间，临时，不落盘） */
   locatedRange: { from: number; to: number } | null
+  /**
+   * 正文下方那条大纲条是否展开。
+   * 只放内存不落盘：这是「当前这次编辑想不想看结构」的临时选择，
+   * 默认展开才是对的，下次打开自动回到展开态。
+   */
+  outlineBarOpen: boolean
   /** 用户手动删掉/停用的自动上下文段落 id，切换段落重建时不再加回来 */
   autoExcluded: ID[]
 
@@ -234,6 +240,8 @@ interface AppState {
   locateOutlineNode: (id: ID) => boolean
   /** 清掉定位高亮 */
   clearLocatedRange: () => void
+  /** 展开 / 收起正文下方的大纲条 */
+  toggleOutlineBar: () => void
 
   // ---- settings ----
   updateSettings: (patch: Partial<AiSettings>) => void
@@ -704,6 +712,7 @@ export const useApp = create<AppState>((set, get) => ({
   outlineCheckLoading: false,
   outlineCheckDismissed: [],
   locatedRange: null,
+  outlineBarOpen: true,
   history: emptyHistory(),
   historyMeta: null,
   run: null,
@@ -1265,6 +1274,10 @@ export const useApp = create<AppState>((set, get) => ({
   clearLocatedRange: () => {
     if (!get().locatedRange) return
     set({ locatedRange: null })
+  },
+
+  toggleOutlineBar: () => {
+    set({ outlineBarOpen: !get().outlineBarOpen })
   },
 
   isOutlineCheckStale: () => {
