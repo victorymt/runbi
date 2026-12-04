@@ -268,7 +268,11 @@ const server = createServer((req, res) => {
       const maxTokensRaw = Number(payload.max_tokens)
       // 非法 max_tokens 会算出 NaN，NaN > LIMIT 恒为 false → 这一次静默跳过模拟。
       // 本文件的原则是「配置错了要吭声，别静默关掉」
-      const maxTokens = Number.isFinite(maxTokensRaw) && maxTokensRaw > 0 ? maxTokensRaw : 0
+      const maxTokensValid = Number.isFinite(maxTokensRaw) && maxTokensRaw > 0
+      if (payload.max_tokens !== undefined && !maxTokensValid) {
+        console.warn(`[mock] max_tokens=${payload.max_tokens} 不是正数，按 0 估算，可能放过本该 400 的超限请求`)
+      }
+      const maxTokens = maxTokensValid ? maxTokensRaw : 0
       const estimated = Math.ceil(cjk * 0.9 + other / 4) + maxTokens
       if (estimated > CONTEXT_LIMIT) {
         res.writeHead(400, { 'Content-Type': 'application/json' })

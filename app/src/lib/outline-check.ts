@@ -24,9 +24,15 @@ import { MESSAGE_OVERHEAD_TOKENS, estimateTokens } from './token.ts'
 import { parseModelJson } from './model-json.ts'
 import { fitParagraphs, outlineTokenBudget } from './outline-extract.ts'
 
-/** 检查场景自己的提示词开销：与提取的提示词长度不同，别复用同一个数 */
-export const CHECK_RESERVE_TOKENS =
-  estimateTokens(buildOutlineCheckMessages([], [])[0].content ?? '') + MESSAGE_OVERHEAD_TOKENS * 2
+/**
+ * 检查场景自己的固定开销：与提取的提示词长度不同，别复用同一个数。
+ * 按两条消息整体估算，user 里的 `【大纲】（共 N 条）` / `【正文】（共 M 段）` 骨架自然算进来；
+ * 段落的 `【第 N 段】` 由 fitParagraphs 按每段计，这里不重复。
+ */
+export const CHECK_RESERVE_TOKENS = buildOutlineCheckMessages([], []).reduce(
+  (n, m) => n + estimateTokens(m.content) + MESSAGE_OVERHEAD_TOKENS,
+  0,
+)
 
 /** 检查请求的超时：和提取同一量级（一次非流式 chat） */
 export const OUTLINE_CHECK_TIMEOUT_MS = 60_000
@@ -36,6 +42,11 @@ export const OUTLINE_CHECK_MAX_ISSUES = 20
 export const OUTLINE_CHECK_SUMMARY_MAX = 300
 /** 单条说明长度上限 */
 export const OUTLINE_CHECK_DETAIL_MAX = 200
+/**
+ * 至少留给正文的 token 预算；低于这个数就别发请求了。
+ * 注意单位是 token，和 fitParagraphs 里 `Math.max(200, budget)` 的 200（字符）不是一回事。
+ */
+export const MIN_CHECK_BODY_TOKENS = 200
 
 export interface OutlineCheckPayload {
   summary: string
@@ -171,7 +182,7 @@ export async function checkOutlineDeviation(opts: CheckOutlineOptions): Promise<
   const nodeTokens = estimateTokens(outlineNumberedText(nodes))
   const budgetTokens = outlineTokenBudget(settings, CHECK_RESERVE_TOKENS) - nodeTokens
   // 大纲自己就把窗口吃光时，正文怎么裁都发不出去：直接给能操作的结论，别再打一次必然 400 的请求
-  if (budgetTokens < 200) {
+  if (budgetTokens < MIN_CHECK_BODY_TOKENS) {
     return {
       ok: false,
       error: {

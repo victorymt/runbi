@@ -2200,15 +2200,17 @@ const MUTATIONS = [
   {
     name: '大纲吃光预算时要直接给结论，别发必然 400 的请求',
     file: 'src/lib/outline-check.ts',
-    search: '  if (budgetTokens < 200) {',
+    search: '  if (budgetTokens < MIN_CHECK_BODY_TOKENS) {',
     replace: '  if (false) {',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
     name: '检查别拿提取的提示词长度做预留',
     file: 'src/lib/outline-check.ts',
-    search: 'export const CHECK_RESERVE_TOKENS =\n  estimateTokens(buildOutlineCheckMessages([], [])[0].content ?? \'\') + MESSAGE_OVERHEAD_TOKENS * 2',
-    replace: 'export const CHECK_RESERVE_TOKENS =\n  estimateTokens(buildOutlineMessages([])[0].content ?? \'\') + MESSAGE_OVERHEAD_TOKENS * 2',
+    // 不能替换成引用本文件没导入的标识符：那会 ReferenceError、模块加载失败，
+    // 于是「无论契约测试有没有效都算捕获」—— 假阳性（第一版就是这么写的，被 ocr 抓到）
+    search: 'export const CHECK_RESERVE_TOKENS = buildOutlineCheckMessages([], []).reduce(',
+    replace: 'export const CHECK_RESERVE_TOKENS = 4000 + 0 * buildOutlineCheckMessages([], []).reduce(',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
 ]
