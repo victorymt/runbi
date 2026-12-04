@@ -10,6 +10,10 @@ import { createServer } from 'node:http'
 
 const PORT = Number(process.env.PORT || 5301)
 
+// 把 MOCK_CONTEXT_LIMIT 设成小数字（如 8000）即可模拟「小窗口模型」：
+// 请求里 prompt+max_tokens 的估算超过它就回 400 上下文超长，用来复现大文章报错
+const CONTEXT_LIMIT = Number(process.env.MOCK_CONTEXT_LIMIT || 0)
+
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization,content-type',
@@ -243,6 +247,25 @@ const server = createServer((req, res) => {
       )
       return
     }
+    // 模拟小窗口模型：估算 prompt + max_tokens 是否超限，超了就按真实厂商的样子回 400
+    if (CONTEXT_LIMIT > 0) {
+      const promptChars = JSON.stringify(payload.messages || []).length
+      const estimated = Math.ceil(promptChars * 0.5) + Number(payload.max_tokens || 0)
+      if (estimated > CONTEXT_LIMIT) {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            error: {
+              message: `This model's maximum context length is ${CONTEXT_LIMIT} tokens. However, your messages resulted in ${estimated} tokens. Please reduce the length of the messages.`,
+              type: 'invalid_request_error',
+              code: 'context_length_exceeded',
+            },
+          }),
+        )
+        return
+      }
+    }
+
     const reply = isFim ? buildFimReply(payload) : buildReply(payload)
 
     const model = payload.model || 'mock'

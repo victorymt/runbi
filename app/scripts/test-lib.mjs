@@ -6,6 +6,7 @@
 // ============================================================
 
 import { estimateTokens, estimateTokensOfParagraphs } from '../src/lib/token.ts'
+import { classifyHttpError } from '../src/lib/ai.ts'
 import {
   docTitleFromText,
   makeParagraph,
@@ -52,6 +53,7 @@ import {
   mapParagraphIndexes,
   nodesFromModelJson,
   extractOutline,
+  outlineTokenBudget,
 } from '../src/lib/outline-extract.ts'
 import { parseModelJson } from '../src/lib/model-json.ts'
 import {
@@ -3058,6 +3060,106 @@ test('outline-extract: 提示词要求父级覆盖子级段落（否则章节映
   // 「不重叠」只约束同一层，别把父级也框进去
   includes(system.content, '同一层的条目之间不重叠')
   includes(system.content, '父级则重复列出子级的段落')
+})
+
+// ---------------- 大文章：上下文窗口与输出截断 ----------------
+
+test('大文章：提取按 contextWindow 折算预算，小窗口不会硬塞 24k 字', () => {
+  const mk = (n, len) => Array.from({ length: n }, (_, i) => olPara(`p${i}`, '字'.repeat(len)))
+  const paras = mk(600, 65) // 约 3.9 万字
+
+  // 小窗口：只装得下很少几段
+  const small = outlineTokenBudget(settings({ contextWindow: 8000, maxTokens: 2000 }))
+  const smallFit = fitParagraphs(paras, small)
+  ok(small < 8000, '小窗口预算必须小于窗口本身')
+  // 6000 可用 token / 每段约 70 token ≈ 78 段；关键是**明显少于** 24k 字符闸门能装的段数
+  ok(smallFit.used.length <= 80, `8000 窗口不该塞 ${smallFit.used.length} 段`)
+  eq(smallFit.truncated, true)
+
+  // 大窗口：受 24k 字符闸门约束，但比小窗口多得多
+  const big = outlineTokenBudget(settings({ contextWindow: 128000, maxTokens: 2000 }))
+  const bigFit = fitParagraphs(paras, big)
+  ok(bigFit.used.length > smallFit.used.length, '大窗口应该能带上更多段')
+
+  // 送出去的正文 token 不能超过预算，否则就是这次要修的 400
+  const sent = estimateTokensOfParagraphs(smallFit.used) + smallFit.used.length * 10
+  ok(sent <= small, `送入 ${sent} tokens 超过预算 ${small}`)
+})
+
+test('大文章：一段都放不下时仍带上第一段，不返回空提示词', () => {
+  const paras = [olPara('p1', '字'.repeat(5000)), olPara('p2', '字'.repeat(5000))]
+  const fit = fitParagraphs(paras, 300)
+  eq(fit.used.length, 1)
+  eq(fit.truncated, true)
+  ok(estimateTokens(fit.used[0].text) <= 300 + 200, '兜底那一段要被裁到预算量级')
+})
+
+test('大文章：上下文超长被判成 context，而不是「模型名不对」', () => {
+  // OpenAI 原文里带 model 字样，旧实现会误判成模型名错误
+  const openai = classifyHttpError(
+    400,
+    JSON.stringify({
+      error: {
+        message:
+          "This model's maximum context length is 8192 tokens. However, your messages resulted in 26000 tokens. Please reduce the length of the messages.",
+        type: 'invalid_request_error',
+        code: 'context_length_exceeded',
+      },
+    }),
+  )
+  eq(openai.kind, 'context')
+  includes(openai.message, '上下文窗口')
+
+  for (const body of [
+    '{"error":{"message":"maximum context length exceeded"}}',
+    '{"error":{"message":"输入过长，请缩短后重试"}}',
+    '{"error":{"message":"prompt is too long: 26000 tokens > 8192"}}',
+  ]) {
+    eq(classifyHttpError(400, body).kind, 'context')
+  }
+  // 真的模型名错误不能被抢走
+  eq(classifyHttpError(400, '{"error":{"message":"model_not_found"}}').kind, 'model')
+})
+
+test('大文章：输出被截断（finish_reason=length）时报得出原因', async () => {
+  stubFetch(() =>
+    jsonResponse({
+      choices: [
+        {
+          message: { content: '{"nodes":[{"title":"第一章","level":1,"paragraphs":[1,2' },
+          finish_reason: 'length',
+        },
+      ],
+    }),
+  )
+  try {
+    const result = await extractOutline({
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' }),
+      paragraphs: [olPara('p1', '正文一'), olPara('p2', '正文二')],
+    })
+    eq(result.ok, false)
+    // 不能报「无法解析」：那会让用户以为是模型能力问题
+    eq(result.error?.kind, 'context')
+    includes(result.error?.message ?? '', '截断')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('大文章：请求里带上 max_tokens，不再由厂商默认值决定输出长度', async () => {
+  const calls = stubFetch(() =>
+    jsonResponse({ choices: [{ message: { content: '{"nodes":[{"title":"A","level":1,"paragraphs":[1]}]}' }, finish_reason: 'stop' }] }),
+  )
+  try {
+    await extractOutline({
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm', maxTokens: 3000 }),
+      paragraphs: [olPara('p1', '正文')],
+    })
+    const body = JSON.parse(calls[0].init.body)
+    eq(body.max_tokens, 3000)
+  } finally {
+    restoreFetch()
+  }
 })
 
 // ---------------- 语义偏离检查 ----------------

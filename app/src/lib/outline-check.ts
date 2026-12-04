@@ -19,8 +19,9 @@ import type {
   Paragraph,
 } from '../types.ts'
 import { isAiConfigured, requestChatOnce } from './chat-once.ts'
+import { effectiveMaxTokens } from './limits.ts'
 import { parseModelJson } from './model-json.ts'
-import { fitParagraphs } from './outline-extract.ts'
+import { fitParagraphs, outlineTokenBudget } from './outline-extract.ts'
 
 /** 检查请求的超时：和提取同一量级（一次非流式 chat） */
 export const OUTLINE_CHECK_TIMEOUT_MS = 60_000
@@ -160,7 +161,7 @@ export async function checkOutlineDeviation(opts: CheckOutlineOptions): Promise<
   if (!isAiConfigured(settings)) {
     return { ok: false, error: { kind: 'unknown', message: '还没有配置 AI 接口，先去设置里填地址和 Key。' } }
   }
-  const { used, truncated } = fitParagraphs(paragraphs)
+  const { used, truncated } = fitParagraphs(paragraphs, outlineTokenBudget(settings))
   const covered = { used: used.length, total: paragraphs.length }
   const messages = buildOutlineCheckMessages(nodes, used)
 
@@ -170,6 +171,8 @@ export async function checkOutlineDeviation(opts: CheckOutlineOptions): Promise<
     temperature: 0.1,
     timeoutMs: opts.timeoutMs ?? OUTLINE_CHECK_TIMEOUT_MS,
     label: '检查',
+    maxTokens: effectiveMaxTokens(settings.maxTokens),
+    truncationHint: '模型的输出被截断了。把设置里的「max_tokens」调大，或缩短正文后重试。',
     signal: opts.signal,
   })
   if (!res.ok) return { ok: false, error: res.error, covered, truncated }

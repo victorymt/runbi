@@ -9,7 +9,10 @@
 // ============================================================
 
 import type { AiErrorInfo, AiSettings, ChatMessage, OutlineNode, Paragraph } from '../types.ts'
+import { effectiveMaxTokens } from './limits.ts'
+import { budgetOf } from './context.ts'
 import { isAiConfigured, requestChatOnce } from './chat-once.ts'
+import { estimateTokens } from './token.ts'
 import { parseModelJson } from './model-json.ts'
 import { normalizeOutlineNodes, OUTLINE_MAX_NODES } from './outline.ts'
 
@@ -17,6 +20,8 @@ import { normalizeOutlineNodes, OUTLINE_MAX_NODES } from './outline.ts'
 export const OUTLINE_TIMEOUT_MS = 60_000
 /** 一次最多喂给模型多少字符的正文：超出时按段落截断，并在结果里如实告知 */
 export const OUTLINE_INPUT_MAX_CHARS = 24_000
+/** 算不出窗口时的 token 兜底（约等于 24k 字中文） */
+export const OUTLINE_INPUT_MAX_TOKENS_FALLBACK = 21_600
 
 export interface ExtractOutlineOptions {
   settings: AiSettings
@@ -75,10 +80,35 @@ export function buildOutlineMessages(paragraphs: Paragraph[]): ChatMessage[] {
 export const OUTLINE_PARA_MAX_CHARS = Math.floor(OUTLINE_INPUT_MAX_CHARS / 2)
 /** 每段在提示词里的额外开销：`【第 N 段】` 前缀 + 段间空行，按 12 字符估 */
 const PARA_WRAPPER_CHARS = 12
+/** 同一份开销按 token 估（`【第 N 段】` 里全是汉字与数字，给 10 足够） */
+const PARA_WRAPPER_TOKENS = 10
 
-/** 按字符预算截断正文（按段落截，不切半个段落；单段超长时截断该段） */
-export function fitParagraphs(paragraphs: Paragraph[]): { used: Paragraph[]; truncated: boolean } {
-  let total = 0
+/** 系统提示词 + 消息包装的固定开销，从可用预算里先扣掉 */
+export const OUTLINE_RESERVE_TOKENS = 600
+
+/**
+ * 这次提取最多能送多少 token 正文：按设置里的上下文窗口折算，扣掉系统提示词与输出预留。
+ * 只按固定字符数发的话，窗口配成 8k / 16k 的模型每次必然 400 上下文超长，
+ * 而用户看到的是「模型名不对」，跟真实原因完全对不上。
+ */
+export function outlineTokenBudget(settings: AiSettings): number {
+  const { usable } = budgetOf(settings, effectiveMaxTokens(settings.maxTokens))
+  return Math.max(128, usable - OUTLINE_RESERVE_TOKENS)
+}
+
+/**
+ * 按预算截断正文（按段落截，不切半个段落；单段超长时截断该段）。
+ *
+ * 两道闸门同时生效：字符闸门（窗口很大也别敞开发，24k 字够提炼出结构了）
+ * 与 token 闸门（小窗口模型不能爆）。
+ */
+export function fitParagraphs(
+  paragraphs: Paragraph[],
+  /** 可用 token 预算；缺省按默认窗口算，测试可直接注入小预算 */
+  budgetTokens: number = OUTLINE_INPUT_MAX_TOKENS_FALLBACK,
+): { used: Paragraph[]; truncated: boolean } {
+  let totalChars = 0
+  let totalTokens = 0
   let truncated = false
   const used: Paragraph[] = []
   for (const p of paragraphs) {
@@ -90,14 +120,21 @@ export function fitParagraphs(paragraphs: Paragraph[]): { used: Paragraph[]; tru
       chars = Array.from(text)
       truncated = true
     }
-    // 计入「前缀 + 段间分隔」的实际开销，而不是只算正文
     const cost = chars.length + PARA_WRAPPER_CHARS
-    if (total + cost > OUTLINE_INPUT_MAX_CHARS) {
+    const tokens = estimateTokens(text) + PARA_WRAPPER_TOKENS
+    if (totalChars + cost > OUTLINE_INPUT_MAX_CHARS || totalTokens + tokens > budgetTokens) {
       truncated = true
+      // 一段都放不下（窗口配得极小）时仍带上第一段：空提示词只会换来空大纲，
+      // 「只覆盖第 1 段」至少给出一个能用的结果，UI 会如实说明覆盖范围
+      if (!used.length) {
+        const head = Array.from(text).slice(0, Math.max(200, budgetTokens)).join('')
+        used.push({ ...p, text: `${head}…` })
+      }
       break
     }
     used.push(text === (p.text ?? '') ? p : { ...p, text })
-    total += cost
+    totalChars += cost
+    totalTokens += tokens
   }
   return { used, truncated }
 }
@@ -158,7 +195,7 @@ export async function extractOutline(opts: ExtractOutlineOptions): Promise<Extra
   if (!isAiConfigured(settings)) {
     return { ok: false, error: { kind: 'unknown', message: '还没有配置 AI 接口，先去设置里填地址和 Key。' } }
   }
-  const { used, truncated } = fitParagraphs(paragraphs)
+  const { used, truncated } = fitParagraphs(paragraphs, outlineTokenBudget(settings))
   const covered = { used: used.length, total: paragraphs.length }
   const messages = buildOutlineMessages(used)
 
@@ -168,6 +205,11 @@ export async function extractOutline(opts: ExtractOutlineOptions): Promise<Extra
     temperature: 0.2,
     timeoutMs: opts.timeoutMs ?? OUTLINE_TIMEOUT_MS,
     label: '提取',
+    // 不传 max_tokens 就由厂商默认（常见 4096）决定输出上限；大纲是长 JSON，
+    // 文章一大就容易被截断成半截 JSON，报「解析失败」而真因是输出长度
+    maxTokens: effectiveMaxTokens(settings.maxTokens),
+    truncationHint:
+      '模型的输出被截断了（还没输出完就到了长度上限）。把设置里的「max_tokens」调大，或把文章分成几段分别提取大纲。',
     signal: opts.signal,
   })
   if (!res.ok) return { ok: false, error: res.error, covered, truncated }

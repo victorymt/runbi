@@ -21,6 +21,10 @@ export interface ChatOnceOptions {
   timeoutMs: number
   /** 超时/取消提示里的动作名，例如「提取」「检查」 */
   label: string
+  /** 请求体里真正发出的 max_tokens；不传就用厂商默认值（结构化任务一般应该传） */
+  maxTokens?: number
+  /** 「输出被截断」时给用户的提示；不传则只标记 finishReason */
+  truncationHint?: string
   signal?: AbortSignal
 }
 
@@ -29,7 +33,7 @@ export interface ChatOnceOptions {
  * 上层只能兜底成「提取失败 / 检查失败」，真实原因静默丢失。
  */
 export type ChatOnceResult =
-  | { ok: true; content: string }
+  | { ok: true; content: string; finishReason: string | null }
   | { ok: false; error: AiErrorInfo }
 
 /** 接口是否配置齐全。调用方先判它，可以在跑截断 / 拼提示词之前就短路掉 */
@@ -41,7 +45,7 @@ export function isAiConfigured(settings: AiSettings): boolean {
  * 发一次非流式 chat 请求。永不 throw，失败通过 result.error 返回。
  */
 export async function requestChatOnce(opts: ChatOnceOptions): Promise<ChatOnceResult> {
-  const { settings, messages, temperature, timeoutMs, label } = opts
+  const { settings, messages, temperature, timeoutMs, label, maxTokens } = opts
 
   const controller = new AbortController()
   // 区分「超时」和「用户主动取消」：都走 AbortError，但提示语完全不同
@@ -66,6 +70,7 @@ export async function requestChatOnce(opts: ChatOnceOptions): Promise<ChatOnceRe
         messages,
         stream: false,
         temperature,
+        ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }),
       }),
       signal: controller.signal,
     })
@@ -74,12 +79,21 @@ export async function requestChatOnce(opts: ChatOnceOptions): Promise<ChatOnceRe
 
     try {
       const json = JSON.parse(body) as {
-        choices?: { message?: { content?: unknown }; text?: unknown }[]
+        choices?: { message?: { content?: unknown }; text?: unknown; finish_reason?: unknown }[]
       }
       const first = json.choices?.[0]
-      if (typeof first?.message?.content === 'string') return { ok: true, content: first.message.content }
-      if (typeof first?.text === 'string') return { ok: true, content: first.text }
-      return { ok: true, content: '' }
+      const finishReason = typeof first?.finish_reason === 'string' ? first.finish_reason : null
+      // 输出被截断必须单独说：否则调用方只会拿到半截 JSON，报「解析失败」，
+      // 用户以为模型不行，真实原因是 max_tokens 不够 / 文章太长一次装不下
+      if (finishReason === 'length' && opts.truncationHint) {
+        return {
+          ok: false,
+          error: { kind: 'context', message: opts.truncationHint, detail: 'finish_reason=length' },
+        }
+      }
+      if (typeof first?.message?.content === 'string') return { ok: true, content: first.message.content, finishReason }
+      if (typeof first?.text === 'string') return { ok: true, content: first.text, finishReason }
+      return { ok: true, content: '', finishReason }
     } catch {
       return {
         ok: false,

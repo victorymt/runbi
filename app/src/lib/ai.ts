@@ -181,6 +181,10 @@ export function classifyHttpError(status: number, bodyText: string): AiErrorInfo
     }
   }
   if (status === 400 || status === 422) {
+    // 上下文超长必须排在「模型名」判断之前：OpenAI 的原文是
+    // "This model's maximum context length is N tokens"，里面的 model 字样会让
+    // isModelNameError 误判成「模型名不对」—— 用户拿着大文章却被告知去改模型名。
+    if (isContextOverflowError(detail)) return contextOverflowInfo(detail)
     if (isModelNameError(detail)) {
       return {
         kind: 'model',
@@ -208,6 +212,33 @@ export function classifyHttpError(status: number, bodyText: string): AiErrorInfo
  * 但真问题是接口不支持该参数。有结构化字段（code / param / type）时先看它们，
  * 没有才退回整串启发式。
  */
+/** 上下文超长的统一回复：换窗口 / 换模型 / 少喂点上下文，三选一都是可操作的 */
+function contextOverflowInfo(detail: string): AiErrorInfo {
+  return {
+    kind: 'context',
+    message:
+      '输入超出了模型的上下文窗口。可以在设置里调大「上下文窗口」并确认模型真的支持这么大，或换一个长上下文模型；也可以少带一点前文/后文，或把长文分成几段分别处理。',
+    detail,
+  }
+}
+
+/** 各家的「上下文超长」说法：OpenAI / DeepSeek / Anthropic / 国内中转都会回显其中一种 */
+function isContextOverflowError(bodyText: string): boolean {
+  const t = (bodyText || '').toLowerCase()
+  return (
+    /context[ _-]?length/.test(t) ||
+    /maximum context/.test(t) ||
+    /context[ _-]?window/.test(t) ||
+    /too many tokens/.test(t) ||
+    /reduce the length/.test(t) ||
+    /input is too long/.test(t) ||
+    /prompt is too long/.test(t) ||
+    /exceeds? (?:the )?(?:maximum|model)/.test(t) ||
+    /(超出|超过).{0,8}(上下文|窗口|最大长度|上限)/.test(bodyText || '') ||
+    /(输入|prompt|正文).{0,4}(过长|太长)/.test(bodyText || '')
+  )
+}
+
 function isModelNameError(bodyText: string): boolean {
   // 明确「不支持这个参数」的结构化标记优先于 model 字样（suffix/prompt/temperature 都是参数）。
   // 但 param 本身就是 model 时，哪怕 code 是 invalid_value，也确实是模型名的问题。
@@ -268,6 +299,7 @@ function classifyFimHttpError(status: number, bodyText: string): AiErrorInfo {
     }
   }
   if (status === 400 || status === 422) {
+    if (isContextOverflowError(detail)) return contextOverflowInfo(detail)
     if (isModelNameError(detail)) {
       return {
         kind: 'model',

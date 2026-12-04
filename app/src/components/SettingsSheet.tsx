@@ -29,6 +29,7 @@ const ADVICE: Record<AiErrorKind, string> = {
   ratelimit: '被限流或者额度用完了。等一两分钟再试，或换一个 Key / 更便宜的模型。',
   server: '对方服务器出错。稍后重试；持续失败就换个厂商。',
   aborted: '请求被取消了，再点一次「测试连接」。',
+  context: '输入超出了模型的上下文窗口：把设置里的「上下文窗口」调成模型真实支持的数值，或换一个长上下文模型。长文可以分段处理。',
   parse: '返回的不是 OpenAI 兼容格式。确认 baseURL 指向的是 /chat/completions 兼容接口。',
   unknown: '看下面的原始信息定位；也可以先换个厂商勾一下「预设」对比。',
 }

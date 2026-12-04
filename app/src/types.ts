@@ -249,6 +249,8 @@ export type AiErrorKind =
   | 'server'
   | 'aborted'
   | 'parse'
+  /** 输入超出模型上下文窗口：不是配置错，是文章太长 */
+  | 'context'
   | 'unknown'
 
 export interface AiErrorInfo {

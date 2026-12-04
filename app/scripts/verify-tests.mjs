@@ -250,9 +250,9 @@ const MUTATIONS = [
     name: 'FIM 400 先看结构化字段，不误报模型名',
     file: 'src/lib/ai.ts',
     search:
-      "  if (status === 400 || status === 422) {\n    if (isModelNameError(detail)) {\n      return {\n        kind: 'model',\n        message: 'FIM 模型名不对（400）。",
+      "    if (isModelNameError(detail)) {\n      return {\n        kind: 'model',\n        message: 'FIM 模型名不对（400）。",
     replace:
-      "  if (status === 400 || status === 422) {\n    if (/model/i.test(detail)) {\n      return {\n        kind: 'model',\n        message: 'FIM 模型名不对（400）。",
+      "    if (/model/i.test(detail)) {\n      return {\n        kind: 'model',\n        message: 'FIM 模型名不对（400）。",
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -1147,7 +1147,7 @@ const MUTATIONS = [
   {
     name: '提取时超长正文按段落截断',
     file: 'src/lib/outline-extract.ts',
-    search: '    if (total + cost > OUTLINE_INPUT_MAX_CHARS) {',
+    search: '    if (totalChars + cost > OUTLINE_INPUT_MAX_CHARS || totalTokens + tokens > budgetTokens) {',
     replace: '    if (false) {',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
@@ -1804,7 +1804,7 @@ const MUTATIONS = [
   {
     name: '语义检查：长文截断后请求里不含未覆盖段落',
     file: 'src/lib/outline-check.ts',
-    search: '  const { used, truncated } = fitParagraphs(paragraphs)',
+    search: '  const { used, truncated } = fitParagraphs(paragraphs, outlineTokenBudget(settings))',
     replace: '  const { used, truncated } = { used: paragraphs, truncated: false }',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
@@ -2133,6 +2133,41 @@ const MUTATIONS = [
     search: "        inSection ? ' para--section' : ''",
     replace: "        false ? ' para--section' : ''",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
+  },
+  {
+    name: '上下文超长要判成 context（不能被「模型名」启发式抢走）',
+    file: 'src/lib/ai.ts',
+    search: 'function isContextOverflowError(bodyText: string): boolean {\n  const t = (bodyText || \'\').toLowerCase()',
+    replace: 'function isContextOverflowError(bodyText: string): boolean {\n  return false\n  const t = (bodyText || \'\').toLowerCase()',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '提取按 contextWindow 折算预算（小窗口不硬塞 24k 字）',
+    file: 'src/lib/outline-extract.ts',
+    search: '  const { usable } = budgetOf(settings, effectiveMaxTokens(settings.maxTokens))\n  return Math.max(128, usable - OUTLINE_RESERVE_TOKENS)',
+    replace: '  return OUTLINE_INPUT_MAX_TOKENS_FALLBACK',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'token 闸门要真的生效（字符闸门过得了也会被 token 拦住）',
+    file: 'src/lib/outline-extract.ts',
+    search: '    if (totalChars + cost > OUTLINE_INPUT_MAX_CHARS || totalTokens + tokens > budgetTokens) {',
+    replace: '    if (totalChars + cost > OUTLINE_INPUT_MAX_CHARS) {',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '输出被截断要单独报原因，不能报「解析失败」',
+    file: 'src/lib/chat-once.ts',
+    search: "      if (finishReason === 'length' && opts.truncationHint) {",
+    replace: '      if (false) {',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '提取请求要带 max_tokens',
+    file: 'src/lib/outline-extract.ts',
+    search: '    maxTokens: effectiveMaxTokens(settings.maxTokens),',
+    replace: '    maxTokens: undefined,',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
 ]
 
