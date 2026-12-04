@@ -85,7 +85,9 @@ export async function requestChatOnce(opts: ChatOnceOptions): Promise<ChatOnceRe
       const finishReason = typeof first?.finish_reason === 'string' ? first.finish_reason : null
       // 输出被截断必须单独说：否则调用方只会拿到半截 JSON，报「解析失败」，
       // 用户以为模型不行，真实原因是 max_tokens 不够 / 文章太长一次装不下
-      if (finishReason === 'length' && opts.truncationHint) {
+      // 'length' 是 OpenAI 的说法，'max_tokens' 是 Anthropic 的 stop_reason，
+      // 有些中转会原样透传 —— 两种都算截断，否则又退化成「解析失败」
+      if ((finishReason === 'length' || finishReason === 'max_tokens') && opts.truncationHint) {
         return {
           ok: false,
           error: { kind: 'context', message: opts.truncationHint, detail: 'finish_reason=length' },

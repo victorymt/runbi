@@ -20,6 +20,7 @@ import type {
 } from '../types.ts'
 import { isAiConfigured, requestChatOnce } from './chat-once.ts'
 import { effectiveMaxTokens } from './limits.ts'
+import { estimateTokens } from './token.ts'
 import { parseModelJson } from './model-json.ts'
 import { fitParagraphs, outlineTokenBudget } from './outline-extract.ts'
 
@@ -161,7 +162,10 @@ export async function checkOutlineDeviation(opts: CheckOutlineOptions): Promise<
   if (!isAiConfigured(settings)) {
     return { ok: false, error: { kind: 'unknown', message: '还没有配置 AI 接口，先去设置里填地址和 Key。' } }
   }
-  const { used, truncated } = fitParagraphs(paragraphs, outlineTokenBudget(settings))
+  // 大纲本身也占输入：50 条中等长度的节点就近千 token。不先扣掉，小窗口下正文按满额
+  // 发出去、叠加大纲照样超窗口，用户还是完成不了一次检查
+  const nodeTokens = estimateTokens(outlineNumberedText(nodes))
+  const { used, truncated } = fitParagraphs(paragraphs, Math.max(0, outlineTokenBudget(settings) - nodeTokens))
   const covered = { used: used.length, total: paragraphs.length }
   const messages = buildOutlineCheckMessages(nodes, used)
 

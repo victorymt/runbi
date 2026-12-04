@@ -1804,7 +1804,7 @@ const MUTATIONS = [
   {
     name: '语义检查：长文截断后请求里不含未覆盖段落',
     file: 'src/lib/outline-check.ts',
-    search: '  const { used, truncated } = fitParagraphs(paragraphs, outlineTokenBudget(settings))',
+    search: '  const { used, truncated } = fitParagraphs(paragraphs, Math.max(0, outlineTokenBudget(settings) - nodeTokens))',
     replace: '  const { used, truncated } = { used: paragraphs, truncated: false }',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
@@ -2158,7 +2158,7 @@ const MUTATIONS = [
   {
     name: '输出被截断要单独报原因，不能报「解析失败」',
     file: 'src/lib/chat-once.ts',
-    search: "      if (finishReason === 'length' && opts.truncationHint) {",
+    search: "      if ((finishReason === 'length' || finishReason === 'max_tokens') && opts.truncationHint) {",
     replace: '      if (false) {',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
@@ -2167,6 +2167,34 @@ const MUTATIONS = [
     file: 'src/lib/outline-extract.ts',
     search: '    maxTokens: effectiveMaxTokens(settings.maxTokens),',
     replace: '    maxTokens: undefined,',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '提取真的把窗口预算传给 fitParagraphs（接线，不只是函数本身）',
+    file: 'src/lib/outline-extract.ts',
+    search: '  const { used, truncated } = fitParagraphs(paragraphs, outlineTokenBudget(settings))',
+    replace: '  const { used, truncated } = fitParagraphs(paragraphs)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '检查场景的预算要扣掉大纲占的 token',
+    file: 'src/lib/outline-check.ts',
+    search: '  const { used, truncated } = fitParagraphs(paragraphs, Math.max(0, outlineTokenBudget(settings) - nodeTokens))',
+    replace: '  const { used, truncated } = fitParagraphs(paragraphs)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '「max_tokens exceeds the maximum」不能被判成上下文超长',
+    file: 'src/lib/ai.ts',
+    search: '    /exceeds? (?:the )?(?:maximum|model)[^.]{0,24}(?:context|length|tokens?)/.test(t) ||',
+    replace: '    /exceeds? (?:the )?(?:maximum|model)/.test(t) ||',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'finish_reason=max_tokens 也算输出截断',
+    file: 'src/lib/chat-once.ts',
+    search: "      if ((finishReason === 'length' || finishReason === 'max_tokens') && opts.truncationHint) {",
+    replace: "      if (finishReason === 'length' && opts.truncationHint) {",
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
 ]

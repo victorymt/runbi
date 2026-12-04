@@ -12,7 +12,11 @@ const PORT = Number(process.env.PORT || 5301)
 
 // 把 MOCK_CONTEXT_LIMIT 设成小数字（如 8000）即可模拟「小窗口模型」：
 // 请求里 prompt+max_tokens 的估算超过它就回 400 上下文超长，用来复现大文章报错
-const CONTEXT_LIMIT = Number(process.env.MOCK_CONTEXT_LIMIT || 0)
+const rawContextLimit = Number(process.env.MOCK_CONTEXT_LIMIT || 0)
+const CONTEXT_LIMIT = Number.isFinite(rawContextLimit) && rawContextLimit > 0 ? rawContextLimit : 0
+if (process.env.MOCK_CONTEXT_LIMIT && !CONTEXT_LIMIT) {
+  console.warn(`[mock] MOCK_CONTEXT_LIMIT=${process.env.MOCK_CONTEXT_LIMIT} 不是正数，上下文超长模拟已关闭`)
+}
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -249,8 +253,19 @@ const server = createServer((req, res) => {
     }
     // 模拟小窗口模型：估算 prompt + max_tokens 是否超限，超了就按真实厂商的样子回 400
     if (CONTEXT_LIMIT > 0) {
-      const promptChars = JSON.stringify(payload.messages || []).length
-      const estimated = Math.ceil(promptChars * 0.5) + Number(payload.max_tokens || 0)
+      // chat 用 messages，FIM 用 prompt + suffix：只看 messages 会让 FIM 永远触发不了模拟
+      const promptText = Array.isArray(payload.messages)
+        ? JSON.stringify(payload.messages)
+        : `${payload.prompt ?? ''}${payload.suffix ?? ''}`
+      // 生产侧 estimateTokens 是 CJK 0.9 token/字；这里用同样的量级，别用 0.5 的宽松系数，
+      // 否则中文长 prompt 在真模型上会 400、mock 却放行，复现时误判「已修好」
+      let cjk = 0
+      let other = 0
+      for (const ch of promptText) {
+        if (/[\u3000-\u9fff\uff00-\uffef]/.test(ch)) cjk += 1
+        else other += 1
+      }
+      const estimated = Math.ceil(cjk * 0.9 + other / 4) + Number(payload.max_tokens || 0)
       if (estimated > CONTEXT_LIMIT) {
         res.writeHead(400, { 'Content-Type': 'application/json' })
         res.end(
@@ -296,6 +311,7 @@ const server = createServer((req, res) => {
 })
 
 server.listen(PORT, '0.0.0.0', () => {
+  if (CONTEXT_LIMIT > 0) console.log(`[mock] 上下文超长模拟已开启：上限 ${CONTEXT_LIMIT} tokens`)
   console.log(`mock OpenAI server → http://127.0.0.1:${PORT}/v1`)
   console.log(`  普通接口：baseUrl=http://127.0.0.1:${PORT}/v1  apiKey=test  model=mock`)
   console.log(`  FIM 接口：http://127.0.0.1:${PORT}/beta/completions（设置里「FIM 接口地址」填这个）`)

@@ -205,13 +205,6 @@ export function classifyHttpError(status: number, bodyText: string): AiErrorInfo
   }
 }
 
-/**
- * 400/422 到底是「模型名错」还是「参数不被支持」。
- * 不能只对整段响应体做 /model/ 匹配：网关回显请求参数时常见
- * `unsupported_parameter: suffix is not supported for model xxx` —— 里面带 model，
- * 但真问题是接口不支持该参数。有结构化字段（code / param / type）时先看它们，
- * 没有才退回整串启发式。
- */
 /** 上下文超长的统一回复：换窗口 / 换模型 / 少喂点上下文，三选一都是可操作的 */
 function contextOverflowInfo(detail: string): AiErrorInfo {
   return {
@@ -233,12 +226,21 @@ function isContextOverflowError(bodyText: string): boolean {
     /reduce the length/.test(t) ||
     /input is too long/.test(t) ||
     /prompt is too long/.test(t) ||
-    /exceeds? (?:the )?(?:maximum|model)/.test(t) ||
+    // 必须紧跟 context/length/token 才认："max_tokens exceeds the maximum allowed value"
+    // 是输出长度超限，不该被提示成「输入超出上下文窗口」
+    /exceeds? (?:the )?(?:maximum|model)[^.]{0,24}(?:context|length|tokens?)/.test(t) ||
     /(超出|超过).{0,8}(上下文|窗口|最大长度|上限)/.test(bodyText || '') ||
     /(输入|prompt|正文).{0,4}(过长|太长)/.test(bodyText || '')
   )
 }
 
+/**
+ * 400/422 到底是「模型名错」还是「参数不被支持」。
+ * 不能只对整段响应体做 /model/ 匹配：网关回显请求参数时常见
+ * `unsupported_parameter: suffix is not supported for model xxx` —— 里面带 model，
+ * 但真问题是接口不支持该参数。有结构化字段（code / param / type）时先看它们，
+ * 没有才退回整串启发式。
+ */
 function isModelNameError(bodyText: string): boolean {
   // 明确「不支持这个参数」的结构化标记优先于 model 字样（suffix/prompt/temperature 都是参数）。
   // 但 param 本身就是 model 时，哪怕 code 是 invalid_value，也确实是模型名的问题。

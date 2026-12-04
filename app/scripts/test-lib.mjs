@@ -3086,6 +3086,53 @@ test('大文章：提取按 contextWindow 折算预算，小窗口不会硬塞 2
   ok(sent <= small, `送入 ${sent} tokens 超过预算 ${small}`)
 })
 
+test('大文章：extractOutline 真的按窗口预算裁剪（端到端，不是只测预算函数）', async () => {
+  const calls = stubFetch(() =>
+    jsonResponse({ choices: [{ message: { content: '{"nodes":[{"title":"A","level":1,"paragraphs":[1]}]}' }, finish_reason: 'stop' }] }),
+  )
+  try {
+    const paras = Array.from({ length: 600 }, (_, i) => olPara(`p${i}`, '字'.repeat(65)))
+    const result = await extractOutline({
+      // 8000 窗口：预算必须真的被用上，否则 600 段会整批发出去 → 真模型 400
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm', contextWindow: 8000, maxTokens: 2000 }),
+      paragraphs: paras,
+    })
+    eq(result.ok, true)
+    ok((result.covered?.used ?? 0) < 200, `8000 窗口不该送 ${result.covered?.used} 段`)
+    // 整体 prompt + max_tokens 不能超过窗口，否则这次修复等于没接上
+    const body = JSON.parse(calls[0].init.body)
+    const promptTokens = body.messages.reduce((n, m) => n + estimateTokens(m.content), 0)
+    ok(promptTokens + body.max_tokens <= 8000, `prompt ${promptTokens} + max_tokens ${body.max_tokens} 超出 8000`)
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('大文章：检查场景的预算要扣掉大纲本身占的 token', async () => {
+  // 60 条中等长度节点 ≈ 上千 token：不扣掉的话小窗口下正文按满额发出去仍会超窗口
+  const nodes = Array.from({ length: 60 }, (_, i) => ({
+    id: `n${i}`,
+    title: `第${i}章：这是一个长度中等的条目标题用来占预算`,
+    level: 1,
+    paragraphIds: [],
+  }))
+  const calls = stubFetch(() =>
+    jsonResponse({ choices: [{ message: { content: '{"summary":"ok","issues":[]}' }, finish_reason: 'stop' }] }),
+  )
+  try {
+    await checkOutlineDeviation({
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm', contextWindow: 8000, maxTokens: 2000 }),
+      nodes,
+      paragraphs: Array.from({ length: 400 }, (_, i) => olPara(`p${i}`, '字'.repeat(65))),
+    })
+    const body = JSON.parse(calls[0].init.body)
+    const promptTokens = body.messages.reduce((n, m) => n + estimateTokens(m.content), 0)
+    ok(promptTokens + body.max_tokens <= 8000, `检查请求 prompt ${promptTokens} + max_tokens ${body.max_tokens} 超出 8000`)
+  } finally {
+    restoreFetch()
+  }
+})
+
 test('大文章：一段都放不下时仍带上第一段，不返回空提示词', () => {
   const paras = [olPara('p1', '字'.repeat(5000)), olPara('p2', '字'.repeat(5000))]
   const fit = fitParagraphs(paras, 300)
@@ -3119,6 +3166,11 @@ test('大文章：上下文超长被判成 context，而不是「模型名不对
   }
   // 真的模型名错误不能被抢走
   eq(classifyHttpError(400, '{"error":{"message":"model_not_found"}}').kind, 'model')
+  // 输出长度超限是另一回事：提示用户去调 max_tokens，不能说成「输入超出上下文窗口」
+  eq(
+    classifyHttpError(400, '{"error":{"message":"max_tokens exceeds the maximum allowed value"}}').kind,
+    'unknown',
+  )
 })
 
 test('大文章：输出被截断（finish_reason=length）时报得出原因', async () => {
@@ -3141,6 +3193,24 @@ test('大文章：输出被截断（finish_reason=length）时报得出原因', 
     // 不能报「无法解析」：那会让用户以为是模型能力问题
     eq(result.error?.kind, 'context')
     includes(result.error?.message ?? '', '截断')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('大文章：finish_reason=max_tokens（Anthropic 口径）同样算输出截断', async () => {
+  stubFetch(() =>
+    jsonResponse({
+      choices: [{ message: { content: '{"nodes":[{"title":"A"' }, finish_reason: 'max_tokens' }],
+    }),
+  )
+  try {
+    const result = await extractOutline({
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' }),
+      paragraphs: [olPara('p1', '正文')],
+    })
+    eq(result.ok, false)
+    eq(result.error?.kind, 'context')
   } finally {
     restoreFetch()
   }

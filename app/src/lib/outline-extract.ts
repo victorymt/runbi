@@ -83,8 +83,11 @@ const PARA_WRAPPER_CHARS = 12
 /** 同一份开销按 token 估（`【第 N 段】` 里全是汉字与数字，给 10 足够） */
 const PARA_WRAPPER_TOKENS = 10
 
-/** 系统提示词 + 消息包装的固定开销，从可用预算里先扣掉 */
-export const OUTLINE_RESERVE_TOKENS = 600
+/**
+ * 系统提示词 + 消息包装的固定开销，从可用预算里先扣掉。
+ * 由提示词本身估算而不是写死数字：提示词加几条规则就会变长，写死的话预算会静默多算给正文。
+ */
+export const OUTLINE_RESERVE_TOKENS = estimateTokens(buildOutlineMessages([])[0].content ?? '') + 20
 
 /**
  * 这次提取最多能送多少 token 正文：按设置里的上下文窗口折算，扣掉系统提示词与输出预留。
