@@ -20,9 +20,13 @@ import type {
 } from '../types.ts'
 import { isAiConfigured, requestChatOnce } from './chat-once.ts'
 import { effectiveMaxTokens } from './limits.ts'
-import { estimateTokens } from './token.ts'
+import { MESSAGE_OVERHEAD_TOKENS, estimateTokens } from './token.ts'
 import { parseModelJson } from './model-json.ts'
 import { fitParagraphs, outlineTokenBudget } from './outline-extract.ts'
+
+/** 检查场景自己的提示词开销：与提取的提示词长度不同，别复用同一个数 */
+export const CHECK_RESERVE_TOKENS =
+  estimateTokens(buildOutlineCheckMessages([], [])[0].content ?? '') + MESSAGE_OVERHEAD_TOKENS * 2
 
 /** 检查请求的超时：和提取同一量级（一次非流式 chat） */
 export const OUTLINE_CHECK_TIMEOUT_MS = 60_000
@@ -165,7 +169,18 @@ export async function checkOutlineDeviation(opts: CheckOutlineOptions): Promise<
   // 大纲本身也占输入：50 条中等长度的节点就近千 token。不先扣掉，小窗口下正文按满额
   // 发出去、叠加大纲照样超窗口，用户还是完成不了一次检查
   const nodeTokens = estimateTokens(outlineNumberedText(nodes))
-  const { used, truncated } = fitParagraphs(paragraphs, Math.max(0, outlineTokenBudget(settings) - nodeTokens))
+  const budgetTokens = outlineTokenBudget(settings, CHECK_RESERVE_TOKENS) - nodeTokens
+  // 大纲自己就把窗口吃光时，正文怎么裁都发不出去：直接给能操作的结论，别再打一次必然 400 的请求
+  if (budgetTokens < 200) {
+    return {
+      ok: false,
+      error: {
+        kind: 'context',
+        message: '大纲太长，这次检查装不下正文了。先把大纲合并精简，或在设置里调大上下文窗口。',
+      },
+    }
+  }
+  const { used, truncated } = fitParagraphs(paragraphs, budgetTokens)
   const covered = { used: used.length, total: paragraphs.length }
   const messages = buildOutlineCheckMessages(nodes, used)
 

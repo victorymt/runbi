@@ -90,7 +90,7 @@ export async function requestChatOnce(opts: ChatOnceOptions): Promise<ChatOnceRe
       if ((finishReason === 'length' || finishReason === 'max_tokens') && opts.truncationHint) {
         return {
           ok: false,
-          error: { kind: 'context', message: opts.truncationHint, detail: 'finish_reason=length' },
+          error: { kind: 'context', message: opts.truncationHint, detail: `finish_reason=${finishReason}` },
         }
       }
       if (typeof first?.message?.content === 'string') return { ok: true, content: first.message.content, finishReason }

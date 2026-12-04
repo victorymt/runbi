@@ -12,7 +12,7 @@ import type { AiErrorInfo, AiSettings, ChatMessage, OutlineNode, Paragraph } fro
 import { effectiveMaxTokens } from './limits.ts'
 import { budgetOf } from './context.ts'
 import { isAiConfigured, requestChatOnce } from './chat-once.ts'
-import { estimateTokens } from './token.ts'
+import { MESSAGE_OVERHEAD_TOKENS, estimateTokens } from './token.ts'
 import { parseModelJson } from './model-json.ts'
 import { normalizeOutlineNodes, OUTLINE_MAX_NODES } from './outline.ts'
 
@@ -87,16 +87,16 @@ const PARA_WRAPPER_TOKENS = 10
  * 系统提示词 + 消息包装的固定开销，从可用预算里先扣掉。
  * 由提示词本身估算而不是写死数字：提示词加几条规则就会变长，写死的话预算会静默多算给正文。
  */
-export const OUTLINE_RESERVE_TOKENS = estimateTokens(buildOutlineMessages([])[0].content ?? '') + 20
+export const OUTLINE_RESERVE_TOKENS = estimateTokens(buildOutlineMessages([])[0].content ?? '') + MESSAGE_OVERHEAD_TOKENS * 2
 
 /**
  * 这次提取最多能送多少 token 正文：按设置里的上下文窗口折算，扣掉系统提示词与输出预留。
  * 只按固定字符数发的话，窗口配成 8k / 16k 的模型每次必然 400 上下文超长，
  * 而用户看到的是「模型名不对」，跟真实原因完全对不上。
  */
-export function outlineTokenBudget(settings: AiSettings): number {
+export function outlineTokenBudget(settings: AiSettings, reserveTokens?: number): number {
   const { usable } = budgetOf(settings, effectiveMaxTokens(settings.maxTokens))
-  return Math.max(128, usable - OUTLINE_RESERVE_TOKENS)
+  return Math.max(128, usable - (reserveTokens ?? OUTLINE_RESERVE_TOKENS))
 }
 
 /**

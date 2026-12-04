@@ -265,7 +265,11 @@ const server = createServer((req, res) => {
         if (/[\u3000-\u9fff\uff00-\uffef]/.test(ch)) cjk += 1
         else other += 1
       }
-      const estimated = Math.ceil(cjk * 0.9 + other / 4) + Number(payload.max_tokens || 0)
+      const maxTokensRaw = Number(payload.max_tokens)
+      // 非法 max_tokens 会算出 NaN，NaN > LIMIT 恒为 false → 这一次静默跳过模拟。
+      // 本文件的原则是「配置错了要吭声，别静默关掉」
+      const maxTokens = Number.isFinite(maxTokensRaw) && maxTokensRaw > 0 ? maxTokensRaw : 0
+      const estimated = Math.ceil(cjk * 0.9 + other / 4) + maxTokens
       if (estimated > CONTEXT_LIMIT) {
         res.writeHead(400, { 'Content-Type': 'application/json' })
         res.end(

@@ -54,10 +54,12 @@ import {
   nodesFromModelJson,
   extractOutline,
   outlineTokenBudget,
+  OUTLINE_RESERVE_TOKENS,
 } from '../src/lib/outline-extract.ts'
 import { parseModelJson } from '../src/lib/model-json.ts'
 import {
   buildOutlineCheckMessages,
+  CHECK_RESERVE_TOKENS,
   checkOutlineDeviation,
   deviatingNodeIds,
   normalizeCheckPayload,
@@ -3098,7 +3100,9 @@ test('大文章：extractOutline 真的按窗口预算裁剪（端到端，不�
       paragraphs: paras,
     })
     eq(result.ok, true)
-    ok((result.covered?.used ?? 0) < 200, `8000 窗口不该送 ${result.covered?.used} 段`)
+    // 阈值收到真正体现预算生效的量级（只靠字符闸门会送 ~310 段）；covered 缺失时用 NaN 让断言必红
+    eq(result.truncated, true)
+    ok((result.covered?.used ?? Number.NaN) < 120, `8000 窗口不该送 ${result.covered?.used} 段`)
     // 整体 prompt + max_tokens 不能超过窗口，否则这次修复等于没接上
     const body = JSON.parse(calls[0].init.body)
     const promptTokens = body.messages.reduce((n, m) => n + estimateTokens(m.content), 0)
@@ -3106,6 +3110,15 @@ test('大文章：extractOutline 真的按窗口预算裁剪（端到端，不�
   } finally {
     restoreFetch()
   }
+})
+
+test('大文章：检查与提取各用自己提示词的开销做预留', () => {
+  // 检查的提示词比提取短一截；套用提取那份会每次白扣几百 token（少送几段正文）
+  ok(CHECK_RESERVE_TOKENS > 0, '预留不能是 0')
+  ok(
+    CHECK_RESERVE_TOKENS < OUTLINE_RESERVE_TOKENS,
+    `检查预留 ${CHECK_RESERVE_TOKENS} 应小于提取预留 ${OUTLINE_RESERVE_TOKENS}`,
+  )
 })
 
 test('大文章：检查场景的预算要扣掉大纲本身占的 token', async () => {
@@ -3128,6 +3141,30 @@ test('大文章：检查场景的预算要扣掉大纲本身占的 token', async
     const body = JSON.parse(calls[0].init.body)
     const promptTokens = body.messages.reduce((n, m) => n + estimateTokens(m.content), 0)
     ok(promptTokens + body.max_tokens <= 8000, `检查请求 prompt ${promptTokens} + max_tokens ${body.max_tokens} 超出 8000`)
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('大文章：大纲自己就把窗口吃满时，不再发一次必然 400 的请求', async () => {
+  const nodes = Array.from({ length: 200 }, (_, i) => ({
+    id: `n${i}`,
+    title: `第${i}章：这是一个长度中等的条目标题，用来把预算占满`,
+    level: 1,
+    paragraphIds: [],
+  }))
+  const calls = stubFetch(() => jsonResponse({ choices: [{ message: { content: '{"summary":"ok","issues":[]}' } }] }))
+  try {
+    const result = await checkOutlineDeviation({
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm', contextWindow: 4000, maxTokens: 2000 }),
+      nodes,
+      paragraphs: [olPara('p1', '字'.repeat(200))],
+    })
+    eq(result.ok, false)
+    eq(result.error?.kind, 'context')
+    includes(result.error?.message ?? '', '大纲太长')
+    // 关键：一个请求都不该发出去
+    eq(calls.length, 0)
   } finally {
     restoreFetch()
   }

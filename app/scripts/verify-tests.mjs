@@ -1804,7 +1804,7 @@ const MUTATIONS = [
   {
     name: '语义检查：长文截断后请求里不含未覆盖段落',
     file: 'src/lib/outline-check.ts',
-    search: '  const { used, truncated } = fitParagraphs(paragraphs, Math.max(0, outlineTokenBudget(settings) - nodeTokens))',
+    search: '  const { used, truncated } = fitParagraphs(paragraphs, budgetTokens)',
     replace: '  const { used, truncated } = { used: paragraphs, truncated: false }',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
@@ -2144,7 +2144,7 @@ const MUTATIONS = [
   {
     name: '提取按 contextWindow 折算预算（小窗口不硬塞 24k 字）',
     file: 'src/lib/outline-extract.ts',
-    search: '  const { usable } = budgetOf(settings, effectiveMaxTokens(settings.maxTokens))\n  return Math.max(128, usable - OUTLINE_RESERVE_TOKENS)',
+    search: '  const { usable } = budgetOf(settings, effectiveMaxTokens(settings.maxTokens))\n  return Math.max(128, usable - (reserveTokens ?? OUTLINE_RESERVE_TOKENS))',
     replace: '  return OUTLINE_INPUT_MAX_TOKENS_FALLBACK',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
@@ -2158,8 +2158,8 @@ const MUTATIONS = [
   {
     name: '输出被截断要单独报原因，不能报「解析失败」',
     file: 'src/lib/chat-once.ts',
-    search: "      if ((finishReason === 'length' || finishReason === 'max_tokens') && opts.truncationHint) {",
-    replace: '      if (false) {',
+    search: "          error: { kind: 'context', message: opts.truncationHint, detail: `finish_reason=${finishReason}` },",
+    replace: "          error: { kind: 'parse', message: opts.truncationHint, detail: `finish_reason=${finishReason}` },",
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -2179,7 +2179,7 @@ const MUTATIONS = [
   {
     name: '检查场景的预算要扣掉大纲占的 token',
     file: 'src/lib/outline-check.ts',
-    search: '  const { used, truncated } = fitParagraphs(paragraphs, Math.max(0, outlineTokenBudget(settings) - nodeTokens))',
+    search: '  const { used, truncated } = fitParagraphs(paragraphs, budgetTokens)',
     replace: '  const { used, truncated } = fitParagraphs(paragraphs)',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
@@ -2195,6 +2195,20 @@ const MUTATIONS = [
     file: 'src/lib/chat-once.ts',
     search: "      if ((finishReason === 'length' || finishReason === 'max_tokens') && opts.truncationHint) {",
     replace: "      if (finishReason === 'length' && opts.truncationHint) {",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '大纲吃光预算时要直接给结论，别发必然 400 的请求',
+    file: 'src/lib/outline-check.ts',
+    search: '  if (budgetTokens < 200) {',
+    replace: '  if (false) {',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '检查别拿提取的提示词长度做预留',
+    file: 'src/lib/outline-check.ts',
+    search: 'export const CHECK_RESERVE_TOKENS =\n  estimateTokens(buildOutlineCheckMessages([], [])[0].content ?? \'\') + MESSAGE_OVERHEAD_TOKENS * 2',
+    replace: 'export const CHECK_RESERVE_TOKENS =\n  estimateTokens(buildOutlineMessages([])[0].content ?? \'\') + MESSAGE_OVERHEAD_TOKENS * 2',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
 ]
