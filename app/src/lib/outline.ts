@@ -73,8 +73,9 @@ function cleanIds(raw: unknown): ID[] {
  */
 export function sourceSignature(paragraphs: Paragraph[]): string {
   if (!paragraphs.length) return '0:'
-  const lengths = paragraphs.map((p) => Array.from(p.text ?? '').length).join(',')
-  const head = Array.from(paragraphs[0]?.text ?? '').slice(0, 20).join('')
+  const lengths = paragraphs.map((p) => (p.text ?? '').length).join(',')
+  // 只对首段头部切片按码点取前 20 字：避免万字正文全篇 Array.from 分配，同时不劈断代理对
+  const head = Array.from((paragraphs[0]?.text ?? '').slice(0, 40)).slice(0, 20).join('')
   return `${paragraphs.length}:${lengths}:${head}`
 }
 

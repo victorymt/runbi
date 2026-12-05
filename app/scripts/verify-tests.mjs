@@ -2551,6 +2551,43 @@ const MUTATIONS = [
     replace: '    if (false && recentEnterSplit) {',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/ParagraphEditing.test.tsx'] },
   },
+  {
+    name: 'perf: ParagraphBlock 使用 React.memo 包裹避免兄弟段落冗余重渲染',
+    file: 'src/components/ParagraphBlock.tsx',
+    search: 'export const ParagraphBlock = memo(function ParagraphBlock({',
+    replace: 'const identityMemo = <T,>(c: T): T => c\nexport const ParagraphBlock = identityMemo(function ParagraphBlock({',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/LongTextPerf.test.tsx'] },
+  },
+  {
+    name: 'perf: handleViewportResize 忽略软键盘导致的纯高度变化',
+    file: 'src/components/ParagraphBlock.tsx',
+    search: '  if (width === lastViewportWidth) return',
+    replace: '  // 变异：未过滤宽度未变的 resize（软键盘触发整篇重排）',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/LongTextPerf.test.tsx'] },
+  },
+  {
+    name: 'perf: 最后一段卸载时移除共享 resize 监听',
+    file: 'src/components/ParagraphBlock.tsx',
+    search: "      window.removeEventListener('resize', handleViewportResize)",
+    replace: '      // 变异：卸载未移除全局 resize 监听',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/LongTextPerf.test.tsx'] },
+  },
+  {
+    name: 'perf: shouldDebounceFind 对大文档启用防抖判定',
+    file: 'src/lib/find.ts',
+    search: '  return paragraphCount >= FIND_DEBOUNCE_PARAS || totalChars >= FIND_DEBOUNCE_CHARS',
+    replace: '  return false',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'perf: Editor 大文档查找应用 FIND_DEBOUNCE_MS 防抖定时器',
+    file: 'src/components/Editor.tsx',
+    search:
+      '    const timer = window.setTimeout(() => {\n      setDebouncedFindQuery(findQuery)\n    }, FIND_DEBOUNCE_MS)',
+    replace:
+      '    setDebouncedFindQuery(findQuery)\n    const timer = window.setTimeout(() => {}, FIND_DEBOUNCE_MS)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/LongTextPerf.test.tsx'] },
+  },
 ]
 
 /** 备份：路径 -> 原始内容，异常退出时用它恢复 */

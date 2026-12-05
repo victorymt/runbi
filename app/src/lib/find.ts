@@ -6,6 +6,13 @@
 import type { ID, Paragraph } from '../types.ts'
 
 export const FIND_MAX_MATCHES = 5000
+export const FIND_DEBOUNCE_PARAS = 200
+export const FIND_DEBOUNCE_CHARS = 15_000
+export const FIND_DEBOUNCE_MS = 120
+
+export function shouldDebounceFind(paragraphCount: number, totalChars: number): boolean {
+  return paragraphCount >= FIND_DEBOUNCE_PARAS || totalChars >= FIND_DEBOUNCE_CHARS
+}
 
 export interface FindOptions {
   caseSensitive?: boolean

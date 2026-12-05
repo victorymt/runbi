@@ -23,12 +23,15 @@ import {
   summarizeLibraryBackup,
 } from '../src/lib/backup.ts'
 import {
+  FIND_DEBOUNCE_CHARS,
+  FIND_DEBOUNCE_PARAS,
   escapeRegExp,
   findMatches,
   nearestMatchIndex,
   nextMatchIndexAfterReplace,
   replaceAllInParagraphs,
   replaceSingleMatch,
+  shouldDebounceFind,
   stepMatchIndex,
 } from '../src/lib/find.ts'
 import { DEFAULT_SETTINGS } from '../src/lib/storage.ts'
@@ -3946,6 +3949,22 @@ test('paragraphs: isCaretAtBoundary 区分单行/多行、选区折叠与首尾�
   eq(isCaretAtBoundary('abcdef', 2, 2, 'down', true), true)
   eq(isCaretAtBoundary('line1\nline2', 7, 7, 'up', true), false)
   eq(isCaretAtBoundary('line1\nline2', 2, 2, 'down', true), false)
+})
+
+test('find: shouldDebounceFind 按段落数与总字数阈值判定', () => {
+  eq(shouldDebounceFind(FIND_DEBOUNCE_PARAS - 1, FIND_DEBOUNCE_CHARS - 1), false)
+  eq(shouldDebounceFind(FIND_DEBOUNCE_PARAS, 100), true)
+  eq(shouldDebounceFind(5, FIND_DEBOUNCE_CHARS), true)
+})
+
+test('outline: sourceSignature 在长首段与非 BMP 字符下保持安全截断与指纹语义', () => {
+  const longHead = `${'甲'.repeat(19)}🖋${'乙'.repeat(5000)}`
+  const sig = sourceSignature([{ id: 'p1', text: longHead }, { id: 'p2', text: '第二段' }])
+  const headPart = sig.split(':')[2]
+  eq(Array.from(headPart).length, 20)
+  const hasLoneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(headPart)
+  ok(!hasLoneSurrogate, '首段截断不应产生孤立 UTF-16 代理项')
+  ok(sig.startsWith(`2:${longHead.length},3:`))
 })
 
 // ---------------- styles.css 视觉与可访问性契约 ----------------

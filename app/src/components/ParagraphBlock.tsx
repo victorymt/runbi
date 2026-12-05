@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import type {
   ChangeEvent,
   CompositionEvent,
@@ -24,6 +24,77 @@ interface EditorEntry {
 }
 
 const editors = new Map<ID, EditorEntry>()
+
+let resizeListening = false
+let resizeScheduled: number | null = null
+let resizeScheduledType: 'raf' | 'timer' | null = null
+let lastViewportWidth = typeof window !== 'undefined' ? window.innerWidth : 0
+
+function batchAutosizeAll(): void {
+  resizeScheduled = null
+  resizeScheduledType = null
+  const els: HTMLTextAreaElement[] = []
+  for (const entry of editors.values()) els.push(entry.el)
+  if (els.length === 0) return
+  // 写 -> 读 -> 写 三阶段批处理：把 N 次强制同步回流压成 1 次
+  for (const el of els) el.style.height = 'auto'
+  const heights = els.map((el) => el.scrollHeight + 1)
+  for (let i = 0; i < els.length; i += 1) {
+    els[i].style.height = `${heights[i]}px`
+  }
+}
+
+function cancelScheduledResize(): void {
+  if (resizeScheduled === null) return
+  if (
+    resizeScheduledType === 'raf' &&
+    typeof window !== 'undefined' &&
+    typeof window.cancelAnimationFrame === 'function'
+  ) {
+    window.cancelAnimationFrame(resizeScheduled)
+  } else if (typeof window !== 'undefined') {
+    window.clearTimeout(resizeScheduled)
+  }
+  resizeScheduled = null
+  resizeScheduledType = null
+}
+
+function handleViewportResize(): void {
+  if (typeof window === 'undefined') return
+  const width = window.innerWidth
+  // 手机软键盘弹起/收起只改视口高度、不改文本折行宽度，直接跳过避免全篇重排
+  if (width === lastViewportWidth) return
+  lastViewportWidth = width
+  if (resizeScheduled !== null) return
+  if (typeof window.requestAnimationFrame === 'function') {
+    resizeScheduledType = 'raf'
+    resizeScheduled = window.requestAnimationFrame(batchAutosizeAll)
+  } else {
+    resizeScheduledType = 'timer'
+    resizeScheduled = window.setTimeout(batchAutosizeAll, 0)
+  }
+}
+
+function registerEditor(pid: ID, el: HTMLTextAreaElement, composing: boolean): void {
+  const wasEmpty = editors.size === 0
+  editors.set(pid, { el, composing })
+  if (wasEmpty && !resizeListening && typeof window !== 'undefined') {
+    lastViewportWidth = window.innerWidth
+    window.addEventListener('resize', handleViewportResize)
+    resizeListening = true
+  }
+}
+
+function unregisterEditor(pid: ID): void {
+  editors.delete(pid)
+  if (editors.size === 0 && resizeListening) {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('resize', handleViewportResize)
+    }
+    resizeListening = false
+    cancelScheduledResize()
+  }
+}
 
 export type CaretPos = number | 'start' | 'end'
 
@@ -126,7 +197,7 @@ function isVisualSingleLine(el: HTMLTextAreaElement): boolean {
 interface ParagraphBlockProps {
   para: Paragraph
   index: number
-  totalParagraphs?: number
+  isLast?: boolean
   active: boolean
   inContext: boolean
   /** 大纲一致性标注：待同步 / 大纲外（派生自大纲，不落盘） */
@@ -140,10 +211,10 @@ interface ParagraphBlockProps {
   findCurrent?: boolean
 }
 
-export function ParagraphBlock({
+export const ParagraphBlock = memo(function ParagraphBlock({
   para,
   index,
-  totalParagraphs,
+  isLast,
   active,
   inContext,
   outlineMark,
@@ -162,12 +233,12 @@ export function ParagraphBlock({
   const setActiveParagraph = useApp((s) => s.setActiveParagraph)
   const readOnly = useApp((s) => s.readOnly)
 
-  // ---- 注册 / 注销 textarea ----
+  // ---- 注册 / 注销 textarea（共用单一全局宽度 resize 协调器） ----
   const attachRef = useCallback(
     (el: HTMLTextAreaElement | null) => {
       taRef.current = el
-      if (el) editors.set(para.id, { el, composing: composingRef.current })
-      else editors.delete(para.id)
+      if (el) registerEditor(para.id, el, composingRef.current)
+      else unregisterEditor(para.id)
     },
     [para.id],
   )
@@ -222,15 +293,7 @@ export function ParagraphBlock({
     boxRef.current?.scrollIntoView({ block: 'nearest' })
   }, [active, para.id, index])
 
-  // ---- 横竖屏切换后字宽变了，高度要重算 ----
-  useEffect(() => {
-    const onResize = () => {
-      const el = taRef.current
-      if (el) autosize(el)
-    }
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [])
+  // ---- 组件卸载时清理未触发的重排回调由 unregisterEditor 统一兜底 ----
 
   // ---------------- 输入 ----------------
 
@@ -488,7 +551,7 @@ export function ParagraphBlock({
                   className="para-tool"
                   aria-label="下移本段"
                   title="下移本段（Alt+↓）"
-                  disabled={totalParagraphs !== undefined && index >= totalParagraphs - 1}
+                  disabled={Boolean(isLast)}
                   onClick={(e) => handleMoveButton(e, 1)}
                 >
                   ↓
@@ -530,4 +593,4 @@ export function ParagraphBlock({
       </div>
     </div>
   )
-}
+})

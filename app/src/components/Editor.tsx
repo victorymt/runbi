@@ -8,9 +8,11 @@ import { copyText } from '../lib/clipboard'
 import { downloadDocFile, formatDocExport } from '../lib/export'
 import type { ExportFormat } from '../lib/export'
 import {
+  FIND_DEBOUNCE_MS,
   findMatches,
   nearestMatchIndex,
   nextMatchIndexAfterReplace,
+  shouldDebounceFind,
   stepMatchIndex,
 } from '../lib/find'
 import { FindBar } from './FindBar'
@@ -69,6 +71,7 @@ export function Editor(): JSX.Element {
   const [findOpen, setFindOpen] = useState(false)
   const [showReplace, setShowReplace] = useState(false)
   const [findQuery, setFindQuery] = useState('')
+  const [debouncedFindQuery, setDebouncedFindQuery] = useState('')
   const [caseSensitive, setCaseSensitive] = useState(false)
   const [matchIndex, setMatchIndex] = useState(-1)
   const [findFocusSignal, setFindFocusSignal] = useState(0)
@@ -220,10 +223,25 @@ export function Editor(): JSX.Element {
     return set
   }, [contextCards])
 
+  const shouldDebounce = shouldDebounceFind(doc?.paragraphs.length ?? 0, chars)
+
+  useEffect(() => {
+    if (!findOpen || !findQuery || !shouldDebounce) {
+      setDebouncedFindQuery(findQuery)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedFindQuery(findQuery)
+    }, FIND_DEBOUNCE_MS)
+    return () => window.clearTimeout(timer)
+  }, [findOpen, findQuery, shouldDebounce])
+
+  const activeFindQuery = shouldDebounce && findQuery ? debouncedFindQuery : findQuery
+
   const findResult = useMemo(() => {
     if (!findOpen || !doc) return { matches: [], capped: false }
-    return findMatches(doc.paragraphs, findQuery, { caseSensitive })
-  }, [findOpen, doc, findQuery, caseSensitive])
+    return findMatches(doc.paragraphs, activeFindQuery, { caseSensitive })
+  }, [findOpen, doc, activeFindQuery, caseSensitive])
 
   const activeMatchIndex = nearestMatchIndex(findResult.matches, activeId, matchIndex)
   const currentMatch = activeMatchIndex >= 0 ? findResult.matches[activeMatchIndex] : null
@@ -248,6 +266,13 @@ export function Editor(): JSX.Element {
   }, [findOpen, currentMatchParaId, currentMatchParaIdx, activeMatchIndex])
 
   function handleFindStep(delta: -1 | 1): void {
+    if (activeFindQuery !== findQuery && doc) {
+      setDebouncedFindQuery(findQuery)
+      const immediate = findMatches(doc.paragraphs, findQuery, { caseSensitive })
+      const baseIndex = nearestMatchIndex(immediate.matches, activeId, -1)
+      setMatchIndex(stepMatchIndex(baseIndex, immediate.matches.length, delta))
+      return
+    }
     setMatchIndex(stepMatchIndex(activeMatchIndex, findResult.matches.length, delta))
   }
 
@@ -258,6 +283,7 @@ export function Editor(): JSX.Element {
     if (!ok) return
     const latest = useApp.getState().doc
     if (!latest) return
+    setDebouncedFindQuery(findQuery)
     const after = findMatches(latest.paragraphs, findQuery, { caseSensitive })
     const cleanLen = replacement.replace(/\r\n?/g, '\n').length
     setMatchIndex(nextMatchIndexAfterReplace(after.matches, currentMatch.paragraphIndex, currentMatch.start + cleanLen))
@@ -265,6 +291,7 @@ export function Editor(): JSX.Element {
 
   function handleReplaceAll(replacement: string): void {
     commitActiveParagraph()
+    setDebouncedFindQuery(findQuery)
     const count = replaceAllMatches(findQuery, replacement, { caseSensitive })
     if (count > 0) {
       setMatchIndex(-1)
@@ -481,6 +508,7 @@ export function Editor(): JSX.Element {
           setMatchIndex(-1)
         }}
         onToggleCase={() => {
+          setDebouncedFindQuery(findQuery)
           setCaseSensitive((v) => !v)
           setMatchIndex(-1)
         }}
@@ -523,7 +551,7 @@ export function Editor(): JSX.Element {
                 <ParagraphBlock
                   para={p}
                   index={i}
-                  totalParagraphs={doc.paragraphs.length}
+                  isLast={i === doc.paragraphs.length - 1}
                   active={p.id === activeId}
                   inContext={ctxIds.has(p.id)}
                   outlineMark={outlineMarks.get(p.id)}
