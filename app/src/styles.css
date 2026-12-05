@@ -5,6 +5,8 @@
    ============================================================ */
 
 :root {
+  /* 让浏览器原生控件与滚动条跟随明暗色模式，避免暗色下出现亮白滚动条轨道 */
+  color-scheme: light dark;
   /* 晨雾画布：柔雾灰白纸底、纯白浮雕卡片、沉静晴空靛蓝强调色。
      所有颜色用 oklch，按感知亮度维持对比度。 */
   --paper: oklch(96.8% 0.006 250);
@@ -348,7 +350,7 @@ body:has(.app--bar-collapsed) {
 }
 
 .icon-btn:disabled {
-  opacity: 0.35;
+  opacity: 0.5;
   cursor: default;
 }
 
@@ -357,6 +359,8 @@ body:has(.app--bar-collapsed) {
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
   padding: 12px 0 calc(var(--dock-h) + var(--safe-b) + var(--outline-bar-h) + 28px);
 }
 
@@ -375,6 +379,7 @@ body:has(.app--bar-collapsed) {
   font-size: 27px;
   font-weight: 700;
   line-height: 1.25;
+  text-overflow: ellipsis;
   letter-spacing: -0.02em;
   padding: 18px 6px 6px;
 }
@@ -988,6 +993,8 @@ body:has(.app--bar-collapsed) {
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
   padding: 12px 20px 20px;
 }
 
@@ -1319,6 +1326,8 @@ body:has(.app--bar-collapsed) {
   max-height: 320px;
   overflow: auto;
   -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
   padding: 12px 14px;
   border-radius: var(--r-md);
   background: var(--surface-2);

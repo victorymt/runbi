@@ -3634,8 +3634,17 @@ test('styles.css: doc-title-input 不屏蔽 focus-visible，且包含减弱动�
   const titleMatch = css.match(/\.doc-title-input\s*\{([^}]*)\}/s)
   ok(Boolean(titleMatch), '应存在 .doc-title-input 规则')
   ok(!/outline\s*:\s*none/.test(titleMatch[1]), 'doc-title-input 不应写 outline: none 掩盖键盘焦点')
+  ok(/text-overflow:\s*ellipsis;/.test(titleMatch[1]), 'doc-title-input 应加 text-overflow: ellipsis 提示长标题截断')
   ok(/\.doc-row-delete\s*\{[^}]*min-height:\s*44px/s.test(css))
   ok(css.includes('@media (prefers-reduced-motion: reduce)'))
+})
+
+test('styles.css: 原生滚动条跟随明暗模式且禁用态图标保持可读对比度', () => {
+  const css = readStyles()
+  ok(/:root\s*\{[^}]*color-scheme:\s*light dark;/s.test(css), ':root 应声明 color-scheme: light dark')
+  const disabledMatch = css.match(/\.icon-btn:disabled\s*\{[^}]*opacity:\s*([0-9.]+)/s)
+  ok(Boolean(disabledMatch), '应存在 .icon-btn:disabled 透明度声明')
+  ok(Number(disabledMatch[1]) >= 0.45, '.icon-btn:disabled 透明度应 ≥0.45，避免暗色背景看不清')
 })
 
 // ---------------- 执行 ----------------

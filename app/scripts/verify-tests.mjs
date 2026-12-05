@@ -2305,6 +2305,27 @@ const MUTATIONS = [
     replace: '  --tap: 36px;',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
+  {
+    name: 'styles.css: :root 声明 color-scheme 避免暗色模式亮白滚动条',
+    file: 'src/styles.css',
+    search: '  color-scheme: light dark;',
+    replace: '  /* 变异：未声明 color-scheme */',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'styles.css: doc-title-input 保留 text-overflow: ellipsis',
+    file: 'src/styles.css',
+    search: '  line-height: 1.25;\n  text-overflow: ellipsis;',
+    replace: '  line-height: 1.25;',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'styles.css: .icon-btn:disabled 保持 ≥0.45 可读透明度',
+    file: 'src/styles.css',
+    search: '.icon-btn:disabled {\n  opacity: 0.5;',
+    replace: '.icon-btn:disabled {\n  opacity: 0.25;',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
 ]
 
 /** 备份：路径 -> 原始内容，异常退出时用它恢复 */
