@@ -28,6 +28,10 @@
   --danger-soft: oklch(95% 0.03 22);
   --ok: oklch(48% 0.13 158);
   --glass: oklch(100% 0.002 250 / 0.84);
+  /* 亮色滚动条滑块不可沿用 --line-strong(84%)，否则在白底上几乎不可见；68% 兼顾克制与辨识度 */
+  --scrollbar-thumb: oklch(68% 0.012 250);
+  /* 禁用态统一透明度（≥0.45 才能在暗色表面保持可辨识，避免图标“隐身”） */
+  --opacity-disabled: 0.5;
 
   /* 现代笔记圆角与轻柔投影体系 */
   --r-sm: 8px;
@@ -78,6 +82,7 @@
     --danger-soft: oklch(28% 0.06 22);
     --ok: oklch(72% 0.12 158);
     --glass: oklch(21% 0.014 255 / 0.84);
+    --scrollbar-thumb: oklch(40% 0.016 255);
     --shadow-xs: 0 1px 3px oklch(5% 0.01 255 / 0.28);
     --shadow-sm: 0 4px 12px oklch(5% 0.01 255 / 0.34), 0 1px 2px oklch(5% 0.01 255 / 0.24);
     --shadow-md: 0 10px 28px oklch(5% 0.015 255 / 0.45), 0 2px 8px oklch(5% 0.01 255 / 0.3);
@@ -113,6 +118,14 @@ select {
   font-family: inherit;
   font-size: inherit;
   color: inherit;
+}
+
+/* 三处主要纵向/内部滚动容器统一细滚动条与语义滑块色，避免各处重复声明 */
+.editor-scroll,
+.sheet-body,
+.prompt-preview {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 /* ---------------- 布局骨架 ---------------- */
@@ -350,7 +363,7 @@ body:has(.app--bar-collapsed) {
 }
 
 .icon-btn:disabled {
-  opacity: 0.5;
+  opacity: var(--opacity-disabled);
   cursor: default;
 }
 
@@ -359,8 +372,6 @@ body:has(.app--bar-collapsed) {
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
   padding: 12px 0 calc(var(--dock-h) + var(--safe-b) + var(--outline-bar-h) + 28px);
 }
 
@@ -564,7 +575,7 @@ body:has(.app--bar-collapsed) {
 }
 
 .dock-btn:disabled {
-  opacity: 0.4;
+  opacity: var(--opacity-disabled);
   cursor: default;
 }
 
@@ -600,7 +611,7 @@ body:has(.app--bar-collapsed) {
 }
 
 .btn:disabled {
-  opacity: 0.42;
+  opacity: var(--opacity-disabled);
   cursor: default;
 }
 
@@ -761,7 +772,7 @@ body:has(.app--bar-collapsed) {
 }
 
 .chip:disabled {
-  opacity: 0.45;
+  opacity: var(--opacity-disabled);
   cursor: not-allowed;
 }
 
@@ -844,7 +855,7 @@ body:has(.app--bar-collapsed) {
 }
 
 .card-tool:disabled {
-  opacity: 0.2;
+  opacity: var(--opacity-disabled);
   cursor: not-allowed;
 }
 
@@ -993,8 +1004,6 @@ body:has(.app--bar-collapsed) {
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
   padding: 12px 20px 20px;
 }
 
@@ -1326,8 +1335,6 @@ body:has(.app--bar-collapsed) {
   max-height: 320px;
   overflow: auto;
   -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
   padding: 12px 14px;
   border-radius: var(--r-md);
   background: var(--surface-2);
@@ -1563,7 +1570,7 @@ body:has(.app--bar-collapsed) {
 }
 
 .dock-link:disabled {
-  opacity: 0.35;
+  opacity: var(--opacity-disabled);
   cursor: default;
 }
 

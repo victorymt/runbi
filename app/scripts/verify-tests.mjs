@@ -2320,10 +2320,17 @@ const MUTATIONS = [
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
-    name: 'styles.css: .icon-btn:disabled 保持 ≥0.45 可读透明度',
+    name: 'styles.css: --opacity-disabled 保持 ≥0.45 可读透明度',
     file: 'src/styles.css',
-    search: '.icon-btn:disabled {\n  opacity: 0.5;',
-    replace: '.icon-btn:disabled {\n  opacity: 0.25;',
+    search: '  --opacity-disabled: 0.5;',
+    replace: '  --opacity-disabled: 0.25;',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'styles.css: 滚动容器保留 scrollbar-width: thin 与 --scrollbar-thumb',
+    file: 'src/styles.css',
+    search: '  scrollbar-width: thin;\n  scrollbar-color: var(--scrollbar-thumb) transparent;',
+    replace: '  /* 变异：去掉细滚动条声明 */',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
 ]

@@ -3642,9 +3642,22 @@ test('styles.css: doc-title-input 不屏蔽 focus-visible，且包含减弱动�
 test('styles.css: 原生滚动条跟随明暗模式且禁用态图标保持可读对比度', () => {
   const css = readStyles()
   ok(/:root\s*\{[^}]*color-scheme:\s*light dark;/s.test(css), ':root 应声明 color-scheme: light dark')
-  const disabledMatch = css.match(/\.icon-btn:disabled\s*\{[^}]*opacity:\s*([0-9.]+)/s)
-  ok(Boolean(disabledMatch), '应存在 .icon-btn:disabled 透明度声明')
-  ok(Number(disabledMatch[1]) >= 0.45, '.icon-btn:disabled 透明度应 ≥0.45，避免暗色背景看不清')
+  ok(/--scrollbar-thumb:\s*oklch\(68%/s.test(css), '亮色滚动条滑块应单独设色，不可过淡')
+  const darkStart = css.indexOf('@media (prefers-color-scheme: dark)')
+  ok(
+    darkStart > -1 && /--scrollbar-thumb:\s*oklch\(40%/s.test(css.slice(darkStart)),
+    '暗色应覆写 --scrollbar-thumb',
+  )
+  ok(
+    /\.editor-scroll,\s*\.sheet-body,\s*\.prompt-preview\s*\{[^}]*scrollbar-width:\s*thin;\s*scrollbar-color:\s*var\(--scrollbar-thumb\)\s+transparent;/s.test(
+      css,
+    ),
+    '三处滚动容器应共用细滚动条与 --scrollbar-thumb',
+  )
+  const opacityMatch = css.match(/--opacity-disabled:\s*([0-9.]+);/)
+  ok(Boolean(opacityMatch), '应定义统一的 --opacity-disabled 令牌')
+  ok(Number(opacityMatch[1]) >= 0.45, '--opacity-disabled 应 ≥0.45，避免暗色背景看不清')
+  ok(/\.icon-btn:disabled\s*\{[^}]*opacity:\s*var\(--opacity-disabled\)/s.test(css))
 })
 
 // ---------------- 执行 ----------------
