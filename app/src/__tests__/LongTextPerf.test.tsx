@@ -336,4 +336,46 @@ describe('长文本性能第一档优化', () => {
     })
     expect(screen.getByText('1 / 2')).toBeTruthy()
   })
+
+  it('查找栏关闭时在 Editor 中键入正文仅触发 1 次重渲染，不会因 debouncedFind 二次重渲染', () => {
+    const paragraphs = [
+      { id: 'p1', text: '第一段正文' },
+      { id: 'p2', text: '第二段正文' },
+    ]
+    const doc = {
+      id: 'doc-editor-no-double-render',
+      title: '单次渲染检验',
+      paragraphs,
+      createdAt: 1000,
+      updatedAt: 1000,
+    }
+    seedState({
+      doc,
+      docMetas: [{ id: doc.id, title: doc.title, updatedAt: 1000, chars: 10 }],
+      activeParagraphId: 'p1',
+    })
+
+    let renderCount = 0
+    render(
+      <Profiler
+        id="editor-root"
+        onRender={() => {
+          renderCount += 1
+        }}
+      >
+        <Editor />
+      </Profiler>,
+    )
+
+    // 首轮编辑会把 canUndo 从 false 翻为 true（两次 store 更新）；热身后连续键入处于稳态，仅渲染 1 次
+    act(() => {
+      useApp.getState().setParagraphText('p1', '第一段正文（首轮热身）')
+    })
+    renderCount = 0
+
+    act(() => {
+      useApp.getState().setParagraphText('p1', '第一段正文（稳态键入）')
+    })
+    expect(renderCount).toBe(1)
+  })
 })

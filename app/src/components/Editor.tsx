@@ -79,7 +79,7 @@ export function Editor(): JSX.Element {
     paragraphs: Paragraph[]
   }>({
     query: '',
-    paragraphs: doc?.paragraphs ?? EMPTY_PARAGRAPHS,
+    paragraphs: EMPTY_PARAGRAPHS,
   })
   const [caseSensitive, setCaseSensitive] = useState(false)
   const [matchIndex, setMatchIndex] = useState(-1)
@@ -258,20 +258,27 @@ export function Editor(): JSX.Element {
   const hasDoc = doc !== null
   const currentParagraphs = doc?.paragraphs ?? EMPTY_PARAGRAPHS
   const shouldDebounce = shouldDebounceFind(currentParagraphs.length, chars)
+  const shouldTrackDebouncedFind = findOpen && Boolean(findQuery) && shouldDebounce
+  // 查找未激活时钉死在 EMPTY_PARAGRAPHS，防止每次键入正文都触发 debouncedFind 导致编辑器二次重渲染
+  const watchedParagraphs = shouldTrackDebouncedFind ? currentParagraphs : EMPTY_PARAGRAPHS
 
   useEffect(() => {
-    if (!findOpen || !findQuery || !shouldDebounce) {
-      setDebouncedFind({ query: findQuery, paragraphs: currentParagraphs })
+    if (!shouldTrackDebouncedFind) {
+      setDebouncedFind((prev) =>
+        prev.query === '' && prev.paragraphs === EMPTY_PARAGRAPHS
+          ? prev
+          : { query: '', paragraphs: EMPTY_PARAGRAPHS },
+      )
       return
     }
     const timer = window.setTimeout(() => {
-      setDebouncedFind({ query: findQuery, paragraphs: currentParagraphs })
+      setDebouncedFind({ query: findQuery, paragraphs: watchedParagraphs })
     }, FIND_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
-  }, [findOpen, findQuery, currentParagraphs, shouldDebounce])
+  }, [shouldTrackDebouncedFind, findQuery, watchedParagraphs])
 
-  const activeFindQuery = shouldDebounce && findQuery ? debouncedFind.query : findQuery
-  const activeFindParagraphs = shouldDebounce && findQuery ? debouncedFind.paragraphs : currentParagraphs
+  const activeFindQuery = shouldTrackDebouncedFind ? debouncedFind.query : findQuery
+  const activeFindParagraphs = shouldTrackDebouncedFind ? debouncedFind.paragraphs : currentParagraphs
 
   const findResult = useMemo(() => {
     if (!findOpen || !hasDoc) return { matches: [], capped: false }

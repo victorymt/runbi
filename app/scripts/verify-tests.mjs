@@ -2583,9 +2583,18 @@ const MUTATIONS = [
     name: 'perf: Editor 大文档查找应用 FIND_DEBOUNCE_MS 防抖定时器',
     file: 'src/components/Editor.tsx',
     search:
-      '    const timer = window.setTimeout(() => {\n      setDebouncedFind({ query: findQuery, paragraphs: currentParagraphs })\n    }, FIND_DEBOUNCE_MS)',
+      '    const timer = window.setTimeout(() => {\n      setDebouncedFind({ query: findQuery, paragraphs: watchedParagraphs })\n    }, FIND_DEBOUNCE_MS)',
     replace:
-      '    setDebouncedFind({ query: findQuery, paragraphs: currentParagraphs })\n    const timer = window.setTimeout(() => {}, FIND_DEBOUNCE_MS)',
+      '    setDebouncedFind({ query: findQuery, paragraphs: watchedParagraphs })\n    const timer = window.setTimeout(() => {}, FIND_DEBOUNCE_MS)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/LongTextPerf.test.tsx'] },
+  },
+  {
+    name: 'perf: Editor 查找栏关闭时键入正文不触发 debouncedFind 二次重渲染',
+    file: 'src/components/Editor.tsx',
+    search:
+      "  const watchedParagraphs = shouldTrackDebouncedFind ? currentParagraphs : EMPTY_PARAGRAPHS\n\n  useEffect(() => {\n    if (!shouldTrackDebouncedFind) {\n      setDebouncedFind((prev) =>\n        prev.query === '' && prev.paragraphs === EMPTY_PARAGRAPHS\n          ? prev\n          : { query: '', paragraphs: EMPTY_PARAGRAPHS },\n      )\n      return\n    }",
+    replace:
+      '  const watchedParagraphs = currentParagraphs\n\n  useEffect(() => {\n    if (!shouldTrackDebouncedFind) {\n      setDebouncedFind({ query: findQuery, paragraphs: currentParagraphs })\n      return\n    }',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/LongTextPerf.test.tsx'] },
   },
   {
