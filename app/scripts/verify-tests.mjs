@@ -2583,10 +2583,31 @@ const MUTATIONS = [
     name: 'perf: Editor 大文档查找应用 FIND_DEBOUNCE_MS 防抖定时器',
     file: 'src/components/Editor.tsx',
     search:
-      '    const timer = window.setTimeout(() => {\n      setDebouncedFindQuery(findQuery)\n    }, FIND_DEBOUNCE_MS)',
+      '    const timer = window.setTimeout(() => {\n      setDebouncedFind({ query: findQuery, paragraphs: currentParagraphs })\n    }, FIND_DEBOUNCE_MS)',
     replace:
-      '    setDebouncedFindQuery(findQuery)\n    const timer = window.setTimeout(() => {}, FIND_DEBOUNCE_MS)',
+      '    setDebouncedFind({ query: findQuery, paragraphs: currentParagraphs })\n    const timer = window.setTimeout(() => {}, FIND_DEBOUNCE_MS)',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/LongTextPerf.test.tsx'] },
+  },
+  {
+    name: 'perf: ParagraphBlock 挂载与批量替换经 scheduleBatchAutosize 合并回流',
+    file: 'src/components/ParagraphBlock.tsx',
+    search: '    scheduleBatchAutosize(el)',
+    replace: '    autosize(el)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/LongTextPerf.test.tsx'] },
+  },
+  {
+    name: 'perf: OutlineBar 仅订阅文档存在性，正文输入不触发重渲染',
+    file: 'src/components/OutlineBar.tsx',
+    search: '  const doc = useApp((s) => s.doc !== null)',
+    replace: '  const doc = useApp((s) => s.doc)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/LongTextPerf.test.tsx'] },
+  },
+  {
+    name: 'perf: outline.canReuseOutlineMarks 在非空边界跨越时不误复用旧缓存',
+    file: 'src/lib/outline.ts',
+    search: '    if (aEmpty !== bEmpty) return false',
+    replace: '    if (aEmpty !== bEmpty) return true',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
 ]
 

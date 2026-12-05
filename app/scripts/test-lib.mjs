@@ -118,6 +118,7 @@ import {
   removeNode,
   removeNodeKeepChildren,
   canChangeLevel,
+  canReuseOutlineMarks,
   canReorder,
   siblingDropTarget,
   siblingRange,
@@ -3965,6 +3966,29 @@ test('outline: sourceSignature 在长首段与非 BMP 字符下保持安全截�
   const hasLoneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(headPart)
   ok(!hasLoneSurrogate, '首段截断不应产生孤立 UTF-16 代理项')
   ok(sig.startsWith(`2:${longHead.length},3:`))
+})
+
+test('outline: canReuseOutlineMarks 在纯文本编辑时复用缓存，仅在跨空/结构变化时失效', () => {
+  const mapped = new Set(['p1'])
+  const base = [
+    { id: 'p1', text: '已挂载段落' },
+    { id: 'p2', text: '未挂载非空段' },
+    { id: 'p3', text: '   ' },
+  ]
+  eq(canReuseOutlineMarks(base, base, mapped), true)
+  eq(
+    canReuseOutlineMarks(base, [{ id: 'p1', text: '改写后内容' }, base[1], base[2]], mapped),
+    true,
+  )
+  eq(canReuseOutlineMarks(base, [{ id: 'p1', text: '' }, base[1], base[2]], mapped), true)
+  eq(
+    canReuseOutlineMarks(base, [base[0], { id: 'p2', text: '另一句未挂载正文' }, base[2]], mapped),
+    true,
+  )
+  eq(canReuseOutlineMarks(base, [base[0], { id: 'p2', text: '  ' }, base[2]], mapped), false)
+  eq(canReuseOutlineMarks(base, [base[0], base[1], { id: 'p3', text: '新写内容' }], mapped), false)
+  eq(canReuseOutlineMarks(base, base.slice(0, 2), mapped), false)
+  eq(canReuseOutlineMarks(base, [base[0], { id: 'p2x', text: '未挂载非空段' }, base[2]], mapped), false)
 })
 
 // ---------------- styles.css 视觉与可访问性契约 ----------------

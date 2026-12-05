@@ -5,9 +5,11 @@
 // 3. 大文档（>= 200 段）查找输入带 120ms 防抖，清空/Enter 可立即响应。
 // ============================================================
 
+import { Profiler } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Editor } from '../components/Editor'
+import { OutlineBar } from '../components/OutlineBar'
 import { ParagraphBlock } from '../components/ParagraphBlock'
 import { FIND_DEBOUNCE_MS, FIND_DEBOUNCE_PARAS } from '../lib/find'
 import { useApp } from '../store'
@@ -59,7 +61,7 @@ describe('长文本性能第一档优化', () => {
     expect(textReads).toBe(0)
   })
 
-  it('多段仅注册 1 个 resize 监听：忽略软键盘高度变化、宽度变化同帧批处理，卸载后移除', () => {
+  it('多段仅注册 1 个 resize 监听：忽略软键盘高度变化、宽度变化同帧批处理，卸载后移除', async () => {
     const paragraphs = Array.from({ length: 10 }, (_, i) => ({
       id: `p-${i}`,
       text: `第 ${i + 1} 段测试文字`,
@@ -103,6 +105,9 @@ describe('长文本性能第一档优化', () => {
     const resizeAdds = addSpy.mock.calls.filter(([type]) => type === 'resize')
     expect(resizeAdds).toHaveLength(1)
 
+    await act(async () => {
+      await Promise.resolve()
+    })
     scrollSpy.mockClear()
 
     // 仅高度变化（innerWidth 没变，等价于手机软键盘弹起/收起）：零重排
@@ -173,5 +178,162 @@ describe('长文本性能第一档优化', () => {
       fireEvent.keyDown(input, { key: 'Enter' })
     })
     expect(screen.getByText('0 / 0')).toBeTruthy()
+  })
+
+  it('多段同时挂载时合并 autosize 回流：所有 height = auto 写入排在首次 scrollHeight 读取之前', async () => {
+    const paragraphs = Array.from({ length: 10 }, (_, i) => ({
+      id: `mp-${i}`,
+      text: `挂载段 ${i + 1}`,
+    }))
+    const doc = {
+      id: 'doc-mount-batch',
+      title: '挂载批处理',
+      paragraphs,
+      createdAt: 1000,
+      updatedAt: 1000,
+    }
+    seedState({
+      doc,
+      docMetas: [{ id: doc.id, title: doc.title, updatedAt: 1000, chars: 60 }],
+      activeParagraphId: 'mp-0',
+    })
+
+    let observedContainer: HTMLDivElement | null = null
+    const allAutoSnapshots: boolean[] = []
+    const scrollSpy = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => {
+      if (observedContainer) {
+        const tas = Array.from(observedContainer.querySelectorAll('textarea'))
+        allAutoSnapshots.push(tas.length === 10 && tas.every((ta) => ta.style.height === 'auto'))
+      }
+      return 42
+    })
+
+    const { container } = render(
+      <div>
+        {paragraphs.map((p, i) => (
+          <ParagraphBlock
+            key={p.id}
+            para={p}
+            index={i}
+            isLast={i === paragraphs.length - 1}
+            active={i === 0}
+            inContext={false}
+          />
+        ))}
+      </div>,
+    )
+    observedContainer = container as HTMLDivElement
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(scrollSpy).toHaveBeenCalledTimes(10)
+    expect(allAutoSnapshots).toHaveLength(10)
+    expect(allAutoSnapshots.every(Boolean)).toBe(true)
+    const finalHeights = Array.from(container.querySelectorAll('textarea')).map((ta) => ta.style.height)
+    expect(finalHeights.every((h) => h === '43px')).toBe(true)
+  })
+
+  it('OutlineBar 在大纲可见期间编辑正文不会触发重渲染', () => {
+    const paragraphs = [
+      { id: 'p1', text: '第一段正文' },
+      { id: 'p2', text: '第二段正文' },
+    ]
+    const doc = {
+      id: 'doc-outline-perf',
+      title: '大纲栏重渲染测试',
+      paragraphs,
+      createdAt: 1000,
+      updatedAt: 1000,
+    }
+    seedState({
+      doc,
+      docMetas: [{ id: doc.id, title: doc.title, updatedAt: 1000, chars: 10 }],
+      activeParagraphId: 'p1',
+      outlineBarOpen: true,
+      outline: {
+        version: 1,
+        nodes: [{ id: 'n1', title: '开篇', level: 1, paragraphIds: ['p1', 'p2'] }],
+        sourceSig: '',
+        extractedAt: 1000,
+        adopted: true,
+      },
+    })
+
+    let renderCount = 0
+    render(
+      <Profiler
+        id="outline-bar"
+        onRender={() => {
+          renderCount += 1
+        }}
+      >
+        <OutlineBar />
+      </Profiler>,
+    )
+    expect(renderCount).toBe(1)
+    renderCount = 0
+
+    act(() => {
+      useApp.getState().setParagraphText('p1', '第一段正文（持续输入中）')
+      useApp.getState().setParagraphText('p1', '第一段正文（继续键入更多字）')
+    })
+    expect(renderCount).toBe(0)
+
+    act(() => {
+      useApp.getState().openSheet('settings')
+    })
+    expect(renderCount).toBeGreaterThan(0)
+  })
+
+  it('大文档（>= 200 段）查找开启期间编辑正文同样走防抖，不会每次按键同步重扫', () => {
+    const paragraphs = Array.from({ length: FIND_DEBOUNCE_PARAS + 5 }, (_, i) => ({
+      id: `dp-${i}`,
+      text: i === 120 ? '这里埋了一个 needle 关键词。' : `普通正文段落第 ${i + 1} 段`,
+    }))
+    const doc = {
+      id: 'doc-large-find-edit',
+      title: '长文查找编辑防抖',
+      paragraphs,
+      createdAt: 1000,
+      updatedAt: 1000,
+    }
+    seedState({
+      doc,
+      docMetas: [{ id: doc.id, title: doc.title, updatedAt: 1000, chars: 2000 }],
+      activeParagraphId: 'dp-0',
+    })
+
+    vi.useFakeTimers()
+    render(<Editor />)
+
+    act(() => {
+      fireEvent.keyDown(window, { key: 'f', ctrlKey: true })
+    })
+    const input = screen.getByRole('searchbox', { name: '查找正文' })
+    act(() => {
+      fireEvent.change(input, { target: { value: 'needle' } })
+    })
+    act(() => {
+      vi.advanceTimersByTime(FIND_DEBOUNCE_MS)
+    })
+    expect(screen.getByText('1 / 1')).toBeTruthy()
+
+    // 在防抖窗口内连续改写其他段落，计数暂保持旧快照；超时后刷新为 1 / 2
+    act(() => {
+      useApp.getState().setParagraphText('dp-10', '新增的 needle 命中')
+    })
+    expect(screen.getByText('1 / 1')).toBeTruthy()
+
+    act(() => {
+      vi.advanceTimersByTime(FIND_DEBOUNCE_MS - 10)
+    })
+    expect(screen.getByText('1 / 1')).toBeTruthy()
+
+    act(() => {
+      vi.advanceTimersByTime(10)
+    })
+    expect(screen.getByText('1 / 2')).toBeTruthy()
   })
 })

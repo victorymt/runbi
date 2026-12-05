@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { nodeForParagraph, paragraphOutlineMarks } from '../lib/outline'
+import { canReuseOutlineMarks, mappedParagraphIds, nodeForParagraph, paragraphOutlineMarks } from '../lib/outline'
 import type { ParagraphMark } from '../lib/outline'
 import type { JSX } from 'react'
-import type { ID } from '../types'
+import type { ID, Paragraph } from '../types'
 import { useApp } from '../store'
 import { copyText } from '../lib/clipboard'
 import { downloadDocFile, formatDocExport } from '../lib/export'
@@ -21,6 +21,9 @@ import { ResultCard } from './ResultCard'
 import { Dock } from './Dock'
 import { OutlineBar, useOutlineBar } from './OutlineBar'
 import { TabBar } from './TabBar'
+
+const EMPTY_OUTLINE_MARKS = new Map<ID, ParagraphMark>()
+const EMPTY_PARAGRAPHS: Paragraph[] = []
 
 export function Editor(): JSX.Element {
   const doc = useApp((s) => s.doc)
@@ -71,7 +74,13 @@ export function Editor(): JSX.Element {
   const [findOpen, setFindOpen] = useState(false)
   const [showReplace, setShowReplace] = useState(false)
   const [findQuery, setFindQuery] = useState('')
-  const [debouncedFindQuery, setDebouncedFindQuery] = useState('')
+  const [debouncedFind, setDebouncedFind] = useState<{
+    query: string
+    paragraphs: Paragraph[]
+  }>({
+    query: '',
+    paragraphs: doc?.paragraphs ?? EMPTY_PARAGRAPHS,
+  })
   const [caseSensitive, setCaseSensitive] = useState(false)
   const [matchIndex, setMatchIndex] = useState(-1)
   const [findFocusSignal, setFindFocusSignal] = useState(0)
@@ -210,10 +219,33 @@ export function Editor(): JSX.Element {
     if (idx < 0) return null
     return { index: idx + 1, chars: doc.paragraphs[idx].text.length }
   }, [doc, activeId])
-  const outlineMarks = useMemo(
-    () => (doc ? paragraphOutlineMarks(outline.nodes, outline, doc.paragraphs) : new Map<ID, ParagraphMark>()),
-    [outline, doc],
-  )
+  const mappedOutlineIds = useMemo(() => mappedParagraphIds(outline.nodes), [outline])
+
+  const outlineMarksCacheRef = useRef<{
+    outline: typeof outline
+    paragraphs: Paragraph[]
+    marks: Map<ID, ParagraphMark>
+  } | null>(null)
+
+  const outlineMarks = useMemo(() => {
+    if (!doc) {
+      outlineMarksCacheRef.current = null
+      return EMPTY_OUTLINE_MARKS
+    }
+    const cached = outlineMarksCacheRef.current
+    if (
+      cached &&
+      cached.outline === outline &&
+      canReuseOutlineMarks(cached.paragraphs, doc.paragraphs, mappedOutlineIds)
+    ) {
+      // 顺带把快照推进到最新引用，避免长时间持有旧段落数组
+      cached.paragraphs = doc.paragraphs
+      return cached.marks
+    }
+    const marks = paragraphOutlineMarks(outline.nodes, outline, doc.paragraphs)
+    outlineMarksCacheRef.current = { outline, paragraphs: doc.paragraphs, marks }
+    return marks
+  }, [outline, doc, mappedOutlineIds])
   const ctxIds = useMemo(() => {
     const set = new Set<string>()
     for (const c of contextCards) {
@@ -223,25 +255,28 @@ export function Editor(): JSX.Element {
     return set
   }, [contextCards])
 
-  const shouldDebounce = shouldDebounceFind(doc?.paragraphs.length ?? 0, chars)
+  const hasDoc = doc !== null
+  const currentParagraphs = doc?.paragraphs ?? EMPTY_PARAGRAPHS
+  const shouldDebounce = shouldDebounceFind(currentParagraphs.length, chars)
 
   useEffect(() => {
     if (!findOpen || !findQuery || !shouldDebounce) {
-      setDebouncedFindQuery(findQuery)
+      setDebouncedFind({ query: findQuery, paragraphs: currentParagraphs })
       return
     }
     const timer = window.setTimeout(() => {
-      setDebouncedFindQuery(findQuery)
+      setDebouncedFind({ query: findQuery, paragraphs: currentParagraphs })
     }, FIND_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
-  }, [findOpen, findQuery, shouldDebounce])
+  }, [findOpen, findQuery, currentParagraphs, shouldDebounce])
 
-  const activeFindQuery = shouldDebounce && findQuery ? debouncedFindQuery : findQuery
+  const activeFindQuery = shouldDebounce && findQuery ? debouncedFind.query : findQuery
+  const activeFindParagraphs = shouldDebounce && findQuery ? debouncedFind.paragraphs : currentParagraphs
 
   const findResult = useMemo(() => {
-    if (!findOpen || !doc) return { matches: [], capped: false }
-    return findMatches(doc.paragraphs, activeFindQuery, { caseSensitive })
-  }, [findOpen, doc, activeFindQuery, caseSensitive])
+    if (!findOpen || !hasDoc) return { matches: [], capped: false }
+    return findMatches(activeFindParagraphs, activeFindQuery, { caseSensitive })
+  }, [findOpen, hasDoc, activeFindParagraphs, activeFindQuery, caseSensitive])
 
   const activeMatchIndex = nearestMatchIndex(findResult.matches, activeId, matchIndex)
   const currentMatch = activeMatchIndex >= 0 ? findResult.matches[activeMatchIndex] : null
@@ -266,8 +301,8 @@ export function Editor(): JSX.Element {
   }, [findOpen, currentMatchParaId, currentMatchParaIdx, activeMatchIndex])
 
   function handleFindStep(delta: -1 | 1): void {
-    if (activeFindQuery !== findQuery && doc) {
-      setDebouncedFindQuery(findQuery)
+    if ((activeFindQuery !== findQuery || activeFindParagraphs !== currentParagraphs) && doc) {
+      setDebouncedFind({ query: findQuery, paragraphs: currentParagraphs })
       const immediate = findMatches(doc.paragraphs, findQuery, { caseSensitive })
       const baseIndex = nearestMatchIndex(immediate.matches, activeId, -1)
       setMatchIndex(stepMatchIndex(baseIndex, immediate.matches.length, delta))
@@ -283,7 +318,7 @@ export function Editor(): JSX.Element {
     if (!ok) return
     const latest = useApp.getState().doc
     if (!latest) return
-    setDebouncedFindQuery(findQuery)
+    setDebouncedFind({ query: findQuery, paragraphs: latest.paragraphs })
     const after = findMatches(latest.paragraphs, findQuery, { caseSensitive })
     const cleanLen = replacement.replace(/\r\n?/g, '\n').length
     setMatchIndex(nextMatchIndexAfterReplace(after.matches, currentMatch.paragraphIndex, currentMatch.start + cleanLen))
@@ -291,8 +326,11 @@ export function Editor(): JSX.Element {
 
   function handleReplaceAll(replacement: string): void {
     commitActiveParagraph()
-    setDebouncedFindQuery(findQuery)
     const count = replaceAllMatches(findQuery, replacement, { caseSensitive })
+    setDebouncedFind({
+      query: findQuery,
+      paragraphs: useApp.getState().doc?.paragraphs ?? EMPTY_PARAGRAPHS,
+    })
     if (count > 0) {
       setMatchIndex(-1)
       toast(`已替换 ${count} 处`, 'success')
@@ -508,7 +546,7 @@ export function Editor(): JSX.Element {
           setMatchIndex(-1)
         }}
         onToggleCase={() => {
-          setDebouncedFindQuery(findQuery)
+          setDebouncedFind({ query: findQuery, paragraphs: currentParagraphs })
           setCaseSensitive((v) => !v)
           setMatchIndex(-1)
         }}

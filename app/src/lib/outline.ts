@@ -504,6 +504,33 @@ export function paragraphOutlineMarks(
 }
 
 /**
+ * 判断只改了正文时能否复用上一轮的段落标记（stale / orphan）。
+ *
+ * 段落增删改顺序会改变归属或新增未挂载段；而在大纲与映射都没动的前提下，
+ * 已挂载段无论怎么打字都保持原有 stale/非 stale，未挂载的非空段也只在
+ * 「空白 <-> 非空」跨边界时才切换 orphan。
+ */
+export function canReuseOutlineMarks(
+  prev: readonly Paragraph[],
+  next: readonly Paragraph[],
+  mappedIds: ReadonlySet<ID>,
+): boolean {
+  if (prev === next) return true
+  if (prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i]
+    const b = next[i]
+    if (a.id !== b.id) return false
+    if (a.text === b.text) continue
+    if (mappedIds.has(a.id)) continue
+    const aEmpty = a.text.trim().length === 0
+    const bEmpty = b.text.trim().length === 0
+    if (aEmpty !== bEmpty) return false
+  }
+  return true
+}
+
+/**
  * 标记节点「已同步」：清掉 editedAt。
  *
  * 对应需求 5.3 的两条手动收敛路径（改完正文后确认、或有意保留现状）——

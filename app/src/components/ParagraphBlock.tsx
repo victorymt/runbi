@@ -30,11 +30,7 @@ let resizeScheduled: number | null = null
 let resizeScheduledType: 'raf' | 'timer' | null = null
 let lastViewportWidth = typeof window !== 'undefined' ? window.innerWidth : 0
 
-function batchAutosizeAll(): void {
-  resizeScheduled = null
-  resizeScheduledType = null
-  const els: HTMLTextAreaElement[] = []
-  for (const entry of editors.values()) els.push(entry.el)
+function batchAutosizeElements(els: HTMLTextAreaElement[]): void {
   if (els.length === 0) return
   // 写 -> 读 -> 写 三阶段批处理：把 N 次强制同步回流压成 1 次
   for (const el of els) el.style.height = 'auto'
@@ -42,6 +38,36 @@ function batchAutosizeAll(): void {
   for (let i = 0; i < els.length; i += 1) {
     els[i].style.height = `${heights[i]}px`
   }
+}
+
+function batchAutosizeAll(): void {
+  resizeScheduled = null
+  resizeScheduledType = null
+  const els: HTMLTextAreaElement[] = []
+  for (const entry of editors.values()) els.push(entry.el)
+  batchAutosizeElements(els)
+}
+
+const pendingAutosize = new Set<HTMLTextAreaElement>()
+let autosizeQueued = false
+
+function flushPendingAutosize(): void {
+  autosizeQueued = false
+  if (pendingAutosize.size === 0) return
+  const els = Array.from(pendingAutosize).filter((el) => el.isConnected)
+  pendingAutosize.clear()
+  batchAutosizeElements(els)
+}
+
+/**
+ * 首屏挂载与批量替换会把同一 commit 里的多个段落同时排入微任务队列，
+ * 合并为一次 write -> read -> write，避免每个 textarea 独立触发强制回流。
+ */
+function scheduleBatchAutosize(el: HTMLTextAreaElement): void {
+  pendingAutosize.add(el)
+  if (autosizeQueued) return
+  autosizeQueued = true
+  queueMicrotask(flushPendingAutosize)
 }
 
 function cancelScheduledResize(): void {
@@ -86,6 +112,8 @@ function registerEditor(pid: ID, el: HTMLTextAreaElement, composing: boolean): v
 }
 
 function unregisterEditor(pid: ID): void {
+  const entry = editors.get(pid)
+  if (entry) pendingAutosize.delete(entry.el)
   editors.delete(pid)
   if (editors.size === 0 && resizeListening) {
     if (typeof window !== 'undefined') {
@@ -264,7 +292,7 @@ export const ParagraphBlock = memo(function ParagraphBlock({
       el.value = para.text
       if (focused) applyCaret(el, Math.min(caret, para.text.length))
     }
-    autosize(el)
+    scheduleBatchAutosize(el)
   }, [para.text])
 
   // ---- store 驱动的激活：DOM 一提交就同步聚焦 ----

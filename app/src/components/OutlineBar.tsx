@@ -17,7 +17,8 @@ import { nodeForParagraph } from '../lib/outline'
  * Editor 需要同一份判断来给根节点加类（决定正文底部留白），抽出来避免两处条件漂移。
  */
 export function useOutlineBar(): { visible: boolean; open: boolean } {
-  const doc = useApp((s) => s.doc)
+  // 只关心文档是否存在，避免每次键入正文都触发大纲条重渲染
+  const doc = useApp((s) => s.doc !== null)
   const sheet = useApp((s) => s.sheet)
   const outline = useApp((s) => s.outline)
   const open = useApp((s) => s.outlineBarOpen)
