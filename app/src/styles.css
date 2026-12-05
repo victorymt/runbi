@@ -856,8 +856,8 @@ body:has(.app--bar-collapsed) {
 }
 
 .card-tool:disabled {
-  /* 基础态是 opacity: 0.6，用 0.9 倍乘算落到 0.45，既与可用态拉开差距又守住暗色可读下限 */
-  opacity: calc(0.9 * var(--opacity-disabled));
+  /* 基础态是 opacity: 0.6，用 0.9 倍乘算落到 0.45，clamp 守住暗色可读下限 */
+  opacity: clamp(0.45, calc(0.9 * var(--opacity-disabled)), 1);
   cursor: not-allowed;
 }
 
@@ -2370,8 +2370,15 @@ body:has(.app--bar-collapsed) {
 }
 
 .outline-bar-edit {
+  position: relative;
   height: 28px;
   padding: 0 11px;
+}
+
+.outline-bar-edit::after {
+  content: '';
+  position: absolute;
+  inset: -8px -4px;
 }
 
 .outline-bar-collapse {
@@ -2390,7 +2397,7 @@ body:has(.app--bar-collapsed) {
 
 .outline-bar--collapsed {
   left: auto;
-  right: 12px;
+  right: max(12px, calc((100% - 720px) / 2));
   width: auto;
   padding: 0 4px;
   justify-content: flex-end;

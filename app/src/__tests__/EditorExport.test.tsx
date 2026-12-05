@@ -6,6 +6,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Editor } from '../components/Editor'
+import { downloadDocFile } from '../lib/export'
 import { useApp } from '../store'
 import { makeDoc, seedState } from './helpers'
 
@@ -51,5 +52,19 @@ describe('Editor 导出菜单', () => {
     expect(blobArg).toBeInstanceOf(Blob)
     expect(await blobArg!.text()).toBe('# 测试文稿\n\n第一段内容\n\n第二段内容')
     expect(useApp.getState().toasts.some((t) => t.text.includes('MD'))).toBe(true)
+  })
+
+  it('downloadDocFile 在 click 抛错时仍清理临时 <a> 元素，不残留 DOM', () => {
+    const createObjectURL = vi.fn<(obj: Blob | MediaSource) => string>(() => 'blob:mock-url')
+    const revokeObjectURL = vi.fn<(url: string) => void>()
+    Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true })
+    Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURL, configurable: true })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+
+    const ok = downloadDocFile({ title: '测试', paragraphs: [{ id: 'p1', text: '正文' }] }, 'txt')
+    expect(ok).toBe(false)
+    expect(document.body.querySelectorAll('a[download]')).toHaveLength(0)
   })
 })

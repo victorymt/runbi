@@ -112,6 +112,58 @@ export function ResultCard(): JSX.Element | null {
     void s.startRun(run.actionId, { instruction: run.instruction, mode: run.mode })
   }
 
+  let bodyContent: JSX.Element
+  if (failed) {
+    bodyContent = (
+      <div className="result-text result-text--error">
+        {run.error?.message ?? '生成失败，检查一下 AI 设置再试'}
+        {run.error?.detail && (
+          <details className="prompt-details">
+            <summary>查看详情</summary>
+            <pre className="prompt-preview">{run.error.detail}</pre>
+          </details>
+        )}
+      </div>
+    )
+  } else if (showDiff && diffParts) {
+    let diffBody: JSX.Element | JSX.Element[]
+    if (stats && !stats.hasChanges) {
+      diffBody = <span className="muted">与原文完全一致，没有改动。</span>
+    } else {
+      diffBody = diffParts.map((part, i) => {
+        if (part.op === 'delete') {
+          return (
+            <del key={i} className="diff-del">
+              {part.text}
+            </del>
+          )
+        }
+        if (part.op === 'insert') {
+          return (
+            <ins key={i} className="diff-ins">
+              {part.text}
+            </ins>
+          )
+        }
+        return <span key={i}>{part.text}</span>
+      })
+    }
+    bodyContent = (
+      <div className="result-text result-diff" aria-label="修订对比视图">
+        {diffBody}
+      </div>
+    )
+  } else {
+    let textContent: string | JSX.Element | null = run.text
+    if (!textContent && streaming) textContent = <span className="muted">正在生成…</span>
+    bodyContent = (
+      <div className="result-text">
+        {textContent}
+        {streaming && <span className="stream-caret" />}
+      </div>
+    )
+  }
+
   return (
     <div className="result-card" ref={cardRef} aria-busy={streaming}>
       <div className="result-head">
@@ -135,46 +187,7 @@ export function ResultCard(): JSX.Element | null {
         </div>
       )}
 
-      {failed ? (
-        <div className="result-text result-text--error">
-          {run.error?.message ?? '生成失败，检查一下 AI 设置再试'}
-          {run.error?.detail && (
-            <details className="prompt-details">
-              <summary>查看详情</summary>
-              <pre className="prompt-preview">{run.error.detail}</pre>
-            </details>
-          )}
-        </div>
-      ) : showDiff && diffParts ? (
-        <div className="result-text result-diff" aria-label="修订对比视图">
-          {stats && !stats.hasChanges ? (
-            <span className="muted">与原文完全一致，没有改动。</span>
-          ) : (
-            diffParts.map((part, i) => {
-              if (part.op === 'delete') {
-                return (
-                  <del key={i} className="diff-del">
-                    {part.text}
-                  </del>
-                )
-              }
-              if (part.op === 'insert') {
-                return (
-                  <ins key={i} className="diff-ins">
-                    {part.text}
-                  </ins>
-                )
-              }
-              return <span key={i}>{part.text}</span>
-            })
-          )}
-        </div>
-      ) : (
-        <div className="result-text">
-          {run.text || (streaming ? <span className="muted">正在生成…</span> : null)}
-          {streaming && <span className="stream-caret" />}
-        </div>
-      )}
+      {bodyContent}
 
       {readOnly && <p className="result-note">只读模式：可以看结果，但不能应用到正文。退出只读后再接受。</p>}
 

@@ -7,13 +7,16 @@ import type { Doc } from '../types'
 
 export type ExportFormat = 'txt' | 'md'
 
-/** 文件名清洗：去掉各平台不允许的路径/特殊字符，控制长度，空标题回退默认名 */
+/** 文件名清洗：去掉非法路径/特殊字符及首尾点号，按码点截断长度，空标题回退默认名 */
 export function exportFileName(title: string, format: ExportFormat): string {
-  const cleaned = title
+  const sanitized = title
     .replace(/[\\/:*?"<>|\r\n\t]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 80)
+    .replace(/^\.+|\.+$/g, '')
+    .trim()
+  // 按 Unicode 码点截断，避免把非 BMP 字符（emoji / 生僻字）劈成孤立代理项
+  const cleaned = Array.from(sanitized).slice(0, 80).join('').replace(/\.+$/g, '').trim()
   const base = cleaned || '未命名文档'
   return `${base}.${format}`
 }
@@ -36,19 +39,20 @@ export function downloadDocFile(doc: Pick<Doc, 'title' | 'paragraphs'>, format: 
   const mime = format === 'md' ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8'
   const blob = new Blob([content], { type: mime })
   const url = URL.createObjectURL(blob)
+  let a: HTMLAnchorElement | null = null
   try {
-    const a = document.createElement('a')
+    a = document.createElement('a')
     a.href = url
     a.download = exportFileName(doc.title, format)
     a.hidden = true
     document.body.appendChild(a)
     a.click()
-    document.body.removeChild(a)
     return true
   } catch {
     return false
   } finally {
+    if (a && a.parentNode) a.parentNode.removeChild(a)
     // 延迟释放：部分移动浏览器在 click 返回后才异步读取 Blob URL
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    globalThis.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 }

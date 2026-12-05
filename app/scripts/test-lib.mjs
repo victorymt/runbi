@@ -3584,9 +3584,17 @@ test('diff: diffStats 计算字数与增减差值', () => {
 
 // ---------------- export（文档导出） ----------------
 
-test('export: exportFileName 清洗非法路径字符并处理空标题', () => {
+test('export: exportFileName 清洗非法路径字符、首尾点号并按码点截断', () => {
   eq(exportFileName('第一章：风起/云涌*?', 'md'), '第一章：风起 云涌.md')
   eq(exportFileName('   ', 'txt'), '未命名文档.txt')
+  eq(exportFileName('...', 'txt'), '未命名文档.txt')
+  eq(exportFileName('..草稿..', 'md'), '草稿.md')
+  // 79 个字符 + 1 个非 BMP emoji（占 2 UTF-16 码元）：按码点截断应保留完整字符（无孤立代理项）
+  const withEmoji = `${'a'.repeat(79)}🖋`
+  const name = exportFileName(withEmoji, 'md')
+  const hasLoneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(name)
+  ok(!hasLoneSurrogate, '按字符截断不应产生孤立 UTF-16 代理项')
+  eq(name, `${'a'.repeat(79)}🖋.md`)
 })
 
 test('export: formatDocExport 区分 txt 与 md 格式', () => {
@@ -3651,7 +3659,7 @@ test('styles.css: 原生滚动条跟随明暗模式且禁用态图标保持可�
   const darkBlock = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/s)
   ok(Boolean(darkBlock), '应存在暗色 :root 令牌块')
   const darkThumb = darkBlock[1].match(/--scrollbar-thumb:\s*oklch\(([0-9.]+)%/)
-  ok(Boolean(darkThumb) && Number(darkThumb[1]) >= 52, '暗色应覆写 --scrollbar-thumb（≥52% 以达 3:1）')
+  ok(Boolean(darkThumb) && Number(darkThumb[1]) >= 54, '暗色应覆写 --scrollbar-thumb（≥54% 以达 3:1）')
   ok(
     /\.editor-scroll[\s\S]*?\.sheet-body[\s\S]*?\.prompt-preview\s*\{[^}]*scrollbar-width:\s*thin;[^}]*scrollbar-color:\s*var\(--scrollbar-thumb\)\s+transparent;/s.test(
       css,

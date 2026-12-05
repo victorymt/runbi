@@ -262,7 +262,7 @@ describe('ContextSheet', () => {
     const user = userEvent.setup()
     const doc = makeCtxDoc()
     openSheet(doc, [noteCard({ text: '主角叫林深，性格克制' })])
-    render(<ContextSheet />)
+    const { rerender } = render(<ContextSheet />)
 
     // 默认收起时不渲染预览内容
     expect(screen.queryByRole('button', { name: '复制提示词' })).toBeNull()
@@ -272,5 +272,12 @@ describe('ContextSheet', () => {
     const pre = document.querySelector('.prompt-preview')
     expect(pre?.textContent ?? '').toContain('主角叫林深，性格克制')
     expect(pre?.textContent ?? '').toContain('第一段')
+
+    // 关闭面板再重开后，预览默认自动收起（关闭期间不在后台保留展开态）
+    useApp.setState({ sheet: null })
+    rerender(<ContextSheet />)
+    useApp.setState({ sheet: 'context' })
+    rerender(<ContextSheet />)
+    expect(screen.queryByRole('button', { name: '复制提示词' })).toBeNull()
   })
 })

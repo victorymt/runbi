@@ -151,7 +151,8 @@ function diffTokenLists(a: string[], b: string[]): DiffPart[] | null {
   } else if (midB.length === 0) {
     parts.push({ op: 'delete', text: midA.join('') })
   } else {
-    if (midA.length * midB.length > MAX_LCS_CELLS) return null
+    // lcsDiff 实际分配 (midA.length + 1) * (midB.length + 1) 的 Int32Array，上限按实际格数校验
+    if ((midA.length + 1) * (midB.length + 1) > MAX_LCS_CELLS) return null
     parts.push(...lcsDiff(midA, midB))
   }
 

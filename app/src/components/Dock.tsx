@@ -5,6 +5,7 @@ import { DEFAULT_ACTIONS } from '../lib/actions'
 import type { AiActionId } from '../types'
 import { commitActiveParagraph } from './ParagraphBlock'
 import { copyText } from '../lib/clipboard'
+import { formatDocExport } from '../lib/export'
 
 /** dock 上最多直出几个动作，其余走 action sheet（顺序跟用户在设置里的排布一致） */
 const DOCK_ACTION_COUNT = 3
@@ -125,7 +126,7 @@ export function Dock(): JSX.Element {
   async function copyAll() {
     const doc = useApp.getState().doc
     if (!doc) return
-    const text = doc.paragraphs.map((p) => p.text).join('\n\n')
+    const text = formatDocExport(doc, 'txt')
     const ok = await copyText(text)
     toast(ok ? `已复制全文（${text.length} 字）` : '复制失败，请长按选中后复制', ok ? 'success' : 'error')
   }

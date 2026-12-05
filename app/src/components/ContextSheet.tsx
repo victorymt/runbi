@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useApp } from '../store'
 import { buildPrompt, estimateBudget } from '../lib/context'
 import { copyText } from '../lib/clipboard'
@@ -59,6 +59,10 @@ export function ContextSheet() {
   const [noteLabel, setNoteLabel] = useState('')
   // 发送前预览默认收起，只在用户展开时才实时组装完整 prompt，避免平时多算一份大字符串
   const [previewOpen, setPreviewOpen] = useState(false)
+  // 面板关闭时收起预览，避免以后再打开时或关闭期间在后台持续组装
+  useEffect(() => {
+    if (sheet !== 'context') setPreviewOpen(false)
+  }, [sheet])
   // 正在编辑的手动卡片（目前只支持备注：段落卡内容跟着文档走，改标题意义不大）
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editText, setEditText] = useState('')
@@ -72,8 +76,9 @@ export function ContextSheet() {
   const target = targetIndex >= 0 ? paragraphs[targetIndex] : null
 
   // 预算按「润色」估算：上下文 + 目标段落两块和动作无关，够用且不会因为动作不同跳来跳去
+  // 面板关闭时不参与后台重算（ContextSheet 常驻挂载）
   const promptInput = useMemo<BuildPromptInput | null>(() => {
-    if (!doc || !target) return null
+    if (sheet !== 'context' || !doc || !target) return null
     return {
       actionId: 'polish',
       target,
@@ -84,7 +89,7 @@ export function ContextSheet() {
       outlineNodes,
       settings,
     }
-  }, [doc, target, targetIndex, cards, outlineNodes, settings])
+  }, [sheet, doc, target, targetIndex, cards, outlineNodes, settings])
 
   const budget = useMemo(() => {
     if (!promptInput) return null
