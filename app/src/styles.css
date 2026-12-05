@@ -2534,6 +2534,17 @@ body:has(.app--bar-collapsed) {
   }
 }
 
+/* 整库备份预览摘要列表 */
+.backup-stats {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
 /* ---------------- 减弱动效偏好降级 ---------------- */
 @media (prefers-reduced-motion: reduce) {
   *,

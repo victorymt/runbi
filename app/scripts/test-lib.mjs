@@ -11,6 +11,18 @@ import { fileURLToPath } from 'node:url'
 import { estimateTokens, estimateTokensOfParagraphs } from '../src/lib/token.ts'
 import { diffStats, diffText, tokenizeForDiff } from '../src/lib/diff.ts'
 import { exportFileName, formatDocExport } from '../src/lib/export.ts'
+import {
+  BACKUP_APP,
+  BACKUP_VERSION,
+  backupFileName,
+  buildLibraryBackup,
+  mergeImportedSettings,
+  parseLibraryBackup,
+  resolveBackupImportEntries,
+  serializeLibraryBackup,
+  summarizeLibraryBackup,
+} from '../src/lib/backup.ts'
+import { DEFAULT_SETTINGS } from '../src/lib/storage.ts'
 import { classifyHttpError } from '../src/lib/ai.ts'
 import {
   docTitleFromText,
@@ -3608,6 +3620,181 @@ test('export: formatDocExport 区分 txt 与 md 格式', () => {
   eq(formatDocExport(sample, 'txt'), '第一段。\n\n第二段。')
   eq(formatDocExport(sample, 'md'), '# 夜行记\n\n第一段。\n\n第二段。')
   eq(formatDocExport({ title: '   ', paragraphs: sample.paragraphs }, 'md'), '第一段。\n\n第二段。')
+})
+
+// ---------------- backup（整库导出与导入） ----------------
+
+function sampleBackupEntries() {
+  return [
+    {
+      doc: {
+        id: 'd-1',
+        title: '山海经笔记',
+        paragraphs: [
+          { id: 'p-1', text: '第一段正文。' },
+          { id: 'p-2', text: '第二段正文。' },
+        ],
+        createdAt: 1700000000000,
+        updatedAt: 1700000010000,
+      },
+      context: {
+        version: 1,
+        cards: [
+          { id: 'c-1', kind: 'note', label: '风格提示', text: '保持克制', source: 'user', enabled: true },
+          { id: 'c-2', kind: 'paragraphs', label: '首段', paragraphIds: ['p-1'], source: 'user', enabled: true },
+        ],
+        autoExcluded: ['p-2'],
+      },
+      outline: {
+        version: 1,
+        nodes: [{ id: 'o-1', title: '开篇', level: 1, paragraphIds: ['p-1', 'p-2'], note: '交代背景' }],
+        sourceSig: '2:6,6:第一段正文。',
+        extractedAt: 1700000005000,
+        adopted: true,
+      },
+    },
+  ]
+}
+
+test('backup: buildLibraryBackup 默认剥离 API Key，显式开启才保留', () => {
+  const settings = { ...DEFAULT_SETTINGS, baseUrl: 'https://api.example.com/v1', apiKey: 'sk-secret', model: 'm1' }
+  const stripped = buildLibraryBackup({ docs: sampleBackupEntries(), settings, now: 1700000000000 })
+  eq(stripped.app, BACKUP_APP)
+  eq(stripped.version, BACKUP_VERSION)
+  eq(stripped.includesApiKey, false)
+  eq(stripped.settings.apiKey, '')
+  eq(stripped.settings.baseUrl, 'https://api.example.com/v1')
+
+  const withKey = buildLibraryBackup({
+    docs: sampleBackupEntries(),
+    settings,
+    includeApiKey: true,
+    now: 1700000000000,
+  })
+  eq(withKey.includesApiKey, true)
+  eq(withKey.settings.apiKey, 'sk-secret')
+})
+
+test('backup: parseLibraryBackup 拒绝非法格式、非 runbi、高版本与空备份', () => {
+  eq(parseLibraryBackup('   ').ok, false)
+  eq(parseLibraryBackup('{not-json').ok, false)
+  eq(parseLibraryBackup('[]').ok, false)
+  const wrongApp = parseLibraryBackup(JSON.stringify({ app: 'other', version: 1, docs: sampleBackupEntries() }))
+  eq(wrongApp.ok, false)
+  ok(wrongApp.error.includes('润笔'))
+  const newer = parseLibraryBackup(JSON.stringify({ app: BACKUP_APP, version: 99, docs: sampleBackupEntries() }))
+  eq(newer.ok, false)
+  ok(newer.error.includes('升级'))
+  eq(parseLibraryBackup(JSON.stringify({ app: BACKUP_APP, version: 1, docs: 'bad' })).ok, false)
+  eq(parseLibraryBackup(JSON.stringify({ app: BACKUP_APP, version: 1, docs: [] })).ok, false)
+})
+
+test('backup: parseLibraryBackup 清洗脏数据、裁剪悬空段落引用并跳过坏文档', () => {
+  const dirty = {
+    app: BACKUP_APP,
+    version: BACKUP_VERSION,
+    exportedAt: -5,
+    includesApiKey: true, // 故意与真实空 Key 不符，解析应按实际设置派生
+    settings: {
+      baseUrl: null,
+      apiKey: '   ',
+      model: 'custom-model',
+      temperature: 99,
+      maxTokens: -1,
+      contextWindow: 12000,
+    },
+    docs: [
+      null,
+      { doc: { id: 'bad', paragraphs: 'not-array' } },
+      {
+        doc: {
+          id: 'd-dup',
+          title: '  ',
+          paragraphs: [{ id: 'p-a', text: '有效段落' }, { id: 'p-bad', text: 123 }],
+        },
+        context: {
+          version: 1,
+          cards: [
+            { id: 'c-keep', kind: 'paragraphs', label: '在', paragraphIds: ['p-a', 'p-ghost'], source: 'user', enabled: true },
+            { id: 'c-drop', kind: 'paragraphs', label: '全空', paragraphIds: ['p-ghost'], source: 'user', enabled: true },
+          ],
+          autoExcluded: ['p-a', 'p-ghost'],
+        },
+        outline: {
+          version: 1,
+          nodes: [{ id: 'n-1', title: '章节一', level: 3, paragraphIds: ['p-a', 'p-ghost'] }],
+          adopted: true,
+        },
+      },
+      {
+        // 同文件重复 id + 空段落数组：应重分配不同 id 并补回 1 个空段
+        doc: { id: 'd-dup', title: '第二篇', paragraphs: [] },
+      },
+    ],
+  }
+  const parsed = parseLibraryBackup(JSON.stringify(dirty))
+  eq(parsed.ok, true)
+  eq(parsed.skippedDocs, 2)
+  eq(parsed.backup.docs.length, 2)
+  eq(parsed.backup.includesApiKey, false)
+  eq(parsed.backup.settings.baseUrl, '')
+  eq(parsed.backup.settings.temperature, 2)
+  eq(parsed.backup.docs[0].doc.title, '未命名文档')
+  eq(parsed.backup.docs[0].doc.paragraphs.length, 1)
+  eq(parsed.backup.docs[0].context.cards.length, 1)
+  eq(parsed.backup.docs[0].context.cards[0].paragraphIds, ['p-a'])
+  eq(parsed.backup.docs[0].context.autoExcluded, ['p-a'])
+  eq(parsed.backup.docs[0].outline.nodes[0].level, 1)
+  eq(parsed.backup.docs[0].outline.nodes[0].paragraphIds, ['p-a'])
+  ok(parsed.backup.docs[1].doc.id !== parsed.backup.docs[0].doc.id, '同备份内重复 doc.id 应重分配')
+  eq(parsed.backup.docs[1].doc.paragraphs.length, 1)
+})
+
+test('backup: resolveBackupImportEntries 合并模式另存同 ID 副本，覆盖模式保留原 ID', () => {
+  const entries = sampleBackupEntries()
+  let seq = 0
+  const merged = resolveBackupImportEntries(entries, new Set(['d-1']), 'merge', () => `gen-${++seq}`)
+  eq(merged.renamedCount, 1)
+  eq(merged.entries[0].doc.id, 'gen-1')
+  eq(merged.entries[0].doc.title, '山海经笔记（导入）')
+  eq(merged.entries[0].outline.nodes.length, 1)
+
+  const replaced = resolveBackupImportEntries(entries, new Set(['d-1']), 'replace', () => `gen-${++seq}`)
+  eq(replaced.renamedCount, 0)
+  eq(replaced.entries[0].doc.id, 'd-1')
+  eq(replaced.entries[0].doc.title, '山海经笔记')
+})
+
+test('backup: mergeImportedSettings 导入脱敏备份时保留本机 API Key', () => {
+  const current = { ...DEFAULT_SETTINGS, baseUrl: 'https://old.example/v1', apiKey: 'sk-local', model: 'old' }
+  const importedWithoutKey = { ...DEFAULT_SETTINGS, baseUrl: 'https://new.example/v1', apiKey: '', model: 'new' }
+  const merged = mergeImportedSettings(current, importedWithoutKey)
+  eq(merged.baseUrl, 'https://new.example/v1')
+  eq(merged.model, 'new')
+  eq(merged.apiKey, 'sk-local')
+
+  const importedWithKey = { ...importedWithoutKey, apiKey: 'sk-backup' }
+  eq(mergeImportedSettings(current, importedWithKey).apiKey, 'sk-backup')
+})
+
+test('backup: backupFileName 与 summarizeLibraryBackup 摘要', () => {
+  const ts = new Date(2026, 4, 8, 9, 5, 0).getTime()
+  eq(backupFileName(ts), 'runbi-backup-20260508-0905.json')
+  const backup = buildLibraryBackup({
+    docs: sampleBackupEntries(),
+    settings: { ...DEFAULT_SETTINGS, apiKey: 'sk-1' },
+    includeApiKey: true,
+    now: ts,
+  })
+  const roundTrip = parseLibraryBackup(serializeLibraryBackup(backup))
+  eq(roundTrip.ok, true)
+  const summary = summarizeLibraryBackup(roundTrip.backup)
+  eq(summary.docCount, 1)
+  eq(summary.totalChars, 12)
+  eq(summary.withOutlineCount, 1)
+  eq(summary.withContextCount, 1)
+  eq(summary.hasSettings, true)
+  eq(summary.includesApiKey, true)
 })
 
 // ---------------- styles.css 视觉与可访问性契约 ----------------

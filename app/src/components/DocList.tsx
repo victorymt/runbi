@@ -58,6 +58,14 @@ export function DocList() {
           <span className="topbar-sub">AI 段落编辑器</span>
         </div>
         <div className="topbar-actions">
+          <button
+            type="button"
+            className="text-btn"
+            onClick={() => openSheet('backup')}
+            aria-label="整库备份与恢复"
+          >
+            备份
+          </button>
           <button type="button" className="text-btn" onClick={() => openSheet('settings')} aria-label="设置">
             设置
           </button>
@@ -175,7 +183,7 @@ export function DocList() {
             </section>
           )}
 
-          <p className="doclist-foot">文档只保存在这台设备的浏览器里。换设备或清缓存后需要重新导入。</p>
+          <p className="doclist-foot">文档只保存在这台设备的浏览器里，可随时通过右上角「备份」导出或恢复整库。</p>
         </div>
       </div>
     </div>

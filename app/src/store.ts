@@ -79,6 +79,8 @@ import {
 import {
   DEFAULT_SETTINGS,
   deleteDocData,
+  importLibraryEntries,
+  loadAllDocEntries,
   loadDoc,
   loadDocContext,
   loadDocMetas,
@@ -91,6 +93,13 @@ import {
   saveOpenTabs,
   saveSettings,
 } from './lib/storage'
+import {
+  buildLibraryBackup,
+  mergeImportedSettings,
+  resolveBackupImportEntries,
+  type BackupImportMode,
+  type LibraryBackup,
+} from './lib/backup'
 
 /** 自动上下文：向前取几段、向后取几段 */
 
@@ -173,6 +182,16 @@ interface AppState {
   renameDoc: (title: string) => void
   deleteDoc: (id: ID) => Promise<void>
   importText: (raw: string, title?: string) => Promise<void>
+
+  // ---- backup（整库导出 / 导入）----
+  exportLibraryBackup: (opts?: { includeApiKey?: boolean }) => Promise<LibraryBackup | null>
+  importLibraryBackup: (
+    backup: LibraryBackup,
+    opts: { mode: BackupImportMode; restoreSettings: boolean },
+  ) => Promise<
+    | { ok: true; importedDocs: number; renamedDocs: number; restoredSettings: boolean }
+    | { ok: false; error: string }
+  >
 
   // ---- tabs ----
   /** 切到另一个已打开的标签 */
@@ -908,6 +927,114 @@ export const useApp = create<AppState>((set, get) => ({
     if (!(await persistNewDoc(doc, '导入失败：浏览器存储不可用'))) return
     attachTab(doc)
     get().toast(`已导入 ${paragraphs.length} 段`, 'success')
+  },
+
+  // ---------------- backup ----------------
+  exportLibraryBackup: async (opts) => {
+    try {
+      // 先把防抖计时器里的最新编辑落盘，再进写队列读整库，保证导出快照最新且一致
+      await flushSave()
+      const entries = await enqueueWrite(() => loadAllDocEntries())
+      return buildLibraryBackup({
+        docs: entries,
+        settings: get().settings,
+        includeApiKey: opts?.includeApiKey,
+      })
+    } catch {
+      get().toast('导出失败：无法读取本地数据', 'error')
+      return null
+    }
+  },
+
+  importLibraryBackup: async (backup, opts) => {
+    // 导入前先排空待保存任务：防止覆盖旧文档后防抖计时器延迟回写把备份盖回去
+    try {
+      await flushSave()
+    } catch {
+      // flushSave 内部已经提示过保存异常，继续走后续写队列导入
+    }
+
+    let result: {
+      entries: ReturnType<typeof resolveBackupImportEntries>['entries']
+      renamedCount: number
+      nextSettings?: AiSettings
+      nextMetas: DocMeta[]
+    }
+    try {
+      result = await enqueueWrite(async () => {
+        const existingIds =
+          opts.mode === 'merge' ? new Set((await loadDocMetas()).map((m) => m.id)) : new Set<ID>()
+        const { entries, renamedCount } = resolveBackupImportEntries(backup.docs, existingIds, opts.mode)
+        const nextSettings =
+          opts.restoreSettings && backup.settings
+            ? mergeImportedSettings(get().settings, backup.settings)
+            : undefined
+        const nextMetas = await importLibraryEntries({
+          entries,
+          mode: opts.mode,
+          settings: nextSettings,
+        })
+        return { entries, renamedCount, nextSettings, nextMetas }
+      })
+    } catch {
+      get().toast('导入失败：浏览器存储不可用或空间不足', 'error')
+      return { ok: false, error: '浏览器存储不可用或空间不足' }
+    }
+
+    // 同会话里曾删除过的文档 id 若被备份导回，必须摘掉墓碑，否则后续编辑会被 persistDoc 跳过
+    for (const entry of result.entries) {
+      deletedDocs.delete(entry.doc.id)
+    }
+
+    const prevSettings = get().settings
+    if (opts.mode === 'replace') {
+      stopStream()
+      abortOutlineRequests()
+      set({
+        docMetas: result.nextMetas,
+        doc: null,
+        activeParagraphId: null,
+        contextCards: [],
+        autoExcluded: [],
+        outline: emptyOutline(),
+        outlineLoading: false,
+        outlineCheck: null,
+        outlineCheckLoading: false,
+        outlineCheckDismissed: [],
+        locatedRange: null,
+        history: emptyHistory(),
+        historyMeta: null,
+        run: null,
+        tabIds: [],
+        parkedTabs: {},
+        listOpen: true,
+        readOnly: false,
+        ...(result.nextSettings ? { settings: result.nextSettings } : {}),
+      })
+    } else {
+      set({
+        docMetas: result.nextMetas,
+        ...(result.nextSettings ? { settings: result.nextSettings } : {}),
+      })
+      if (
+        result.nextSettings &&
+        (result.nextSettings.autoPrev !== prevSettings.autoPrev ||
+          result.nextSettings.autoNext !== prevSettings.autoNext)
+      ) {
+        const { doc, activeParagraphId } = get()
+        if (doc && activeParagraphId) {
+          const idx = doc.paragraphs.findIndex((p) => p.id === activeParagraphId)
+          if (idx >= 0) get().rebuildAutoContext(idx)
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      importedDocs: result.entries.length,
+      renamedDocs: result.renamedCount,
+      restoredSettings: Boolean(result.nextSettings),
+    }
   },
 
   // ---------------- editing ----------------

@@ -1,5 +1,6 @@
 import { get, set, del } from 'idb-keyval'
 import type { AiSettings, Doc, DocMeta, ID, StoredContext, StoredOutline } from '../types'
+import type { BackupDocEntry, BackupImportMode } from './backup.ts'
 import { DEFAULT_ACTIONS, normalizeActions } from './actions.ts'
 import { normalizeStoredContext } from './context-cards.ts'
 import { normalizeStoredOutline } from './outline.ts'
@@ -85,7 +86,7 @@ function pickRange(v: unknown, fallback: number, min: number, max: number): numb
  * `null` / 数字 / 负数这类脏字段会盖掉默认值，而设置页会直接 `settings.baseUrl.trim()`、
  * `value={settings.model}` —— 一崩就是白屏。逐字段做类型校验，未知字段一律丢弃。
  */
-function sanitizeSettings(raw: unknown): AiSettings {
+export function sanitizeSettings(raw: unknown): AiSettings {
   const d = defaultSettings()
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return d
   const r = raw as Record<string, unknown>
@@ -174,19 +175,22 @@ export async function loadDoc(id: string): Promise<Doc | null> {
   }
 }
 
-/** 保存文档并同步索引。索引里只存轻量元信息。 */
-export async function saveDoc(doc: Doc): Promise<DocMeta[]> {
-  await set(docKey(doc.id), doc)
-  const metas = await loadDocMetas()
+function docMetaOf(doc: Doc): DocMeta {
   const chars = doc.paragraphs.reduce((n, p) => n + p.text.length, 0)
-  const meta: DocMeta = {
+  return {
     id: doc.id,
     title: doc.title,
     updatedAt: doc.updatedAt,
     chars,
   }
+}
+
+/** 保存文档并同步索引。索引里只存轻量元信息。 */
+export async function saveDoc(doc: Doc): Promise<DocMeta[]> {
+  await set(docKey(doc.id), doc)
+  const metas = await loadDocMetas()
   const next = metas.filter((m) => m.id !== doc.id)
-  next.push(meta)
+  next.push(docMetaOf(doc))
   await writeIndex(next)
   return next
 }
@@ -226,4 +230,69 @@ export async function deleteDocData(id: string): Promise<DocMeta[]> {
   const next = metas.filter((m) => m.id !== id)
   await writeIndex(next)
   return next
+}
+
+/** 读取整库全部文档及关联的上下文、大纲快照（跳过已缺失正文的孤立索引条目）。 */
+export async function loadAllDocEntries(): Promise<BackupDocEntry[]> {
+  const metas = await loadDocMetas()
+  const raw = await Promise.all(
+    metas.map(async (m) => {
+      const [doc, context, outline] = await Promise.all([
+        loadDoc(m.id),
+        loadDocContext(m.id),
+        loadDocOutline(m.id),
+      ])
+      return doc ? { doc, context, outline } : null
+    }),
+  )
+  return raw.filter((item): item is BackupDocEntry => item !== null)
+}
+
+function sortMetas(metas: DocMeta[]): DocMeta[] {
+  return [...metas].sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+/**
+ * 把备份里的文档（及可选设置）写入 IndexedDB。
+ * 覆盖模式下遵循「先写新数据，再删旧残留」：避免写入中途配额失败把旧库先清空。
+ */
+export async function importLibraryEntries(opts: {
+  entries: BackupDocEntry[]
+  mode: BackupImportMode
+  settings?: AiSettings
+}): Promise<DocMeta[]> {
+  const oldMetas = opts.mode === 'replace' ? await loadDocMetas() : []
+  const currentMetas = opts.mode === 'merge' ? await loadDocMetas() : []
+
+  await Promise.all(
+    opts.entries.map(async ({ doc, context, outline }) => {
+      await Promise.all([
+        set(docKey(doc.id), doc),
+        set(ctxKey(doc.id), context),
+        set(outlineKey(doc.id), outline),
+      ])
+    }),
+  )
+
+  const newMetas = opts.entries.map((e) => docMetaOf(e.doc))
+  const newIds = new Set(newMetas.map((m) => m.id))
+  const merged =
+    opts.mode === 'merge'
+      ? sortMetas([...currentMetas.filter((m) => !newIds.has(m.id)), ...newMetas])
+      : sortMetas(newMetas)
+
+  await set(K_INDEX, merged)
+  if (opts.settings) {
+    await saveSettings(opts.settings)
+  }
+
+  if (opts.mode === 'replace') {
+    await saveOpenTabs({ tabIds: [], activeId: null, listOpen: true })
+    const obsoleteIds = oldMetas.map((m) => m.id).filter((id) => !newIds.has(id))
+    await Promise.all(
+      obsoleteIds.map((id) => Promise.all([del(docKey(id)), del(ctxKey(id)), del(outlineKey(id))])),
+    )
+  }
+
+  return merged
 }

@@ -8,6 +8,7 @@ import { SettingsSheet } from './components/SettingsSheet'
 import { ActionEditorSheet } from './components/ActionEditorSheet'
 import { ImportSheet } from './components/ImportSheet'
 import { OutlineSheet } from './components/OutlineSheet'
+import { BackupSheet } from './components/BackupSheet'
 import { ToastStack } from './components/ToastStack'
 
 export default function App() {
@@ -34,6 +35,7 @@ export default function App() {
       <ActionEditorSheet />
       <ImportSheet />
       <OutlineSheet />
+      <BackupSheet />
       <ToastStack />
     </>
   )

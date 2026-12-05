@@ -560,6 +560,16 @@ export function SettingsSheet() {
           </div>
         </div>
 
+        <div className="field">
+          <div className="field-label">数据备份与恢复</div>
+          <button type="button" className="btn btn--block" onClick={() => openSheet('backup')}>
+            整库导出 / 导入
+          </button>
+          <div className="field-hint">
+            将全部文档、上下文、大纲、设置与自定义动作打包为 JSON，方便跨设备迁移或本地留档。
+          </div>
+        </div>
+
         {result && (
           <div className="card">
             <div className="card-list">

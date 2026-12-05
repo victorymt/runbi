@@ -2387,6 +2387,65 @@ const MUTATIONS = [
     replace: '  useEffect(() => {}, [sheet])',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx'] },
   },
+  {
+    name: 'backup: buildLibraryBackup 默认导出剥离 apiKey',
+    file: 'src/lib/backup.ts',
+    search: "    apiKey: keepKey ? cleanSettings.apiKey : '',",
+    replace: '    apiKey: cleanSettings.apiKey,',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'backup: parseLibraryBackup 校验 app 标识',
+    file: 'src/lib/backup.ts',
+    search: "  if (parsed.app !== BACKUP_APP) {\n    return { ok: false, error: '不是润笔导出的整库备份文件' }\n  }",
+    replace: '  // 变异：跳过 app 标识校验',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'backup: resolveBackupImportEntries 合并模式对同 ID 分配新 ID',
+    file: 'src/lib/backup.ts',
+    search: "  const usedIds = mode === 'merge' ? new Set<ID>(existingIds) : new Set<ID>()",
+    replace: '  const usedIds = new Set<ID>()',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'backup: mergeImportedSettings 恢复脱敏设置时保留本机 apiKey',
+    file: 'src/lib/backup.ts',
+    search: '  if (!next.apiKey.trim() && current.apiKey.trim()) {\n    return { ...next, apiKey: current.apiKey }\n  }',
+    replace: '  // 变异：直接用导入设置覆盖本机 Key',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'backup: exportLibraryBackup 导出前先 flushSave 防抖编辑',
+    file: 'src/store.ts',
+    search: '      // 先把防抖计时器里的最新编辑落盘，再进写队列读整库，保证导出快照最新且一致\n      await flushSave()',
+    replace: '      // 变异：导出前不 flushSave',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/BackupSheet.test.tsx'] },
+  },
+  {
+    name: 'backup: importLibraryBackup 清除同 ID 删除墓碑',
+    file: 'src/store.ts',
+    search:
+      '    // 同会话里曾删除过的文档 id 若被备份导回，必须摘掉墓碑，否则后续编辑会被 persistDoc 跳过\n    for (const entry of result.entries) {\n      deletedDocs.delete(entry.doc.id)\n    }',
+    replace: '    // 变异：恢复同 ID 文档时不清除 deletedDocs 墓碑',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/BackupSheet.test.tsx'] },
+  },
+  {
+    name: 'backup: importLibraryEntries 覆盖整库时清理被移除的旧文档',
+    file: 'src/lib/storage.ts',
+    search:
+      "  if (opts.mode === 'replace') {\n    await saveOpenTabs({ tabIds: [], activeId: null, listOpen: true })\n    const obsoleteIds = oldMetas.map((m) => m.id).filter((id) => !newIds.has(id))",
+    replace:
+      "  if (opts.mode === 'replace') {\n    await saveOpenTabs({ tabIds: [], activeId: null, listOpen: true })\n    const obsoleteIds: string[] = []",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/BackupSheet.test.tsx'] },
+  },
+  {
+    name: 'backup: BackupSheet 关闭后重置敏感勾选与预览态',
+    file: 'src/components/BackupSheet.tsx',
+    search: "  useEffect(() => {\n    if (sheet !== 'backup') {\n      setIncludeApiKey(false)\n      setPending(null)",
+    replace: "  useEffect(() => {\n    if (false && sheet !== 'backup') {\n      setIncludeApiKey(false)\n      setPending(null)",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/BackupSheet.test.tsx'] },
+  },
 ]
 
 /** 备份：路径 -> 原始内容，异常退出时用它恢复 */
