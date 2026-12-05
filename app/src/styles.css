@@ -2208,3 +2208,111 @@ body:has(.app--bar-collapsed) {
   font-size: 10.5px;
   gap: 4px;
 }
+
+/* ---------------- 结果卡：对比修订（Diff 视图） ---------------- */
+
+.result-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.result-diff-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.result-delta {
+  font: 500 11px/1.6 var(--mono);
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.result-diff {
+  /* 校样视图沿用正文行高，但删改标记不撑破行距 */
+  line-height: 1.9;
+}
+
+.diff-del {
+  background: var(--danger-soft);
+  color: var(--danger);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  padding: 0 2px;
+}
+
+.diff-ins {
+  background: color-mix(in oklch, var(--ok) 14%, transparent);
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--ok);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.5px;
+  padding: 0 2px;
+}
+
+/* ---------------- 上下文发送前预览 ---------------- */
+
+.prompt-preview-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* ---------------- 顶栏菜单分隔线 ---------------- */
+
+.menu-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 4px 0;
+}
+
+/* ---------------- 文档列表搜索 ---------------- */
+
+.doclist-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid var(--line-strong);
+  margin-bottom: 12px;
+}
+
+.doclist-search:focus-within {
+  border-bottom-color: var(--ink);
+}
+
+.doclist-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 8px 0;
+  font-size: 14px;
+  outline: none;
+}
+
+.doclist-search-input::placeholder {
+  color: var(--muted);
+}
+
+.doclist-search-clear {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.doclist-search-clear:hover {
+  color: var(--ink);
+}

@@ -6,6 +6,8 @@
 // ============================================================
 
 import { estimateTokens, estimateTokensOfParagraphs } from '../src/lib/token.ts'
+import { diffStats, diffText, tokenizeForDiff } from '../src/lib/diff.ts'
+import { exportFileName, formatDocExport } from '../src/lib/export.ts'
 import { classifyHttpError } from '../src/lib/ai.ts'
 import {
   docTitleFromText,
@@ -3502,6 +3504,99 @@ test('outline-check: 被忽略的问题不再让节点显示「跑偏」', () =>
   ]
   eq([...deviatingNodeIds(issues, [])], ['o-第一章'])
   eq([...deviatingNodeIds(issues, ['i-0'])], [])
+})
+
+// ---------------- diff（修订对比） ----------------
+
+test('diff: 中英文混排切词汉字逐字、英文整词保留', () => {
+  eq(tokenizeForDiff('润色 AI editor 工具'), ['润', '色', ' ', 'AI', ' ', 'editor', ' ', '工', '具'])
+  eq(tokenizeForDiff("don't break"), ["don't", ' ', 'break'])
+})
+
+test('diff: 中文逐字增删与拼接不变量严格成立', () => {
+  const before = '今天的天气非常非常好，适合出门散步。'
+  const after = '今天的天气格外好，非常适合出门散步！'
+  const parts = diffText(before, after)
+
+  const reconstructedBefore = parts
+    .filter((p) => p.op !== 'insert')
+    .map((p) => p.text)
+    .join('')
+  const reconstructedAfter = parts
+    .filter((p) => p.op !== 'delete')
+    .map((p) => p.text)
+    .join('')
+
+  eq(reconstructedBefore, before)
+  eq(reconstructedAfter, after)
+  ok(parts.some((p) => p.op === 'delete' && p.text.includes('非常非常')))
+  ok(parts.some((p) => p.op === 'insert' && p.text.includes('格外')))
+})
+
+test('diff: 相同文本与空文本边界', () => {
+  eq(diffText('', ''), [])
+  eq(diffText('一样', '一样'), [{ op: 'equal', text: '一样' }])
+  eq(diffText('', '新增'), [{ op: 'insert', text: '新增' }])
+  eq(diffText('删除', ''), [{ op: 'delete', text: '删除' }])
+})
+
+test('diff: 超长段落自动降级到句级 diff，仍保持拼接不变量且不卡顿', () => {
+  const unitA = '第一句内容保持不变。第二句需要改写一下。第三句收尾。'
+  const unitB = '第一句内容保持不变。第二句换成了全新表达！第三句收尾。'
+  // 构造超过 MAX_LCS_CELLS（约 500x500）的中间差异段，触发句级降级
+  const before = Array.from({ length: 40 }, (_, i) => `段${i}：${unitA}`).join('')
+  const after = Array.from({ length: 40 }, (_, i) => `段${i}：${unitB}`).join('')
+  const parts = diffText(before, after)
+
+  const reconstructedBefore = parts
+    .filter((p) => p.op !== 'insert')
+    .map((p) => p.text)
+    .join('')
+  const reconstructedAfter = parts
+    .filter((p) => p.op !== 'delete')
+    .map((p) => p.text)
+    .join('')
+
+  eq(reconstructedBefore, before)
+  eq(reconstructedAfter, after)
+  ok(parts.some((p) => p.op === 'equal'))
+  ok(parts.some((p) => p.op === 'delete'))
+  ok(parts.some((p) => p.op === 'insert'))
+})
+
+test('diff: diffStats 计算字数与增减差值', () => {
+  eq(diffStats('  原文四字  ', '改写后六个字'), {
+    beforeChars: 4,
+    afterChars: 6,
+    deltaChars: 2,
+    hasChanges: true,
+  })
+  eq(diffStats('未改动', '未改动'), {
+    beforeChars: 3,
+    afterChars: 3,
+    deltaChars: 0,
+    hasChanges: false,
+  })
+})
+
+// ---------------- export（文档导出） ----------------
+
+test('export: exportFileName 清洗非法路径字符并处理空标题', () => {
+  eq(exportFileName('第一章：风起/云涌*?', 'md'), '第一章：风起 云涌.md')
+  eq(exportFileName('   ', 'txt'), '未命名文档.txt')
+})
+
+test('export: formatDocExport 区分 txt 与 md 格式', () => {
+  const sample = {
+    title: '夜行记',
+    paragraphs: [
+      { id: 'p1', text: '第一段。' },
+      { id: 'p2', text: '第二段。' },
+    ],
+  }
+  eq(formatDocExport(sample, 'txt'), '第一段。\n\n第二段。')
+  eq(formatDocExport(sample, 'md'), '# 夜行记\n\n第一段。\n\n第二段。')
+  eq(formatDocExport({ title: '   ', paragraphs: sample.paragraphs }, 'md'), '第一段。\n\n第二段。')
 })
 
 // ---------------- 执行 ----------------

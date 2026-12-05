@@ -4,7 +4,10 @@ import type { ParagraphMark } from '../lib/outline'
 import type { JSX } from 'react'
 import type { ID } from '../types'
 import { useApp } from '../store'
-import { ParagraphBlock } from './ParagraphBlock'
+import { copyText } from '../lib/clipboard'
+import { downloadDocFile, formatDocExport } from '../lib/export'
+import type { ExportFormat } from '../lib/export'
+import { ParagraphBlock, commitActiveParagraph } from './ParagraphBlock'
 import { ResultCard } from './ResultCard'
 import { Dock } from './Dock'
 import { OutlineBar, useOutlineBar } from './OutlineBar'
@@ -35,6 +38,7 @@ export function Editor(): JSX.Element {
   const cancelRun = useApp((s) => s.cancelRun)
   const readOnly = useApp((s) => s.readOnly)
   const toggleReadOnly = useApp((s) => s.toggleReadOnly)
+  const toast = useApp((s) => s.toast)
   const undo = useApp((s) => s.undo)
   const redo = useApp((s) => s.redo)
   // 只订阅「能不能撤销 / 重做」两个布尔值：历史里存着整篇文档快照，订阅 history 对象会让编辑每敲一下都重渲染
@@ -123,6 +127,26 @@ export function Editor(): JSX.Element {
       document.removeEventListener('keydown', onKey)
     }
   }, [menuOpen])
+
+  /** 复制全文：先提交正在编辑的段落，确保拿到屏幕上的最新正文 */
+  async function handleCopyAll(): Promise<void> {
+    commitActiveParagraph()
+    const current = useApp.getState().doc
+    if (!current) return
+    const text = formatDocExport(current, 'txt')
+    const ok = await copyText(text)
+    toast(ok ? `已复制全文（${text.length} 字）` : '复制失败，请长按选中后复制', ok ? 'success' : 'error')
+  }
+
+  /** 导出为本地文件（.md / .txt） */
+  function handleExport(format: ExportFormat): void {
+    commitActiveParagraph()
+    const current = useApp.getState().doc
+    if (!current) return
+    const ok = downloadDocFile(current, format)
+    if (ok) toast(`已导出 ${format.toUpperCase()} 文件`, 'success')
+    else toast('当前环境不支持直接下载，请使用「复制全文」', 'error')
+  }
 
   // 撤销/重做两个按钮只有图标和回调不同，统一成配置渲染，加 aria-keyshortcuts / 新动作时不用改两处
   const historyActions = [
@@ -256,9 +280,53 @@ export function Editor(): JSX.Element {
                     </span>
                   )}
                 </button>
+                <div className="menu-sep" role="separator" />
                 <button
                   ref={(el) => {
                     menuItemRefs.current[3] = el
+                  }}
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  onClick={() => {
+                    closeMenu()
+                    void handleCopyAll()
+                  }}
+                >
+                  复制全文
+                </button>
+                <button
+                  ref={(el) => {
+                    menuItemRefs.current[4] = el
+                  }}
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  onClick={() => {
+                    closeMenu()
+                    handleExport('md')
+                  }}
+                >
+                  导出 Markdown
+                </button>
+                <button
+                  ref={(el) => {
+                    menuItemRefs.current[5] = el
+                  }}
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  onClick={() => {
+                    closeMenu()
+                    handleExport('txt')
+                  }}
+                >
+                  导出纯文本
+                </button>
+                <div className="menu-sep" role="separator" />
+                <button
+                  ref={(el) => {
+                    menuItemRefs.current[6] = el
                   }}
                   type="button"
                   role="menuitem"

@@ -257,4 +257,20 @@ describe('ContextSheet', () => {
     await user.click(screen.getByRole('button', { name: '删除「人物设定」' }))
     expect(state().contextCards).toHaveLength(0)
   })
+
+  it('展开「预览本次将发送的提示词」后实时展示完整 prompt 与复制按钮', async () => {
+    const user = userEvent.setup()
+    const doc = makeCtxDoc()
+    openSheet(doc, [noteCard({ text: '主角叫林深，性格克制' })])
+    render(<ContextSheet />)
+
+    // 默认收起时不渲染预览内容
+    expect(screen.queryByRole('button', { name: '复制提示词' })).toBeNull()
+
+    await user.click(screen.getByText('预览本次将发送的提示词（按润色口径）'))
+    expect(screen.getByRole('button', { name: '复制提示词' })).toBeTruthy()
+    const pre = document.querySelector('.prompt-preview')
+    expect(pre?.textContent ?? '').toContain('主角叫林深，性格克制')
+    expect(pre?.textContent ?? '').toContain('第一段')
+  })
 })

@@ -1,7 +1,9 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import { useApp } from '../store'
 import { actionMeta } from '../lib/actions'
+import { copyText } from '../lib/clipboard'
+import { diffStats, diffText } from '../lib/diff'
 
 /** 结果卡露出来时，dock 会盖住滚动区底部，预留出它的高度 */
 const DOCK_SPACE = 112
@@ -32,11 +34,37 @@ export function ResultCard(): JSX.Element | null {
   const cancelRun = useApp((s) => s.cancelRun)
   const openSheet = useApp((s) => s.openSheet)
   const readOnly = useApp((s) => s.readOnly)
+  const toast = useApp((s) => s.toast)
   // 动作是用户可配置的，结果卡标题要跟着用户的改名走
   const actions = useApp((s) => s.settings.actions)
+  // 只订阅目标段落的原文文本，供「对比修订」和字数变化使用
+  const originalText = useApp((s) => {
+    const tid = s.run?.targetParagraphId
+    if (!tid || !s.doc) return ''
+    return s.doc.paragraphs.find((p) => p.id === tid)?.text ?? ''
+  })
 
+  const [diffOpen, setDiffOpen] = useState(false)
   const cardRef = useRef<HTMLDivElement | null>(null)
   const runId = run?.id ?? null
+
+  // 新一次生成时回到成稿视图，避免上一次的开关残留到下一次
+  useEffect(() => {
+    setDiffOpen(false)
+  }, [runId])
+
+  // 只有「完成 + 替换本段 + 非 FIM」才存在原文与改写稿的逐字对比意义
+  const canDiff = Boolean(run && run.status === 'done' && run.mode === 'replace' && run.fim !== true)
+  const showDiff = canDiff && diffOpen
+  const runText = run?.text ?? ''
+  const stats = useMemo(
+    () => (canDiff ? diffStats(originalText, runText) : null),
+    [canDiff, originalText, runText],
+  )
+  const diffParts = useMemo(
+    () => (showDiff ? diffText(originalText, runText) : null),
+    [showDiff, originalText, runText],
+  )
 
   // 结果卡出现 / 重试时滚进可视区。键盘收起会让布局再变一次，所以补一个延时兜底。
   useEffect(() => {
@@ -61,6 +89,22 @@ export function ResultCard(): JSX.Element | null {
   // 超出模型上下文预算时 store 会记下被裁掉的内容，这里如实提示用户
   const trimmed = run.trimmed ?? []
 
+  const copyResult = async () => {
+    const ok = await copyText(run.text)
+    toast(ok ? '已复制生成结果' : '复制失败，请长按选中后复制', ok ? 'success' : 'error')
+  }
+
+  let headTitle = '生成失败'
+  if (streaming) headTitle = `${actionLabel}中…`
+  else if (done) headTitle = `${actionLabel}完成`
+
+  let deltaLabel = ''
+  if (stats) {
+    if (stats.deltaChars > 0) deltaLabel = `+${stats.deltaChars}`
+    else if (stats.deltaChars < 0) deltaLabel = `${stats.deltaChars}`
+    else deltaLabel = '±0'
+  }
+
   const retry = () => {
     const s = useApp.getState()
     // 重试仍然改原来那一段（用户可能已经点了别的段落）
@@ -72,7 +116,7 @@ export function ResultCard(): JSX.Element | null {
     <div className="result-card" ref={cardRef} aria-busy={streaming}>
       <div className="result-head">
         {streaming && <span className="spinner" />}
-        <span>{streaming ? `${actionLabel}中…` : done ? `${actionLabel}完成` : '生成失败'}</span>
+        <span>{headTitle}</span>
         {run.fim === true && (
           <span className="badge" title="本次走 FIM 补全接口：只发送前后文，不发送动作提示词">
             FIM
@@ -101,6 +145,30 @@ export function ResultCard(): JSX.Element | null {
             </details>
           )}
         </div>
+      ) : showDiff && diffParts ? (
+        <div className="result-text result-diff" aria-label="修订对比视图">
+          {stats && !stats.hasChanges ? (
+            <span className="muted">与原文完全一致，没有改动。</span>
+          ) : (
+            diffParts.map((part, i) => {
+              if (part.op === 'delete') {
+                return (
+                  <del key={i} className="diff-del">
+                    {part.text}
+                  </del>
+                )
+              }
+              if (part.op === 'insert') {
+                return (
+                  <ins key={i} className="diff-ins">
+                    {part.text}
+                  </ins>
+                )
+              }
+              return <span key={i}>{part.text}</span>
+            })
+          )}
+        </div>
       ) : (
         <div className="result-text">
           {run.text || (streaming ? <span className="muted">正在生成…</span> : null)}
@@ -113,23 +181,42 @@ export function ResultCard(): JSX.Element | null {
       {done && <div className="result-rule" />}
 
       {done && run.fim !== true && (
-        <div className="result-modes" role="group" aria-label="结果落点">
-          <button
-            type="button"
-            className={run.mode === 'replace' ? 'result-mode result-mode--on' : 'result-mode'}
-            aria-pressed={run.mode === 'replace'}
-            onClick={() => setRunMode('replace')}
-          >
-            替换本段
-          </button>
-          <button
-            type="button"
-            className={run.mode === 'append' ? 'result-mode result-mode--on' : 'result-mode'}
-            aria-pressed={run.mode === 'append'}
-            onClick={() => setRunMode('append')}
-          >
-            插入新段
-          </button>
+        <div className="result-bar">
+          <div className="result-modes" role="group" aria-label="结果落点">
+            <button
+              type="button"
+              className={run.mode === 'replace' ? 'result-mode result-mode--on' : 'result-mode'}
+              aria-pressed={run.mode === 'replace'}
+              onClick={() => setRunMode('replace')}
+            >
+              替换本段
+            </button>
+            <button
+              type="button"
+              className={run.mode === 'append' ? 'result-mode result-mode--on' : 'result-mode'}
+              aria-pressed={run.mode === 'append'}
+              onClick={() => setRunMode('append')}
+            >
+              插入新段
+            </button>
+          </div>
+          {canDiff && (
+            <div className="result-diff-tools">
+              {stats && (
+                <span className="result-delta" title="原文字数 → 改写后字数">
+                  {stats.beforeChars}→{stats.afterChars} 字（{deltaLabel}）
+                </span>
+              )}
+              <button
+                type="button"
+                className={showDiff ? 'result-mode result-mode--on' : 'result-mode'}
+                aria-pressed={showDiff}
+                onClick={() => setDiffOpen((v) => !v)}
+              >
+                对比修订
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -150,6 +237,9 @@ export function ResultCard(): JSX.Element | null {
           </button>
           <button type="button" className="btn btn--ghost" onClick={retry}>
             重试
+          </button>
+          <button type="button" className="btn btn--ghost" onClick={() => void copyResult()}>
+            复制
           </button>
           <button type="button" className="btn btn--ghost" onClick={discardRun}>
             丢弃

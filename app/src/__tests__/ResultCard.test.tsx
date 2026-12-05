@@ -4,6 +4,7 @@
 // ============================================================
 
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { ResultCard } from '../components/ResultCard'
 import { DEFAULT_SETTINGS } from '../lib/storage'
@@ -72,5 +73,63 @@ describe('ResultCard', () => {
     render(<ResultCard />)
     expect(screen.getByText('公文化中…')).toBeTruthy()
     expect(screen.getByRole('button', { name: /停止/ })).toBeTruthy()
+  })
+
+  it('替换模式下可切换「对比修订」视图并显示字数变化，切到插入新段后隐藏', async () => {
+    const user = userEvent.setup()
+    const doc = makeDoc('今天天气非常非常好')
+    const pid = doc.paragraphs[0].id
+    seedState({
+      doc,
+      activeParagraphId: pid,
+      settings: { ...DEFAULT_SETTINGS, actions: [] },
+      run: runOf({
+        targetParagraphId: pid,
+        mode: 'replace',
+        status: 'done',
+        text: '今天天气格外好',
+      }),
+    })
+    render(<ResultCard />)
+
+    expect(screen.getByText('9→7 字（-2）')).toBeTruthy()
+    const diffBtn = screen.getByRole('button', { name: '对比修订' })
+    expect(diffBtn.getAttribute('aria-pressed')).toBe('false')
+
+    await user.click(diffBtn)
+    expect(diffBtn.getAttribute('aria-pressed')).toBe('true')
+    const del = document.querySelector('.diff-del')
+    const ins = document.querySelector('.diff-ins')
+    expect(del?.textContent).toBe('非常非常')
+    expect(ins?.textContent).toBe('格外')
+
+    // 切到插入新段后，不再处于替换模式，对比视图与按钮自动退出
+    await user.click(screen.getByRole('button', { name: '插入新段' }))
+    expect(screen.queryByRole('button', { name: '对比修订' })).toBeNull()
+    expect(document.querySelector('.diff-del')).toBeNull()
+    expect(screen.getByText('今天天气格外好')).toBeTruthy()
+  })
+
+  it('原文与结果完全一致时，打开对比修订给出明确提示', async () => {
+    const user = userEvent.setup()
+    const doc = makeDoc('一字未改')
+    const pid = doc.paragraphs[0].id
+    seedState({
+      doc,
+      activeParagraphId: pid,
+      settings: { ...DEFAULT_SETTINGS, actions: [] },
+      run: runOf({ targetParagraphId: pid, mode: 'replace', status: 'done', text: '一字未改' }),
+    })
+    render(<ResultCard />)
+
+    expect(screen.getByText('4→4 字（±0）')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: '对比修订' }))
+    expect(screen.getByText('与原文完全一致，没有改动。')).toBeTruthy()
+  })
+
+  it('完成态提供复制按钮', () => {
+    seedRun([], { status: 'done', text: '改写后的正文' })
+    render(<ResultCard />)
+    expect(screen.getByRole('button', { name: '复制' })).toBeTruthy()
   })
 })

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useApp } from '../store'
-import { estimateBudget } from '../lib/context'
+import { buildPrompt, estimateBudget } from '../lib/context'
+import { copyText } from '../lib/clipboard'
 import { isFimActive } from '../lib/fim'
 import type { BuildPromptInput } from '../lib/context'
 import { estimateTokens } from '../lib/token'
@@ -56,6 +57,8 @@ export function ContextSheet() {
   const [picked, setPicked] = useState<string[]>([])
   const [note, setNote] = useState('')
   const [noteLabel, setNoteLabel] = useState('')
+  // 发送前预览默认收起，只在用户展开时才实时组装完整 prompt，避免平时多算一份大字符串
+  const [previewOpen, setPreviewOpen] = useState(false)
   // 正在编辑的手动卡片（目前只支持备注：段落卡内容跟着文档走，改标题意义不大）
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editText, setEditText] = useState('')
@@ -69,9 +72,9 @@ export function ContextSheet() {
   const target = targetIndex >= 0 ? paragraphs[targetIndex] : null
 
   // 预算按「润色」估算：上下文 + 目标段落两块和动作无关，够用且不会因为动作不同跳来跳去
-  const budget = useMemo(() => {
+  const promptInput = useMemo<BuildPromptInput | null>(() => {
     if (!doc || !target) return null
-    const input: BuildPromptInput = {
+    return {
       actionId: 'polish',
       target,
       targetIndex,
@@ -81,12 +84,32 @@ export function ContextSheet() {
       outlineNodes,
       settings,
     }
+  }, [doc, target, targetIndex, cards, outlineNodes, settings])
+
+  const budget = useMemo(() => {
+    if (!promptInput) return null
     try {
-      return estimateBudget(input)
+      return estimateBudget(promptInput)
     } catch {
       return null
     }
-  }, [doc, target, targetIndex, cards, outlineNodes, settings])
+  }, [promptInput])
+
+  // 发送前原文预览：用和真正发请求同一套 buildPrompt，保证「看到的就是会发出去的」
+  const builtPreview = useMemo(() => {
+    if (!previewOpen || !promptInput) return null
+    try {
+      return buildPrompt(promptInput)
+    } catch {
+      return null
+    }
+  }, [previewOpen, promptInput])
+
+  async function copyPromptPreview() {
+    if (!builtPreview) return
+    const ok = await copyText(builtPreview.promptPreview)
+    toast(ok ? '已复制本次提示词' : '复制失败，请长按选中后复制', ok ? 'success' : 'error')
+  }
 
   const inContextIds = useMemo(() => {
     const set = new Set<string>()
@@ -187,6 +210,37 @@ export function ContextSheet() {
                   {`超出可用预算 ${Math.max(0, budget.used - budget.total).toLocaleString()} tokens，生成时会自动裁掉靠后的上下文。`}
                 </div>
               )}
+              <details
+                className="prompt-details"
+                open={previewOpen}
+                onToggle={(e) => setPreviewOpen(e.currentTarget.open)}
+              >
+                <summary className="small muted">预览本次将发送的提示词（按润色口径）</summary>
+                {builtPreview && (
+                  <div className="prompt-preview-wrap">
+                    <div className="row row--between">
+                      <span className="field-hint">
+                        实际约 {builtPreview.promptTokens.toLocaleString()} tokens
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        onClick={() => void copyPromptPreview()}
+                      >
+                        复制提示词
+                      </button>
+                    </div>
+                    {builtPreview.trimmed.length > 0 && (
+                      <div className="result-trimmed">
+                        {builtPreview.trimmed.map((t, i) => (
+                          <p key={i}>{t}</p>
+                        ))}
+                      </div>
+                    )}
+                    <pre className="prompt-preview">{builtPreview.promptPreview}</pre>
+                  </div>
+                )}
+              </details>
             </div>
           </div>
         ) : (

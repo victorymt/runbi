@@ -1,5 +1,9 @@
+import { useMemo, useState } from 'react'
 import { useApp } from '../store'
 import type { DocMeta } from '../types'
+
+/** 文档数达到该阈值才显示搜索框：只有一两篇时不需要多占一行 */
+export const DOC_SEARCH_THRESHOLD = 4
 
 /** 相对时间：刚刚 / 12 分钟前 / 3 小时前 / 昨天 / 5 天前 / 11 月 20 日 */
 function relTime(ts: number): string {
@@ -25,6 +29,14 @@ export function DocList() {
   const createDoc = useApp((s) => s.createDoc)
   const deleteDoc = useApp((s) => s.deleteDoc)
   const openSheet = useApp((s) => s.openSheet)
+
+  const [query, setQuery] = useState('')
+  const showSearch = docMetas.length >= DOC_SEARCH_THRESHOLD
+  const normalizedQuery = query.trim().toLowerCase()
+  const filteredMetas = useMemo(() => {
+    if (!showSearch || !normalizedQuery) return docMetas
+    return docMetas.filter((m) => m.title.toLowerCase().includes(normalizedQuery))
+  }, [docMetas, showSearch, normalizedQuery])
 
   const configured = Boolean(settings.baseUrl.trim() && settings.apiKey.trim() && settings.model.trim())
 
@@ -95,38 +107,71 @@ export function DocList() {
             <section aria-label="文档列表">
               <div className="row row--between doclist-label">
                 <p className="kicker">全部文档</p>
-                <p className="kicker">{docMetas.length} 篇</p>
+                <p className="kicker">
+                  {showSearch && normalizedQuery
+                    ? `${filteredMetas.length} / ${docMetas.length} 篇`
+                    : `${docMetas.length} 篇`}
+                </p>
               </div>
-              <ul className="doc-rows">
-                {docMetas.map((meta) => {
-                  const metaId = `doc-meta-${meta.id}`
-                  return (
-                    <li key={meta.id} className="doc-row">
-                      <button
-                        type="button"
-                        className="doc-row-open"
-                        aria-describedby={metaId}
-                        onClick={() => handleOpen(meta)}
-                      >
-                        <span className="doc-row-title">{meta.title}</span>
-                        {/* 描述节点对名称计算隐藏：aria-describedby 仍会读它，但不会重复进标题 */}
-                        <span className="doc-row-meta" id={metaId} aria-hidden="true">
-                          {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
-                        </span>
-                      </button>
-                      {openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}
-                      <button
-                        type="button"
-                        className="doc-row-delete"
-                        aria-label={`删除《${meta.title}》`}
-                        onClick={() => void handleDelete(meta)}
-                      >
-                        删除
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
+              {showSearch && (
+                <div className="doclist-search">
+                  <input
+                    type="search"
+                    className="doclist-search-input"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="按标题筛选文档…"
+                    aria-label="筛选文档"
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      className="doclist-search-clear"
+                      aria-label="清空筛选"
+                      onClick={() => setQuery('')}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              )}
+              {filteredMetas.length === 0 ? (
+                <div className="empty">
+                  <div className="empty-title">没有匹配的文档</div>
+                  <div className="empty-hint">试试换个关键词，或清空筛选查看全部文档。</div>
+                </div>
+              ) : (
+                <ul className="doc-rows">
+                  {filteredMetas.map((meta) => {
+                    const metaId = `doc-meta-${meta.id}`
+                    return (
+                      <li key={meta.id} className="doc-row">
+                        <button
+                          type="button"
+                          className="doc-row-open"
+                          aria-describedby={metaId}
+                          onClick={() => handleOpen(meta)}
+                        >
+                          <span className="doc-row-title">{meta.title}</span>
+                          {/* 描述节点对名称计算隐藏：aria-describedby 仍会读它，但不会重复进标题 */}
+                          <span className="doc-row-meta" id={metaId} aria-hidden="true">
+                            {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
+                          </span>
+                        </button>
+                        {openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}
+                        <button
+                          type="button"
+                          className="doc-row-delete"
+                          aria-label={`删除《${meta.title}》`}
+                          onClick={() => void handleDelete(meta)}
+                        >
+                          删除
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
             </section>
           )}
 

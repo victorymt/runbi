@@ -3,6 +3,7 @@
 // ============================================================
 
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { DocList } from '../components/DocList'
 import type { DocMeta } from '../types'
@@ -51,5 +52,40 @@ describe('DocList', () => {
     seedState({ docMetas: [meta('d1', '文档')], tabIds: [] })
     render(<DocList />)
     expect(screen.queryByText('已打开')).toBeNull()
+  })
+
+  it('少于 4 篇文档时不显示搜索框；达到 4 篇时支持按标题筛选与清空', async () => {
+    const user = userEvent.setup()
+    seedState({
+      docMetas: [meta('d1', '春雨'), meta('d2', '夏风'), meta('d3', '秋霜')],
+      tabIds: [],
+    })
+    const { rerender } = render(<DocList />)
+    expect(screen.queryByRole('searchbox', { name: '筛选文档' })).toBeNull()
+
+    seedState({
+      docMetas: [
+        meta('d1', '春雨纪事'),
+        meta('d2', '夏风札记'),
+        meta('d3', 'Alpha Note'),
+        meta('d4', '冬雪夜话'),
+      ],
+      tabIds: [],
+    })
+    rerender(<DocList />)
+
+    const input = screen.getByRole('searchbox', { name: '筛选文档' })
+    await user.type(input, 'alpha')
+    expect(screen.getByText('Alpha Note')).toBeTruthy()
+    expect(screen.queryByText('春雨纪事')).toBeNull()
+    expect(screen.getByText('1 / 4 篇')).toBeTruthy()
+
+    await user.clear(input)
+    await user.type(input, '不存在的标题')
+    expect(screen.getByText('没有匹配的文档')).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: '清空筛选' }))
+    expect(screen.getByText('春雨纪事')).toBeTruthy()
+    expect(screen.getByText('4 篇')).toBeTruthy()
   })
 })

@@ -89,21 +89,21 @@ const MUTATIONS = [
   {
     name: '「已打开」徽标与可省略的标题分开',
     file: 'src/components/DocList.tsx',
-    search: `                        <span className="doc-row-title">{meta.title}</span>
-                        {/* 描述节点对名称计算隐藏：aria-describedby 仍会读它，但不会重复进标题 */}
-                        <span className="doc-row-meta" id={metaId} aria-hidden="true">
-                          {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
-                        </span>
-                      </button>
-                      {openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}`,
-    replace: `                        <span className="doc-row-title">
-                          {meta.title}
-                          {openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}
-                        </span>
-                        <span className="doc-row-meta" id={metaId} aria-hidden="true">
-                          {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
-                        </span>
-                      </button>`,
+    search: `                          <span className="doc-row-title">{meta.title}</span>
+                          {/* 描述节点对名称计算隐藏：aria-describedby 仍会读它，但不会重复进标题 */}
+                          <span className="doc-row-meta" id={metaId} aria-hidden="true">
+                            {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
+                          </span>
+                        </button>
+                        {openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}`,
+    replace: `                          <span className="doc-row-title">
+                            {meta.title}
+                            {openIds.includes(meta.id) && <span className="doc-row-tag">已打开</span>}
+                          </span>
+                          <span className="doc-row-meta" id={metaId} aria-hidden="true">
+                            {meta.chars.toLocaleString()} 字 · {relTime(meta.updatedAt)}
+                          </span>
+                        </button>`,
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/DocList.test.tsx'] },
   },
   {
@@ -2212,6 +2212,41 @@ const MUTATIONS = [
     search: 'export const CHECK_RESERVE_TOKENS = buildOutlineCheckMessages([], []).reduce(',
     replace: 'export const CHECK_RESERVE_TOKENS = 4000 + 0 * buildOutlineCheckMessages([], []).reduce(',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'diff 超长段落降级到句级对比，不直接退化成整段替换',
+    file: 'src/lib/diff.ts',
+    search: '  const coarse = diffTokenLists(tokenizeSentences(original), tokenizeSentences(revised))',
+    replace: '  const coarse = null',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'Markdown 导出带一级标题，不退化成纯文本',
+    file: 'src/lib/export.ts',
+    search: '  return body ? `# ${title}\\n\\n${body}` : `# ${title}`',
+    replace: '  return body',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'ResultCard 切到插入新段后不再显示对比修订',
+    file: 'src/components/ResultCard.tsx',
+    search: "  const canDiff = Boolean(run && run.status === 'done' && run.mode === 'replace' && run.fim !== true)",
+    replace: "  const canDiff = Boolean(run && run.status === 'done' && run.fim !== true)",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ResultCard.test.tsx'] },
+  },
+  {
+    name: 'ContextSheet 发送前预览收起态不渲染预览正文',
+    file: 'src/components/ContextSheet.tsx',
+    search: '    if (!previewOpen || !promptInput) return null',
+    replace: '    if (!promptInput) return null',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx'] },
+  },
+  {
+    name: 'DocList 标题筛选大小写不敏感',
+    file: 'src/components/DocList.tsx',
+    search: '    return docMetas.filter((m) => m.title.toLowerCase().includes(normalizedQuery))',
+    replace: '    return docMetas.filter((m) => m.title.includes(query.trim()))',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/DocList.test.tsx'] },
   },
 ]
 
