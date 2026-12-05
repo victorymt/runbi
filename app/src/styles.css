@@ -12,16 +12,19 @@
   --surface-2: oklch(94.5% 0.008 250);
   --ink: oklch(22% 0.018 255);
   --ink-soft: oklch(38% 0.016 255);
-  --muted: oklch(55% 0.014 255);
+  /* 正文级小字落在 --surface-2(94.5%) 上需 ≥4.5:1 对比度，48% 实测 ≈5.2:1 */
+  --muted: oklch(48% 0.014 255);
   --line: oklch(91% 0.008 250);
   --line-strong: oklch(84% 0.012 250);
-  --accent: oklch(56% 0.14 252);
-  --accent-soft: oklch(56% 0.14 252 / 0.1);
+  /* 亮色实心填充配合 --on-accent(#fff) 对比度需 ≥4.5:1 */
+  --accent: oklch(52% 0.15 252);
+  --on-accent: #fff;
+  --accent-soft: oklch(52% 0.15 252 / 0.1);
   /* 柔和选中染底：用于非激活态的淡提示与交互高亮 */
-  --tint: oklch(56% 0.14 252 / 0.055);
-  --danger: oklch(56% 0.18 22);
+  --tint: oklch(52% 0.15 252 / 0.055);
+  --danger: oklch(52% 0.18 22);
   --danger-soft: oklch(95% 0.03 22);
-  --ok: oklch(56% 0.13 158);
+  --ok: oklch(48% 0.13 158);
   --glass: oklch(100% 0.002 250 / 0.84);
 
   /* 现代笔记圆角与轻柔投影体系 */
@@ -34,15 +37,15 @@
   --shadow-sm: 0 2px 8px oklch(22% 0.02 255 / 0.06), 0 1px 2px oklch(22% 0.02 255 / 0.04);
   --shadow-md: 0 8px 24px oklch(22% 0.025 255 / 0.1), 0 2px 6px oklch(22% 0.02 255 / 0.05);
 
-  /* 悬浮卡片式 dock 高度（含底部悬空边距）：main 48 + sub 44 + padding ≈ 118 */
-  --dock-h: 118px;
+  /* 悬浮卡片式 dock 高度（含底部悬空边距）：main 46(40+6) + sub 41(40+1) + inner padding 10 + border 2 + dock padding 16 ≈ 115 */
+  --dock-h: 115px;
   /* 大纲条占的高度：正文底部留白、toast 上移都读 --outline-bar-h。
      两种形态的实际数字只在这里定义一次，下面四条规则只是按状态把它指过去 */
   --outline-bar-h: 0px;
   --outline-bar-open-h: 44px;
   --outline-bar-collapsed-h: 32px;
   --tap: 44px;
-  --tab-h: 40px;
+  --tab-h: 36px;
   --tab-hot-outset: max(0px, calc((var(--tap) - var(--tab-h)) / 2));
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
@@ -65,6 +68,8 @@
     --line: oklch(28% 0.014 255);
     --line-strong: oklch(36% 0.016 255);
     --accent: oklch(70% 0.13 250);
+    /* 暗色下浅色实心块（强调/成功/危险）统一配深墨前景，保证 ≥4.5:1 对比度 */
+    --on-accent: oklch(18% 0.02 255);
     --accent-soft: oklch(70% 0.13 250 / 0.16);
     --tint: oklch(70% 0.13 250 / 0.09);
     --danger: oklch(70% 0.16 22);
@@ -147,9 +152,7 @@ body:has(.app--bar-collapsed) {
   gap: 8px;
   padding: calc(var(--safe-t) + 10px) 16px 10px;
   border-bottom: 1px solid var(--line);
-  background: var(--glass);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: var(--surface);
   position: relative;
   z-index: 5;
 }
@@ -191,8 +194,8 @@ body:has(.app--bar-collapsed) {
   align-items: center;
   gap: 2px;
   max-width: 46vw;
-  height: 34px;
-  padding: 0 4px 0 10px;
+  height: var(--tab-h);
+  padding: 0 2px 0 10px;
   border: 1px solid transparent;
   border-radius: var(--r-sm);
   background: transparent;
@@ -202,9 +205,11 @@ body:has(.app--bar-collapsed) {
   transition: background 0.15s, color 0.15s, box-shadow 0.15s;
 }
 
-.tab:hover {
-  background: var(--surface-2);
-  color: var(--ink-soft);
+@media (hover: hover) {
+  .tab:not(.tab--active):hover {
+    background: var(--surface-2);
+    color: var(--ink-soft);
+  }
 }
 
 .tab--active {
@@ -225,8 +230,8 @@ body:has(.app--bar-collapsed) {
 .tab-close {
   flex: none;
   position: relative;
-  width: 28px;
-  height: 28px;
+  width: var(--tab-h);
+  height: var(--tab-h);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -251,7 +256,13 @@ body:has(.app--bar-collapsed) {
   left: 0;
 }
 
-.tab-close:hover,
+@media (hover: hover) {
+  .tab-close:hover {
+    background: var(--surface-2);
+    color: var(--ink);
+  }
+}
+
 .tab-close:active {
   background: var(--surface-2);
   color: var(--ink);
@@ -259,8 +270,8 @@ body:has(.app--bar-collapsed) {
 
 .tab-add {
   flex: none;
-  width: 34px;
-  height: 34px;
+  width: var(--tap);
+  height: var(--tap);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -274,9 +285,11 @@ body:has(.app--bar-collapsed) {
   transition: background 0.15s, color 0.15s;
 }
 
-.tab-add:hover {
-  background: var(--surface-2);
-  color: var(--accent);
+@media (hover: hover) {
+  .tab-add:hover {
+    background: var(--surface-2);
+    color: var(--accent);
+  }
 }
 
 .topbar-title {
@@ -356,6 +369,7 @@ body:has(.app--bar-collapsed) {
 .doc-title-input {
   width: 100%;
   border: 0;
+  border-radius: var(--r-sm);
   background: transparent;
   font-family: var(--font);
   font-size: 27px;
@@ -363,7 +377,6 @@ body:has(.app--bar-collapsed) {
   line-height: 1.25;
   letter-spacing: -0.02em;
   padding: 18px 6px 6px;
-  outline: none;
 }
 
 .doc-meta-badge {
@@ -390,9 +403,13 @@ body:has(.app--bar-collapsed) {
 }
 
 .para {
+  --para-pad-x: 14px;
   position: relative;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 12px;
   border-radius: var(--r-md);
-  padding: 12px 14px 12px 12px;
+  padding: 12px var(--para-pad-x);
   border-bottom: 0;
   transition: background 0.18s ease, box-shadow 0.18s ease;
   scroll-margin-bottom: calc(var(--dock-h) + var(--outline-bar-h) + 84px);
@@ -401,7 +418,7 @@ body:has(.app--bar-collapsed) {
 .para::before {
   content: "";
   position: absolute;
-  left: 3px;
+  left: 4px;
   top: 12px;
   bottom: 12px;
   width: 3px;
@@ -548,7 +565,7 @@ body:has(.app--bar-collapsed) {
 
 .dock-btn--primary {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   box-shadow: var(--shadow-xs);
 }
 
@@ -585,12 +602,12 @@ body:has(.app--bar-collapsed) {
 .btn--primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   box-shadow: var(--shadow-xs);
 }
 
 .btn--primary:active:not(:disabled) {
-  background: color-mix(in oklch, var(--accent) 88%, var(--ink));
+  background: color-mix(in oklch, var(--accent) 88%, var(--paper));
 }
 
 .btn--ghost {
@@ -773,9 +790,11 @@ body:has(.app--bar-collapsed) {
   line-height: 1;
 }
 
-.chip-x:hover {
-  opacity: 0.9;
-  background: var(--surface-2);
+@media (hover: hover) {
+  .chip-x:hover {
+    opacity: 0.9;
+    background: var(--surface-2);
+  }
 }
 
 .input--num {
@@ -937,6 +956,7 @@ body:has(.app--bar-collapsed) {
 }
 
 .sheet-close {
+  position: relative;
   border: 0;
   background: var(--surface-2);
   color: var(--muted);
@@ -951,8 +971,16 @@ body:has(.app--bar-collapsed) {
   justify-content: center;
 }
 
-.sheet-close:hover {
-  color: var(--ink);
+.sheet-close::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+@media (hover: hover) {
+  .sheet-close:hover {
+    color: var(--ink);
+  }
 }
 
 .sheet-body {
@@ -1213,13 +1241,13 @@ body:has(.app--bar-collapsed) {
 .toast--error {
   background: var(--danger);
   border-color: var(--danger);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .toast--success {
   background: var(--ok);
   border-color: var(--ok);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 @keyframes toast-in {
@@ -1422,7 +1450,12 @@ body:has(.app--bar-collapsed) {
   transition: background 0.12s;
 }
 
-.menu-item:hover,
+@media (hover: hover) {
+  .menu-item:hover {
+    background: var(--surface-2);
+  }
+}
+
 .menu-item:active {
   background: var(--surface-2);
 }
@@ -1437,13 +1470,7 @@ body:has(.app--bar-collapsed) {
   color: var(--accent);
 }
 
-/* ---------------- 段落左侧栏 ---------------- */
-.para {
-  display: grid;
-  grid-template-columns: 22px minmax(0, 1fr);
-  gap: 12px;
-}
-
+/* ---------------- 段落左侧栏（.para 布局与 ::before 在「段落」一节合并定义） ---------------- */
 .para-gutter {
   display: block;
   padding-top: 3px;
@@ -1520,8 +1547,10 @@ body:has(.app--bar-collapsed) {
   cursor: pointer;
 }
 
-.dock-link:hover:not(:disabled) {
-  color: var(--ink);
+@media (hover: hover) {
+  .dock-link:hover:not(:disabled) {
+    color: var(--ink);
+  }
 }
 
 .dock-link:disabled {
@@ -1567,7 +1596,8 @@ body:has(.app--bar-collapsed) {
 }
 
 .result-mode {
-  min-height: 32px;
+  position: relative;
+  min-height: 36px;
   padding: 4px 12px;
   border: 0;
   border-radius: var(--r-pill);
@@ -1576,6 +1606,12 @@ body:has(.app--bar-collapsed) {
   font: 500 12px/1.4 var(--font);
   cursor: pointer;
   transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+
+.result-mode::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
 }
 
 .result-mode--on {
@@ -1623,7 +1659,7 @@ body:has(.app--bar-collapsed) {
 .doclist-action--accent {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .note-block {
@@ -1726,7 +1762,8 @@ body:has(.app--bar-collapsed) {
 
 .doc-row-delete {
   flex: none;
-  min-height: 36px;
+  min-height: 44px;
+  margin: -4px 0;
   padding: 0 10px;
   border: 0;
   border-radius: var(--r-sm);
@@ -1737,7 +1774,14 @@ body:has(.app--bar-collapsed) {
   transition: background 0.12s, color 0.12s;
 }
 
-.doc-row-delete:hover {
+@media (hover: hover) {
+  .doc-row-delete:hover {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+}
+
+.doc-row-delete:active {
   background: var(--danger-soft);
   color: var(--danger);
 }
@@ -2101,9 +2145,11 @@ body:has(.app--bar-collapsed) {
   inset: 0 -8px -12px;
 }
 
-.outline-sync:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
+@media (hover: hover) {
+  .outline-sync:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
 }
 
 /* ============================================================
@@ -2167,10 +2213,12 @@ body:has(.app--bar-collapsed) {
   inset: 0 -6px -12px;
 }
 
-.outline-range:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--accent-soft);
+@media (hover: hover) {
+  .outline-range:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
 }
 
 /* 当前大纲条目覆盖的段落：常驻的段落带，随光标移动。
@@ -2279,12 +2327,12 @@ body:has(.app--bar-collapsed) {
 .outline-chip--current {
   border-color: var(--accent);
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .outline-chip--current[data-level='2'],
 .outline-chip--current[data-level='3'] {
-  color: #fff;
+  color: var(--on-accent);
   opacity: 1;
 }
 
@@ -2309,10 +2357,17 @@ body:has(.app--bar-collapsed) {
 }
 
 .outline-bar-collapse {
+  position: relative;
   width: 28px;
   height: 28px;
   padding: 0;
   font-size: 11px;
+}
+
+.outline-bar-collapse::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
 }
 
 .outline-bar--collapsed {
@@ -2448,6 +2503,26 @@ body:has(.app--bar-collapsed) {
   justify-content: center;
 }
 
-.doclist-search-clear:hover {
-  color: var(--ink);
+@media (hover: hover) {
+  .doclist-search-clear:hover {
+    color: var(--ink);
+  }
+}
+
+/* ---------------- 减弱动效偏好降级 ---------------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .btn:active:not(:disabled),
+  .dock-btn:active:not(:disabled),
+  .action-item:active,
+  .doclist-action:active {
+    transform: none;
+  }
 }

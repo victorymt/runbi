@@ -2248,6 +2248,49 @@ const MUTATIONS = [
     replace: '    return docMetas.filter((m) => m.title.includes(query.trim()))',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/DocList.test.tsx'] },
   },
+  {
+    name: 'styles.css: 暗色实心按钮前景用 --on-accent，不写死 #fff',
+    file: 'src/styles.css',
+    search: `.btn--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);`,
+    replace: `.btn--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;`,
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'styles.css: 标签栏激活态不被普通 hover 覆盖',
+    file: 'src/styles.css',
+    search: '  .tab:not(.tab--active):hover {',
+    replace: '  .tab:hover {',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'styles.css: doc-title-input 不屏蔽 focus-visible 焦点环',
+    file: 'src/styles.css',
+    search: `  letter-spacing: -0.02em;
+  padding: 18px 6px 6px;
+}`,
+    replace: `  letter-spacing: -0.02em;
+  padding: 18px 6px 6px;
+  outline: none;
+}`,
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'styles.css: 删除文档按钮保留 44px 触控热区',
+    file: 'src/styles.css',
+    search: `.doc-row-delete {
+  flex: none;
+  min-height: 44px;`,
+    replace: `.doc-row-delete {
+  flex: none;
+  min-height: 36px;`,
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
 ]
 
 /** 备份：路径 -> 原始内容，异常退出时用它恢复 */
