@@ -3641,19 +3641,24 @@ test('styles.css: doc-title-input 不屏蔽 focus-visible，且包含减弱动�
 
 test('styles.css: 原生滚动条跟随明暗模式且禁用态图标保持可读对比度', () => {
   const css = readStyles()
-  ok(/:root\s*\{[^}]*color-scheme:\s*light dark;/s.test(css), ':root 应声明 color-scheme: light dark')
-  const lightThumb = css.match(/--scrollbar-thumb:\s*oklch\(([0-9.]+)%/)
+  const rootMatch = css.match(/:root\s*\{([^}]*)\}/s)
+  ok(Boolean(rootMatch), '应存在 :root 令牌块')
+  const rootBody = rootMatch[1]
+  ok(/color-scheme:\s*light dark;/s.test(rootBody), ':root 应声明 color-scheme: light dark')
+  const lightThumb = rootBody.match(/--scrollbar-thumb:\s*oklch\(([0-9.]+)%/)
   ok(Boolean(lightThumb) && Number(lightThumb[1]) <= 64, '亮色滚动条滑块应 ≤64% 以保证对比度')
-  const darkStart = css.indexOf('@media (prefers-color-scheme: dark)')
-  const darkThumb = darkStart > -1 ? css.slice(darkStart).match(/--scrollbar-thumb:\s*oklch\(([0-9.]+)%/) : null
-  ok(Boolean(darkThumb) && Number(darkThumb[1]) >= 45, '暗色应覆写 --scrollbar-thumb（≥45%）')
+
+  const darkBlock = css.match(/@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([^}]*)\}/s)
+  ok(Boolean(darkBlock), '应存在暗色 :root 令牌块')
+  const darkThumb = darkBlock[1].match(/--scrollbar-thumb:\s*oklch\(([0-9.]+)%/)
+  ok(Boolean(darkThumb) && Number(darkThumb[1]) >= 52, '暗色应覆写 --scrollbar-thumb（≥52% 以达 3:1）')
   ok(
     /\.editor-scroll[\s\S]*?\.sheet-body[\s\S]*?\.prompt-preview\s*\{[^}]*scrollbar-width:\s*thin;[^}]*scrollbar-color:\s*var\(--scrollbar-thumb\)\s+transparent;/s.test(
       css,
     ),
     '三处滚动容器应共用细滚动条与 --scrollbar-thumb',
   )
-  const opacityMatch = css.match(/--opacity-disabled:\s*([0-9.]+);/)
+  const opacityMatch = rootBody.match(/--opacity-disabled:\s*([0-9.]+);/)
   ok(Boolean(opacityMatch), '应定义统一的 --opacity-disabled 令牌')
   ok(Number(opacityMatch[1]) >= 0.45, '--opacity-disabled 应 ≥0.45，避免暗色背景看不清')
   for (const sel of ['icon-btn', 'dock-btn', 'btn', 'chip', 'card-tool', 'dock-link']) {

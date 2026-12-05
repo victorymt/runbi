@@ -82,7 +82,8 @@
     --danger-soft: oklch(28% 0.06 22);
     --ok: oklch(72% 0.12 158);
     --glass: oklch(21% 0.014 255 / 0.84);
-    --scrollbar-thumb: oklch(47% 0.016 255);
+    /* 暗色滑块需在 --surface-2(26%) 上达 3:1 非文本对比度，54% 约 3.1:1 */
+    --scrollbar-thumb: oklch(54% 0.016 255);
     --shadow-xs: 0 1px 3px oklch(5% 0.01 255 / 0.28);
     --shadow-sm: 0 4px 12px oklch(5% 0.01 255 / 0.34), 0 1px 2px oklch(5% 0.01 255 / 0.24);
     --shadow-md: 0 10px 28px oklch(5% 0.015 255 / 0.45), 0 2px 8px oklch(5% 0.01 255 / 0.3);
@@ -855,8 +856,8 @@ body:has(.app--bar-collapsed) {
 }
 
 .card-tool:disabled {
-  /* 基础态已是 opacity: 0.6，用 calc 乘算才能与可用态拉开明显差距 */
-  opacity: calc(0.6 * var(--opacity-disabled));
+  /* 基础态是 opacity: 0.6，用 0.9 倍乘算落到 0.45，既与可用态拉开差距又守住暗色可读下限 */
+  opacity: calc(0.9 * var(--opacity-disabled));
   cursor: not-allowed;
 }
 

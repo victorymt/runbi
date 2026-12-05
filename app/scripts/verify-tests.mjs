@@ -2341,12 +2341,31 @@ const MUTATIONS = [
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
-    name: 'styles.css: 全部禁用态复用 --opacity-disabled 令牌',
+    name: 'styles.css: 暗色滚动条滑块保持足够对比度（≥52%），不退回 47%',
     file: 'src/styles.css',
-    search: '.card-tool:disabled {\n  /* 基础态已是 opacity: 0.6，用 calc 乘算才能与可用态拉开明显差距 */\n  opacity: calc(0.6 * var(--opacity-disabled));',
-    replace: '.card-tool:disabled {\n  opacity: 0.2;',
+    search: '    --scrollbar-thumb: oklch(54% 0.016 255);',
+    replace: '    --scrollbar-thumb: oklch(47% 0.016 255);',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
+  ...[
+    ['icon-btn', 'opacity: var(--opacity-disabled);', 'opacity: 0.35;', ''],
+    ['dock-btn', 'opacity: var(--opacity-disabled);', 'opacity: 0.4;', ''],
+    ['btn', 'opacity: var(--opacity-disabled);', 'opacity: 0.42;', ''],
+    ['chip', 'opacity: var(--opacity-disabled);', 'opacity: 0.45;', ''],
+    [
+      'card-tool',
+      'opacity: calc(0.9 * var(--opacity-disabled));',
+      'opacity: 0.2;',
+      '  /* 基础态是 opacity: 0.6，用 0.9 倍乘算落到 0.45，既与可用态拉开差距又守住暗色可读下限 */\n',
+    ],
+    ['dock-link', 'opacity: var(--opacity-disabled);', 'opacity: 0.35;', ''],
+  ].map(([sel, cur, old, note]) => ({
+    name: `styles.css: .${sel}:disabled 复用 --opacity-disabled 令牌`,
+    file: 'src/styles.css',
+    search: `.${sel}:disabled {\n${note}  ${cur}`,
+    replace: `.${sel}:disabled {\n  ${old}`,
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  })),
 ]
 
 /** 备份：路径 -> 原始内容，异常退出时用它恢复 */
