@@ -107,6 +107,9 @@ interface ParagraphBlockProps {
   located?: boolean
   /** 属于当前大纲条目覆盖的段落：常驻的段落带，随光标移动而变 */
   inSection?: boolean
+  /** 查找高亮：当前段落的命中次数与是否停在当前命中上 */
+  findMatchCount?: number
+  findCurrent?: boolean
 }
 
 export function ParagraphBlock({
@@ -117,6 +120,8 @@ export function ParagraphBlock({
   outlineMark,
   located,
   inSection,
+  findMatchCount,
+  findCurrent,
 }: ParagraphBlockProps): JSX.Element {
   const taRef = useRef<HTMLTextAreaElement | null>(null)
   const boxRef = useRef<HTMLDivElement | null>(null)
@@ -315,12 +320,19 @@ export function ParagraphBlock({
     applyCaret(el, 'end')
   }
 
+  const hasMatches = (findMatchCount ?? 0) > 0
+  const paraClasses = ['para']
+  if (active) paraClasses.push('para--active')
+  if (inContext) paraClasses.push('para--ctx')
+  if (inSection) paraClasses.push('para--section')
+  if (located) paraClasses.push('para--located')
+  if (hasMatches) paraClasses.push('para--match')
+  if (findCurrent) paraClasses.push('para--match-current')
+
   return (
     <div
       ref={boxRef}
-      className={`para${active ? ' para--active' : ''}${inContext ? ' para--ctx' : ''}${
-        inSection ? ' para--section' : ''
-      }${located ? ' para--located' : ''}`}
+      className={paraClasses.join(' ')}
       data-para-index={index + 1}
       onClick={handleBoxClick}
     >
@@ -330,10 +342,11 @@ export function ParagraphBlock({
         {outlineMark && <span className={`para-dot para-dot--${outlineMark}`} />}
       </span>
       <div className="para-main">
-        {(active || inContext || Boolean(outlineMark)) && (
+        {(active || inContext || Boolean(outlineMark) || hasMatches) && (
           <div className="para-head">
             {active && !readOnly && <span className="para-kicker">编辑中</span>}
             {inContext && <span className="para-badge">上下文</span>}
+            {hasMatches && <span className="para-badge para-badge--match">命中 {findMatchCount} 处</span>}
             {outlineMark === 'stale' && <span className="para-badge para-badge--stale">大纲待同步</span>}
             {outlineMark === 'orphan' && <span className="para-badge para-badge--orphan">大纲外内容</span>}
           </div>

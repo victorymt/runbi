@@ -7,6 +7,13 @@ import { useApp } from '../store'
 import { copyText } from '../lib/clipboard'
 import { downloadDocFile, formatDocExport } from '../lib/export'
 import type { ExportFormat } from '../lib/export'
+import {
+  findMatches,
+  nearestMatchIndex,
+  nextMatchIndexAfterReplace,
+  stepMatchIndex,
+} from '../lib/find'
+import { FindBar } from './FindBar'
 import { ParagraphBlock, commitActiveParagraph } from './ParagraphBlock'
 import { ResultCard } from './ResultCard'
 import { Dock } from './Dock'
@@ -41,6 +48,8 @@ export function Editor(): JSX.Element {
   const toast = useApp((s) => s.toast)
   const undo = useApp((s) => s.undo)
   const redo = useApp((s) => s.redo)
+  const replaceMatch = useApp((s) => s.replaceMatch)
+  const replaceAllMatches = useApp((s) => s.replaceAllMatches)
   // 只订阅「能不能撤销 / 重做」两个布尔值：历史里存着整篇文档快照，订阅 history 对象会让编辑每敲一下都重渲染
   const canUndo = useApp((s) => s.history.past.length > 0)
   const canRedo = useApp((s) => s.history.future.length > 0)
@@ -57,17 +66,41 @@ export function Editor(): JSX.Element {
     setTitle(useApp.getState().doc?.title ?? '')
   }, [docId, docTitle])
 
-  // 桌面端撤销 / 重做快捷键。
+  const [findOpen, setFindOpen] = useState(false)
+  const [showReplace, setShowReplace] = useState(false)
+  const [findQuery, setFindQuery] = useState('')
+  const [caseSensitive, setCaseSensitive] = useState(false)
+  const [matchIndex, setMatchIndex] = useState(-1)
+  const [findFocusSignal, setFindFocusSignal] = useState(0)
+
+  // 桌面端撤销 / 重做与查找 / 替换快捷键。
   // 段落正文必须拦住走 store 历史：原生 textarea 有自己的 undo 栈，放给它会让 DOM 和 store
   // 各退一步、正文对不上。设置/动作编辑这些面板里的输入框仍交给浏览器原生撤销。
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return
-      const key = e.key.toLowerCase()
-      if (key !== 'z' && key !== 'y') return
       if (e.isComposing) return
       const state = useApp.getState()
-      if (!state.doc || state.readOnly || state.sheet) return
+      if (!state.doc || state.sheet) return
+      const key = e.key.toLowerCase()
+      if (key === 'f') {
+        e.preventDefault()
+        commitActiveParagraph()
+        setFindOpen(true)
+        setFindFocusSignal((n) => n + 1)
+        return
+      }
+      if (key === 'h') {
+        if (state.readOnly) return
+        e.preventDefault()
+        commitActiveParagraph()
+        setFindOpen(true)
+        setShowReplace(true)
+        setFindFocusSignal((n) => n + 1)
+        return
+      }
+      if (key !== 'z' && key !== 'y') return
+      if (state.readOnly) return
       const target = e.target as HTMLElement | null
       const tag = target?.tagName
       if (tag === 'INPUT') return
@@ -181,6 +214,60 @@ export function Editor(): JSX.Element {
     return set
   }, [contextCards])
 
+  const findResult = useMemo(() => {
+    if (!findOpen || !doc) return { matches: [], capped: false }
+    return findMatches(doc.paragraphs, findQuery, { caseSensitive })
+  }, [findOpen, doc, findQuery, caseSensitive])
+
+  const activeMatchIndex = nearestMatchIndex(findResult.matches, activeId, matchIndex)
+  const currentMatch = activeMatchIndex >= 0 ? findResult.matches[activeMatchIndex] : null
+
+  const matchCountByPara = useMemo(() => {
+    const counts = new Map<ID, number>()
+    for (const m of findResult.matches) {
+      counts.set(m.paragraphId, (counts.get(m.paragraphId) ?? 0) + 1)
+    }
+    return counts
+  }, [findResult.matches])
+
+  // 当前命中段落变化时滚到视野内（不抢输入框焦点，避免手机端弹键盘遮挡）
+  const currentMatchParaId = currentMatch?.paragraphId ?? null
+  const currentMatchParaIdx = currentMatch?.paragraphIndex ?? -1
+  useEffect(() => {
+    if (!findOpen || currentMatchParaIdx < 0) return
+    const el = document.querySelector(`[data-para-index="${currentMatchParaIdx + 1}"]`)
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }
+  }, [findOpen, currentMatchParaId, currentMatchParaIdx, activeMatchIndex])
+
+  function handleFindStep(delta: -1 | 1): void {
+    setMatchIndex(stepMatchIndex(activeMatchIndex, findResult.matches.length, delta))
+  }
+
+  function handleReplaceOne(replacement: string): void {
+    commitActiveParagraph()
+    if (!currentMatch) return
+    const ok = replaceMatch(currentMatch, replacement)
+    if (!ok) return
+    const latest = useApp.getState().doc
+    if (!latest) return
+    const after = findMatches(latest.paragraphs, findQuery, { caseSensitive })
+    const cleanLen = replacement.replace(/\r\n?/g, '\n').length
+    setMatchIndex(nextMatchIndexAfterReplace(after.matches, currentMatch.paragraphIndex, currentMatch.start + cleanLen))
+  }
+
+  function handleReplaceAll(replacement: string): void {
+    commitActiveParagraph()
+    const count = replaceAllMatches(findQuery, replacement, { caseSensitive })
+    if (count > 0) {
+      setMatchIndex(-1)
+      toast(`已替换 ${count} 处`, 'success')
+    } else {
+      toast('没有需要替换的内容', 'info')
+    }
+  }
+
   // 目标段落被合并 / 删掉之后结果卡就无处可挂，别让 dock 卡在「停止生成」状态
   useEffect(() => {
     if (!resultTargetId) return
@@ -290,6 +377,24 @@ export function Editor(): JSX.Element {
                   className="menu-item"
                   onClick={() => {
                     closeMenu()
+                    commitActiveParagraph()
+                    setFindOpen(true)
+                    setShowReplace(!readOnly)
+                    setFindFocusSignal((n) => n + 1)
+                  }}
+                >
+                  查找替换
+                </button>
+                <div className="menu-sep" role="separator" />
+                <button
+                  ref={(el) => {
+                    menuItemRefs.current[4] = el
+                  }}
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  onClick={() => {
+                    closeMenu()
                     void handleCopyAll()
                   }}
                 >
@@ -297,7 +402,7 @@ export function Editor(): JSX.Element {
                 </button>
                 <button
                   ref={(el) => {
-                    menuItemRefs.current[4] = el
+                    menuItemRefs.current[5] = el
                   }}
                   type="button"
                   role="menuitem"
@@ -311,7 +416,7 @@ export function Editor(): JSX.Element {
                 </button>
                 <button
                   ref={(el) => {
-                    menuItemRefs.current[5] = el
+                    menuItemRefs.current[6] = el
                   }}
                   type="button"
                   role="menuitem"
@@ -326,7 +431,7 @@ export function Editor(): JSX.Element {
                 <div className="menu-sep" role="separator" />
                 <button
                   ref={(el) => {
-                    menuItemRefs.current[6] = el
+                    menuItemRefs.current[7] = el
                   }}
                   type="button"
                   role="menuitem"
@@ -354,6 +459,31 @@ export function Editor(): JSX.Element {
           </button>
         </div>
       )}
+
+      <FindBar
+        open={findOpen}
+        showReplace={showReplace}
+        query={findQuery}
+        caseSensitive={caseSensitive}
+        matches={findResult.matches}
+        capped={findResult.capped}
+        currentIndex={activeMatchIndex}
+        readOnly={readOnly}
+        focusSignal={findFocusSignal}
+        onQueryChange={(q) => {
+          setFindQuery(q)
+          setMatchIndex(-1)
+        }}
+        onToggleCase={() => {
+          setCaseSensitive((v) => !v)
+          setMatchIndex(-1)
+        }}
+        onToggleReplace={() => setShowReplace((v) => !v)}
+        onStep={handleFindStep}
+        onReplaceOne={handleReplaceOne}
+        onReplaceAll={handleReplaceAll}
+        onClose={() => setFindOpen(false)}
+      />
 
       <div className="editor-scroll">
         <div className="editor-inner">
@@ -388,6 +518,8 @@ export function Editor(): JSX.Element {
                     locatedRange !== null && i + 1 >= locatedRange.from && i + 1 <= locatedRange.to
                   }
                   inSection={sectionIds.has(p.id)}
+                  findMatchCount={findOpen ? matchCountByPara.get(p.id) : undefined}
+                  findCurrent={findOpen && currentMatchParaId === p.id}
                 />
                 {/* 结果卡就挂在被改的那一段后面，一眼能看到改的是哪段 */}
                 {resultTargetId === p.id && <ResultCard />}

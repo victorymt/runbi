@@ -22,6 +22,15 @@ import {
   serializeLibraryBackup,
   summarizeLibraryBackup,
 } from '../src/lib/backup.ts'
+import {
+  escapeRegExp,
+  findMatches,
+  nearestMatchIndex,
+  nextMatchIndexAfterReplace,
+  replaceAllInParagraphs,
+  replaceSingleMatch,
+  stepMatchIndex,
+} from '../src/lib/find.ts'
 import { DEFAULT_SETTINGS } from '../src/lib/storage.ts'
 import { classifyHttpError } from '../src/lib/ai.ts'
 import {
@@ -3795,6 +3804,87 @@ test('backup: backupFileName 与 summarizeLibraryBackup 摘要', () => {
   eq(summary.withContextCount, 1)
   eq(summary.hasSettings, true)
   eq(summary.includesApiKey, true)
+})
+
+// ---------------- find（正文内查找与替换） ----------------
+
+test('find: escapeRegExp 与 findMatches 区分大小写和跨段偏移', () => {
+  eq(escapeRegExp('a+b(c)?[1].*'), 'a\\+b\\(c\\)\\?\\[1\\]\\.\\*')
+  const paras = [
+    { id: 'p1', text: 'Hello world, hello [runbi].' },
+    { id: 'p2', text: '第二段 [runbi] 出现两次 [runbi]。' },
+  ]
+  const insensitive = findMatches(paras, 'hello')
+  eq(insensitive.capped, false)
+  eq(insensitive.matches.length, 2)
+  eq(insensitive.matches[0], { paragraphId: 'p1', paragraphIndex: 0, start: 0, end: 5 })
+  eq(insensitive.matches[1], { paragraphId: 'p1', paragraphIndex: 0, start: 13, end: 18 })
+
+  const sensitive = findMatches(paras, 'Hello', { caseSensitive: true })
+  eq(sensitive.matches.length, 1)
+
+  // 正则元字符按字面匹配，[runbi] 不会变成字符集匹配 r/u/n/b/i
+  const literal = findMatches(paras, '[runbi]')
+  eq(literal.matches.length, 3)
+  eq(literal.matches[1].paragraphId, 'p2')
+})
+
+test('find: replaceSingleMatch 精准替换并忽略同文本空操作', () => {
+  const paras = [
+    { id: 'p1', text: '甲乙甲乙' },
+    { id: 'p2', text: '丙丁' },
+  ]
+  const noop = replaceSingleMatch(paras, { paragraphId: 'p1', paragraphIndex: 0, start: 0, end: 1 }, '甲')
+  eq(noop.replaced, false)
+  eq(noop.paragraphs, paras)
+
+  const okRes = replaceSingleMatch(
+    paras,
+    { paragraphId: 'p1', paragraphIndex: 0, start: 2, end: 3 },
+    '戊\r\n己',
+  )
+  eq(okRes.replaced, true)
+  eq(okRes.paragraphs[0].text, '甲乙戊\n己乙')
+  eq(okRes.paragraphs[1].text, '丙丁')
+})
+
+test('find: replaceAllInParagraphs 字面写入 $& / $1 / $$ 不触发正则模板展开', () => {
+  const paras = [
+    { id: 'p1', text: '原词1 原词1' },
+    { id: 'p2', text: '无匹配段落' },
+  ]
+  const res = replaceAllInParagraphs(paras, '原词1', '$&-$1-$$')
+  eq(res.count, 2)
+  eq(res.paragraphs[0].text, '$&-$1-$$ $&-$1-$$')
+  eq(res.paragraphs[1], paras[1])
+
+  const unchanged = replaceAllInParagraphs(paras, '原词1', '原词1', { caseSensitive: true })
+  eq(unchanged.count, 0)
+  eq(unchanged.paragraphs, paras)
+})
+
+test('find: stepMatchIndex 与 nearestMatchIndex 循环与锚点选择', () => {
+  eq(stepMatchIndex(0, 0, 1), -1)
+  eq(stepMatchIndex(0, 3, -1), 2)
+  eq(stepMatchIndex(2, 3, 1), 0)
+  eq(stepMatchIndex(-1, 3, 1), 0)
+
+  const matches = [
+    { paragraphId: 'p1', paragraphIndex: 0, start: 0, end: 2 },
+    { paragraphId: 'p2', paragraphIndex: 1, start: 1, end: 3 },
+  ]
+  eq(nearestMatchIndex([], 'p1', 0), -1)
+  eq(nearestMatchIndex(matches, 'p1', 1), 1)
+  eq(nearestMatchIndex(matches, 'p2', -1), 1)
+  eq(nearestMatchIndex(matches, 'p3', -1), 0)
+})
+
+test('find: nextMatchIndexAfterReplace 跳过包含查询词的新替换内容', () => {
+  // 把第一个 "A" 换成 "AB" 后，新结果在位置 0 和 4 各有一个 "A"，应跳到 4 而不是停在 0
+  const after = findMatches([{ id: 'p1', text: 'AB--A' }], 'A').matches
+  eq(nextMatchIndexAfterReplace(after, 0, 2), 1)
+  eq(nextMatchIndexAfterReplace(after, 0, 5), 0)
+  eq(nextMatchIndexAfterReplace([], 0, 1), -1)
 })
 
 // ---------------- styles.css 视觉与可访问性契约 ----------------

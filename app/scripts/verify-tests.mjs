@@ -1988,8 +1988,8 @@ const MUTATIONS = [
   {
     name: '高亮只覆盖被定位的那几段',
     file: 'src/components/ParagraphBlock.tsx',
-    search: "      }${located ? ' para--located' : ''}`}",
-    replace: "      }${false ? ' para--located' : ''}`}",
+    search: "  if (located) paraClasses.push('para--located')",
+    replace: "  if (false && located) paraClasses.push('para--located')",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
   },
   {
@@ -2116,8 +2116,8 @@ const MUTATIONS = [
   {
     name: '上下文段落同样要带段落带（两维度不互斥）',
     file: 'src/components/ParagraphBlock.tsx',
-    search: "        inSection ? ' para--section' : ''",
-    replace: "        inSection && !inContext ? ' para--section' : ''",
+    search: "  if (inSection) paraClasses.push('para--section')",
+    replace: "  if (inSection && !inContext) paraClasses.push('para--section')",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
   },
   {
@@ -2130,8 +2130,8 @@ const MUTATIONS = [
   {
     name: '段落带要落到 DOM 类上',
     file: 'src/components/ParagraphBlock.tsx',
-    search: "        inSection ? ' para--section' : ''",
-    replace: "        false ? ' para--section' : ''",
+    search: "  if (inSection) paraClasses.push('para--section')",
+    replace: "  if (false) paraClasses.push('para--section')",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx'] },
   },
   {
@@ -2445,6 +2445,52 @@ const MUTATIONS = [
     search: "  useEffect(() => {\n    if (sheet !== 'backup') {\n      setIncludeApiKey(false)\n      setPending(null)",
     replace: "  useEffect(() => {\n    if (false && sheet !== 'backup') {\n      setIncludeApiKey(false)\n      setPending(null)",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/BackupSheet.test.tsx'] },
+  },
+  {
+    name: 'find: escapeRegExp 转义正则元字符',
+    file: 'src/lib/find.ts',
+    search: "  return str.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')",
+    replace: '  return str',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'find: replaceAllInParagraphs 使用回调防止 $& 模板展开',
+    file: 'src/lib/find.ts',
+    search:
+      '    const updated = para.text.replace(re, (matched) => {\n      if (matched === cleanReplacement) return matched\n      paraChanged = true\n      count += 1\n      return cleanReplacement\n    })',
+    replace:
+      '    const updated = para.text.replace(re, cleanReplacement)\n    paraChanged = updated !== para.text\n    if (paraChanged) count += 1',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'find: nextMatchIndexAfterReplace 跳过刚替换后的片段防死循环',
+    file: 'src/lib/find.ts',
+    search:
+      '  const next = nextMatches.findIndex(\n    (m) =>\n      m.paragraphIndex > paragraphIndex ||\n      (m.paragraphIndex === paragraphIndex && m.start >= offsetAfterReplace),\n  )\n  return next >= 0 ? next : 0',
+    replace: '  return 0',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'find: store.replaceMatch 只读守卫生效',
+    file: 'src/store.ts',
+    search: '  replaceMatch: (match, replacement) => {\n    const { doc, readOnly } = get()\n    if (!doc || readOnly) return false',
+    replace: '  replaceMatch: (match, replacement) => {\n    const { doc } = get()\n    if (!doc) return false',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/EditorFind.test.tsx'] },
+  },
+  {
+    name: 'find: store.replaceAllMatches 写入撤销历史',
+    file: 'src/store.ts',
+    search: "    if (res.count === 0) return 0\n    captureHistory('structural', 'find-replace-all')",
+    replace: '    if (res.count === 0) return 0',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/EditorFind.test.tsx'] },
+  },
+  {
+    name: 'find: Editor Ctrl+F 打开查找条',
+    file: 'src/components/Editor.tsx',
+    search:
+      "      if (key === 'f') {\n        e.preventDefault()\n        commitActiveParagraph()\n        setFindOpen(true)\n        setFindFocusSignal((n) => n + 1)\n        return\n      }",
+    replace: "      if (key === 'f') return",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/EditorFind.test.tsx'] },
   },
 ]
 

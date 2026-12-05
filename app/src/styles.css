@@ -2545,6 +2545,117 @@ body:has(.app--bar-collapsed) {
   color: var(--ink-soft);
 }
 
+/* ---------------- 正文内查找与替换 ---------------- */
+
+.find-bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  box-shadow: var(--shadow-xs);
+  position: relative;
+  z-index: 4;
+}
+
+.find-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 720px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.find-input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.find-input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.find-count {
+  flex: none;
+  min-width: 44px;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.find-btn {
+  position: relative;
+  flex: none;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-family: var(--mono);
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.find-btn::after {
+  content: '';
+  position: absolute;
+  inset: -7px -2px;
+}
+
+.find-btn--on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.find-btn:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+
+.para--match:not(.para--active) {
+  background: color-mix(in oklab, var(--accent) 6%, transparent);
+}
+
+.para--match-current:not(.para--active) {
+  background: color-mix(in oklab, var(--accent) 12%, transparent);
+}
+
+.para--match-current::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2.5px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.para-badge--match {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 /* ---------------- 减弱动效偏好降级 ---------------- */
 @media (prefers-reduced-motion: reduce) {
   *,

@@ -100,6 +100,12 @@ import {
   type BackupImportMode,
   type LibraryBackup,
 } from './lib/backup'
+import {
+  replaceAllInParagraphs,
+  replaceSingleMatch,
+  type FindMatch,
+  type FindOptions,
+} from './lib/find'
 
 /** 自动上下文：向前取几段、向后取几段 */
 
@@ -205,6 +211,10 @@ interface AppState {
   setParagraphText: (pid: ID, text: string) => void
   setActiveParagraph: (pid: ID | null) => void
   removeParagraph: (pid: ID) => void
+
+  // ---- find & replace（正文内查找替换）----
+  replaceMatch: (match: FindMatch, replacement: string) => boolean
+  replaceAllMatches: (query: string, replacement: string, opts?: FindOptions) => number
 
   // ---- context ----
   rebuildAutoContext: (targetIndex: number) => void
@@ -1038,6 +1048,30 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   // ---------------- editing ----------------
+  replaceMatch: (match, replacement) => {
+    const { doc, readOnly } = get()
+    if (!doc || readOnly) return false
+    const res = replaceSingleMatch(doc.paragraphs, match, replacement)
+    if (!res.replaced) return false
+    captureHistory('structural', 'find-replace')
+    const next = touch({ ...doc, paragraphs: res.paragraphs })
+    set({ doc: next })
+    scheduleSave(next)
+    return true
+  },
+
+  replaceAllMatches: (query, replacement, opts) => {
+    const { doc, readOnly } = get()
+    if (!doc || readOnly) return 0
+    const res = replaceAllInParagraphs(doc.paragraphs, query, replacement, opts)
+    if (res.count === 0) return 0
+    captureHistory('structural', 'find-replace-all')
+    const next = touch({ ...doc, paragraphs: res.paragraphs })
+    set({ doc: next })
+    scheduleSave(next)
+    return res.count
+  },
+
   setParagraphText: (pid, text) => {
     const doc = get().doc
     if (!doc || get().readOnly) return
