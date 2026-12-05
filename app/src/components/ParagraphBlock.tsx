@@ -62,6 +62,13 @@ function clearPending(pid: ID) {
   if (pendingFocus && pendingFocus.id === pid) pendingFocus = null
 }
 
+/**
+ * 兜底防重分裂：某些浏览器引擎/WebView 在 keydown('Enter') preventDefault 并同步把焦点切给新段落后，
+ * 仍会把配对的 char('\r') 派发给刚聚焦的新段落。在短时间窗内识别并剥离该孤立前导换行。
+ */
+const ENTER_ECHO_WINDOW_MS = 100
+let recentEnterSplit: { id: ID; at: number } | null = null
+
 /** 只查看、不消费：StrictMode 下 effect 会跑两遍，消费早了第二遍就丢焦点 */
 function peekPending(pid: ID): CaretPos | null {
   return pendingFocus && pendingFocus.id === pid ? pendingFocus.caret : null
@@ -238,12 +245,33 @@ export function ParagraphBlock({
     // 一次性原子切分：撤销时整段退回，不能拆成「改文字 + 插 N 段」好几个步骤
     const focusId = useApp.getState().splitParagraph(para.id, parts)
     if (!focusId) return
+    // parts[0] 若恰好与拆分前 para.text 相等，React 不会因 para.text 变化而回写 DOM；
+    // 必须显式把 textarea 恢复成 parts[0]，否则失焦 handleBlur 会把残留的 \n 写回 store。
+    if (el.value !== parts[0]) {
+      el.value = parts[0]
+      autosize(el)
+    }
     // 单个回车：光标应在新段开头；多行粘贴：光标落在最后一段末尾
     requestFocus(focusId, parts.length === 2 ? 'start' : 'end')
   }
 
   function handleChange(e: ChangeEvent<HTMLTextAreaElement>) {
     const el = e.currentTarget
+    if (
+      recentEnterSplit &&
+      recentEnterSplit.id === para.id &&
+      Date.now() - recentEnterSplit.at <= ENTER_ECHO_WINDOW_MS &&
+      el.value === `\n${para.text}`
+    ) {
+      recentEnterSplit = null
+      el.value = para.text
+      applyCaret(el, 'start')
+      autosize(el)
+      return
+    }
+    if (recentEnterSplit && recentEnterSplit.id === para.id) {
+      recentEnterSplit = null
+    }
     autosize(el) // 组合过程中也要跟着长高（只改高度，不动 value，安全）
     if (readOnly) return // 只读：DOM 不该有变化，有也是浏览器回滚过程中的噪声，别写回 store
     if (composingRef.current) return // 组合中：DOM 是草稿，等 compositionend 一次性回写
@@ -323,6 +351,7 @@ export function ParagraphBlock({
 
     if (e.key === 'Enter') {
       if (e.shiftKey) {
+        if (recentEnterSplit && recentEnterSplit.id === para.id) recentEnterSplit = null
         allowNewlineRef.current = true // Shift+Enter 保留段内软换行
         return
       }
@@ -334,7 +363,10 @@ export function ParagraphBlock({
       const s = useApp.getState()
       // 前半留本段、后半进新段，两件事必须一步完成（撤销时才不会只剩半截）
       const newId = s.splitParagraph(para.id, [before, after])
-      if (newId) requestFocus(newId, 'start') // 新段聚焦，光标在开头
+      if (newId) {
+        recentEnterSplit = { id: newId, at: Date.now() }
+        requestFocus(newId, 'start') // 新段聚焦，光标在开头
+      }
       return
     }
 

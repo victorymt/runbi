@@ -2535,6 +2535,22 @@ const MUTATIONS = [
     replace: "    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.altKey) return",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/ParagraphEditing.test.tsx'] },
   },
+  {
+    name: 'paragraphs: splitByNewline 切段后显式同步 DOM，防止失焦写回残留换行',
+    file: 'src/components/ParagraphBlock.tsx',
+    search:
+      '    if (el.value !== parts[0]) {\n      el.value = parts[0]\n      autosize(el)\n    }',
+    replace: '    // 变异：未显式对齐 el.value 与 parts[0]',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ParagraphEditing.test.tsx'] },
+  },
+  {
+    name: 'paragraphs: 回车切段后吞掉短窗内紧随的孤立换行余震',
+    file: 'src/components/ParagraphBlock.tsx',
+    search:
+      '    if (\n      recentEnterSplit &&\n      recentEnterSplit.id === para.id &&\n      Date.now() - recentEnterSplit.at <= ENTER_ECHO_WINDOW_MS &&\n      el.value === `\\n${para.text}`\n    ) {',
+    replace: '    if (false && recentEnterSplit) {',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ParagraphEditing.test.tsx'] },
+  },
 ]
 
 /** 备份：路径 -> 原始内容，异常退出时用它恢复 */

@@ -3,7 +3,7 @@
 // 快捷下方插段、自动上下文联动、当前段字数统计与只读守卫。
 // ============================================================
 
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Editor } from '../components/Editor'
@@ -176,5 +176,69 @@ describe('ParagraphBlock 写作手感增强', () => {
 
     expect(useApp.getState().moveParagraphBy('p1', 1)).toBe(false)
     expect(useApp.getState().insertParagraphBelow('p1')).toBeNull()
+  })
+
+  it('回车切段后紧跟 WebView 配对 \\n 输入余震，不会误切成 3 段或残留换行', async () => {
+    const user = userEvent.setup()
+    const doc = {
+      id: 'doc-enter-echo',
+      title: '回车余震回归',
+      paragraphs: [{ id: 'p1', text: 'hello' }],
+      createdAt: 1000,
+      updatedAt: 1000,
+    }
+    seedState({
+      doc,
+      docMetas: [{ id: doc.id, title: doc.title, updatedAt: 1000, chars: 5 }],
+      tabIds: [doc.id],
+      activeParagraphId: 'p1',
+    })
+    render(<Editor />)
+
+    const p1El = screen.getByLabelText('第 1 段正文') as HTMLTextAreaElement
+    p1El.focus()
+    p1El.setSelectionRange(p1El.value.length, p1El.value.length)
+    await user.keyboard('{Enter}')
+
+    expect(useApp.getState().doc?.paragraphs).toHaveLength(2)
+    const p2El = screen.getByLabelText('第 2 段正文') as HTMLTextAreaElement
+    expect(document.activeElement).toBe(p2El)
+
+    // 模拟 WebView sendInputEvent('char', '\r') 紧接着打在刚获得焦点的第 2 段上
+    fireEvent.change(p2El, { target: { value: '\n' } })
+    fireEvent.blur(p2El)
+
+    const paras = useApp.getState().doc!.paragraphs
+    expect(paras).toHaveLength(2)
+    expect(paras[0].text).toBe('hello')
+    expect(paras[1].text).toBe('')
+    expect(p2El.value).toBe('')
+  })
+
+  it('splitByNewline 在首段文本与拆出 parts[0] 相同时仍同步清理 DOM，失焦不会写回换行', () => {
+    const doc = {
+      id: 'doc-split-sync',
+      title: '换行同步回归',
+      paragraphs: [{ id: 'p1', text: 'hello' }],
+      createdAt: 1000,
+      updatedAt: 1000,
+    }
+    seedState({
+      doc,
+      docMetas: [{ id: doc.id, title: doc.title, updatedAt: 1000, chars: 5 }],
+      tabIds: [doc.id],
+      activeParagraphId: 'p1',
+    })
+    render(<Editor />)
+
+    const p1El = screen.getByLabelText('第 1 段正文') as HTMLTextAreaElement
+    p1El.focus()
+    // 模拟粘贴 "hello\nworld" 到已有 "hello" 上：parts[0] === 'hello' === 原 para.text
+    fireEvent.change(p1El, { target: { value: 'hello\nworld' } })
+    fireEvent.blur(p1El)
+
+    const paras = useApp.getState().doc!.paragraphs
+    expect(paras.map((p) => p.text)).toEqual(['hello', 'world'])
+    expect(p1El.value).toBe('hello')
   })
 })
