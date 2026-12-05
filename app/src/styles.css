@@ -28,9 +28,9 @@
   --danger-soft: oklch(95% 0.03 22);
   --ok: oklch(48% 0.13 158);
   --glass: oklch(100% 0.002 250 / 0.84);
-  /* 亮色滚动条滑块不可沿用 --line-strong(84%)，否则在白底上几乎不可见；68% 兼顾克制与辨识度 */
-  --scrollbar-thumb: oklch(68% 0.012 250);
-  /* 禁用态统一透明度（≥0.45 才能在暗色表面保持可辨识，避免图标“隐身”） */
+  /* 亮色滚动条滑块不可沿用 --line-strong(84%)，62% 在 --surface-2 上达约 3:1 非文本对比度 */
+  --scrollbar-thumb: oklch(62% 0.014 250);
+  /* 禁用态统一透明度（≥0.45 才能在暗色表面保持可辨识；基础 opacity<1 的组件需用 calc 乘算） */
   --opacity-disabled: 0.5;
 
   /* 现代笔记圆角与轻柔投影体系 */
@@ -82,7 +82,7 @@
     --danger-soft: oklch(28% 0.06 22);
     --ok: oklch(72% 0.12 158);
     --glass: oklch(21% 0.014 255 / 0.84);
-    --scrollbar-thumb: oklch(40% 0.016 255);
+    --scrollbar-thumb: oklch(47% 0.016 255);
     --shadow-xs: 0 1px 3px oklch(5% 0.01 255 / 0.28);
     --shadow-sm: 0 4px 12px oklch(5% 0.01 255 / 0.34), 0 1px 2px oklch(5% 0.01 255 / 0.24);
     --shadow-md: 0 10px 28px oklch(5% 0.015 255 / 0.45), 0 2px 8px oklch(5% 0.01 255 / 0.3);
@@ -855,7 +855,8 @@ body:has(.app--bar-collapsed) {
 }
 
 .card-tool:disabled {
-  opacity: var(--opacity-disabled);
+  /* 基础态已是 opacity: 0.6，用 calc 乘算才能与可用态拉开明显差距 */
+  opacity: calc(0.6 * var(--opacity-disabled));
   cursor: not-allowed;
 }
 

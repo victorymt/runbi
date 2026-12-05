@@ -2333,6 +2333,20 @@ const MUTATIONS = [
     replace: '  /* 变异：去掉细滚动条声明 */',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
+  {
+    name: 'styles.css: 亮色滚动条滑块保持足够对比度（≤64%），不退回 84%',
+    file: 'src/styles.css',
+    search: '  --scrollbar-thumb: oklch(62% 0.014 250);',
+    replace: '  --scrollbar-thumb: oklch(84% 0.014 250);',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'styles.css: 全部禁用态复用 --opacity-disabled 令牌',
+    file: 'src/styles.css',
+    search: '.card-tool:disabled {\n  /* 基础态已是 opacity: 0.6，用 calc 乘算才能与可用态拉开明显差距 */\n  opacity: calc(0.6 * var(--opacity-disabled));',
+    replace: '.card-tool:disabled {\n  opacity: 0.2;',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
 ]
 
 /** 备份：路径 -> 原始内容，异常退出时用它恢复 */
