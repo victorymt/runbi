@@ -8,6 +8,7 @@ import type {
   MouseEvent as ReactMouseEvent,
 } from 'react'
 import { useApp } from '../store'
+import { isCaretAtBoundary, type CaretMoveDir } from '../lib/paragraphs'
 import type { ID, Paragraph } from '../types'
 import type { ParagraphMark } from '../lib/outline'
 
@@ -50,6 +51,15 @@ let pendingFocus: { id: ID; caret: CaretPos } | null = null
 
 function requestFocus(pid: ID, caret: CaretPos = 'end') {
   if (!focusParagraph(pid, caret)) pendingFocus = { id: pid, caret }
+}
+
+/** DOM 即将因段落重排发生节点移动时，先登记期望的焦点与光标位置，等 commit 后在 useLayoutEffect 恢复。 */
+function scheduleFocus(pid: ID, caret: CaretPos) {
+  pendingFocus = { id: pid, caret }
+}
+
+function clearPending(pid: ID) {
+  if (pendingFocus && pendingFocus.id === pid) pendingFocus = null
 }
 
 /** 只查看、不消费：StrictMode 下 effect 会跑两遍，消费早了第二遍就丢焦点 */
@@ -96,9 +106,20 @@ function autosize(el: HTMLTextAreaElement) {
   el.style.height = `${el.scrollHeight + 1}px`
 }
 
+/** 仅当在有真实排版的环境且高度不超过 1.6 倍行高时，才视为视觉单行（jsdom 中 scrollHeight 为 0 时保守退回 false）。 */
+function isVisualSingleLine(el: HTMLTextAreaElement): boolean {
+  if (el.scrollHeight <= 0 || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return false
+  }
+  const lineHeight = Number.parseFloat(window.getComputedStyle(el).lineHeight)
+  if (!Number.isFinite(lineHeight) || lineHeight <= 0) return false
+  return el.scrollHeight <= lineHeight * 1.6
+}
+
 interface ParagraphBlockProps {
   para: Paragraph
   index: number
+  totalParagraphs?: number
   active: boolean
   inContext: boolean
   /** 大纲一致性标注：待同步 / 大纲外（派生自大纲，不落盘） */
@@ -115,6 +136,7 @@ interface ParagraphBlockProps {
 export function ParagraphBlock({
   para,
   index,
+  totalParagraphs,
   active,
   inContext,
   outlineMark,
@@ -189,9 +211,9 @@ export function ParagraphBlock({
     } else if (document.activeElement !== el) {
       el.focus({ preventScroll: true })
     }
-    // 切段 / 合并后把目标段滚到 dock 之上（.para 的 scroll-margin-bottom 负责留白）
+    // 切段 / 合并 / 移动后把目标段滚到 dock 之上（.para 的 scroll-margin-bottom 负责留白）
     boxRef.current?.scrollIntoView({ block: 'nearest' })
-  }, [active, para.id])
+  }, [active, para.id, index])
 
   // ---- 横竖屏切换后字宽变了，高度要重算 ----
   useEffect(() => {
@@ -251,11 +273,53 @@ export function ParagraphBlock({
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (readOnly) return // 只读：不切段、不合并
-    // 输入法组合期间所有按键都归输入法：此时拦截 Enter/Backspace 会吞字、打断拼音。
+    // 输入法组合期间所有按键都归输入法：此时拦截方向键/Enter/Backspace 会吞字、打断拼音。
     // nativeEvent.isComposing 是 React 合成事件上最可靠的判断，再叠加 composingRef 兜底。
     if (e.nativeEvent.isComposing || composingRef.current) return
     const el = e.currentTarget
+
+    // 方向键跨段移动光标（只读模式也允许浏览跳转，仅在无修饰键且选区折叠时触发）
+    const dirMap: Record<string, CaretMoveDir | undefined> = {
+      ArrowUp: 'up',
+      ArrowDown: 'down',
+      ArrowLeft: 'left',
+      ArrowRight: 'right',
+    }
+    const dir = dirMap[e.key]
+    if (dir && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const start = el.selectionStart ?? 0
+      const end = el.selectionEnd ?? start
+      if (isCaretAtBoundary(el.value, start, end, dir, isVisualSingleLine(el))) {
+        const doc = useApp.getState().doc
+        if (doc) {
+          const idx = doc.paragraphs.findIndex((p) => p.id === para.id)
+          const neighborOffset = dir === 'up' || dir === 'left' ? -1 : 1
+          const neighbor = idx >= 0 ? doc.paragraphs[idx + neighborOffset] : undefined
+          if (neighbor) {
+            e.preventDefault()
+            if (!readOnly) syncFrom(el)
+            setActiveParagraph(neighbor.id)
+            const targetCaret: CaretPos = neighborOffset === -1 ? 'end' : 'start'
+            focusParagraph(neighbor.id, targetCaret)
+          }
+        }
+      }
+      return
+    }
+
+    if (readOnly) return // 只读：不移动段落、不切段、不合并
+
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault()
+      syncFrom(el)
+      const caret = el.selectionStart ?? el.value.length
+      const delta = e.key === 'ArrowUp' ? -1 : 1
+      scheduleFocus(para.id, caret)
+      if (!useApp.getState().moveParagraphBy(para.id, delta)) {
+        clearPending(para.id)
+      }
+      return
+    }
 
     if (e.key === 'Enter') {
       if (e.shiftKey) {
@@ -313,11 +377,36 @@ export function ParagraphBlock({
   }
 
   function handleBoxClick(e: ReactMouseEvent<HTMLDivElement>) {
+    if (e.target instanceof Element && e.target.closest('button')) return
     // 点段落留白 / 序号也进入编辑（落点放段尾）
     const el = taRef.current
     if (!el || e.target === el) return
     el.focus()
     applyCaret(el, 'end')
+  }
+
+  function flushDraftIfReady(): void {
+    const el = taRef.current
+    if (el && !composingRef.current) syncFrom(el)
+  }
+
+  function handleMoveButton(e: ReactMouseEvent<HTMLButtonElement>, delta: -1 | 1): void {
+    e.stopPropagation()
+    if (readOnly) return
+    flushDraftIfReady()
+    const caret = taRef.current?.selectionStart ?? para.text.length
+    scheduleFocus(para.id, caret)
+    if (!useApp.getState().moveParagraphBy(para.id, delta)) {
+      clearPending(para.id)
+    }
+  }
+
+  function handleInsertBelow(e: ReactMouseEvent<HTMLButtonElement>): void {
+    e.stopPropagation()
+    if (readOnly) return
+    flushDraftIfReady()
+    const createdId = useApp.getState().insertParagraphBelow(para.id)
+    if (createdId) requestFocus(createdId, 'start')
   }
 
   const hasMatches = (findMatchCount ?? 0) > 0
@@ -345,10 +434,44 @@ export function ParagraphBlock({
         {(active || inContext || Boolean(outlineMark) || hasMatches) && (
           <div className="para-head">
             {active && !readOnly && <span className="para-kicker">编辑中</span>}
+            {active && <span className="para-count">{para.text.length} 字</span>}
             {inContext && <span className="para-badge">上下文</span>}
             {hasMatches && <span className="para-badge para-badge--match">命中 {findMatchCount} 处</span>}
             {outlineMark === 'stale' && <span className="para-badge para-badge--stale">大纲待同步</span>}
             {outlineMark === 'orphan' && <span className="para-badge para-badge--orphan">大纲外内容</span>}
+            {active && !readOnly && (
+              <div className="para-tools">
+                <button
+                  type="button"
+                  className="para-tool"
+                  aria-label="上移本段"
+                  title="上移本段（Alt+↑）"
+                  disabled={index === 0}
+                  onClick={(e) => handleMoveButton(e, -1)}
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  className="para-tool"
+                  aria-label="下移本段"
+                  title="下移本段（Alt+↓）"
+                  disabled={totalParagraphs !== undefined && index >= totalParagraphs - 1}
+                  onClick={(e) => handleMoveButton(e, 1)}
+                >
+                  ↓
+                </button>
+                <button
+                  type="button"
+                  className="para-tool"
+                  aria-label="在下方插入段落"
+                  title="在下方插入段落"
+                  onClick={handleInsertBelow}
+                >
+                  +
+                </button>
+              </div>
+            )}
           </div>
         )}
         <textarea

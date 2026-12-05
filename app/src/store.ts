@@ -30,7 +30,14 @@ import {
   moveActionStep,
   normalizeActions,
 } from './lib/actions'
-import { makeParagraph, newId, paragraphsFromText, docTitleFromText } from './lib/paragraphs'
+import {
+  docTitleFromText,
+  insertParagraphAfter,
+  makeParagraph,
+  moveParagraph,
+  newId,
+  paragraphsFromText,
+} from './lib/paragraphs'
 import { buildFimPrompt, buildPrompt } from './lib/context'
 import { chatConfigError, fimConfigError, streamChat, streamFim } from './lib/ai'
 import { shouldUseFim } from './lib/fim'
@@ -161,6 +168,10 @@ interface AppState {
   splitParagraph: (pid: ID, parts: string[]) => ID | null
   /** 把本段并进上一段（段首退格），整件事算一步撤销；currentText 用于带上 DOM 里还没同步进 store 的实时文本 */
   mergeParagraphUp: (pid: ID, currentText?: string) => boolean
+  /** 将指定段落上移（-1）或下移（1）一位；原子撤销、重建自动上下文，只读或越界返回 false */
+  moveParagraphBy: (pid: ID, delta: -1 | 1) => boolean
+  /** 在指定段落下方插入空段并激活它；原子撤销、重建自动上下文，只读或未知 id 返回 null */
+  insertParagraphBelow: (pid: ID) => ID | null
 
   // ---- ai ----
   run: AiRun | null
@@ -1070,6 +1081,34 @@ export const useApp = create<AppState>((set, get) => ({
     set({ doc: next })
     scheduleSave(next)
     return res.count
+  },
+
+  moveParagraphBy: (pid, delta) => {
+    const { doc, readOnly } = get()
+    if (!doc || readOnly) return false
+    const paragraphs = moveParagraph(doc.paragraphs, pid, delta)
+    if (paragraphs === doc.paragraphs) return false
+    captureHistory('structural', 'move-paragraph')
+    const next = touch({ ...doc, paragraphs })
+    set({ doc: next, activeParagraphId: pid })
+    scheduleSave(next)
+    const newIdx = paragraphs.findIndex((p) => p.id === pid)
+    if (newIdx >= 0) get().rebuildAutoContext(newIdx)
+    return true
+  },
+
+  insertParagraphBelow: (pid) => {
+    const { doc, readOnly } = get()
+    if (!doc || readOnly) return null
+    const created = makeParagraph('')
+    const res = insertParagraphAfter(doc.paragraphs, pid, created)
+    if (!res) return null
+    captureHistory('structural', 'insert-paragraph')
+    const next = touch({ ...doc, paragraphs: res.paragraphs })
+    set({ doc: next, activeParagraphId: created.id })
+    scheduleSave(next)
+    get().rebuildAutoContext(res.index)
+    return created.id
   },
 
   setParagraphText: (pid, text) => {

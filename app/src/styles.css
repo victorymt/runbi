@@ -1522,6 +1522,58 @@ body:has(.app--bar-collapsed) {
   color: var(--accent);
 }
 
+.para-count {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+
+.para-tools {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.para-tool {
+  position: relative;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.para-tool::after {
+  content: '';
+  position: absolute;
+  inset: -8px -4px;
+}
+
+@media (hover: hover) {
+  .para-tool:not(:disabled):hover {
+    background: var(--surface-2);
+    color: var(--ink);
+  }
+}
+
+.para-tool:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+
 /* ---------------- 悬浮卡片 dock ---------------- */
 .dock-inner--editorial {
   flex-direction: column;

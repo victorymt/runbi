@@ -35,7 +35,10 @@ import { DEFAULT_SETTINGS } from '../src/lib/storage.ts'
 import { classifyHttpError } from '../src/lib/ai.ts'
 import {
   docTitleFromText,
+  insertParagraphAfter,
+  isCaretAtBoundary,
   makeParagraph,
+  moveParagraph,
   newId,
   normalizeText,
   paragraphsFromText,
@@ -3885,6 +3888,64 @@ test('find: nextMatchIndexAfterReplace 跳过包含查询词的新替换内容',
   eq(nextMatchIndexAfterReplace(after, 0, 2), 1)
   eq(nextMatchIndexAfterReplace(after, 0, 5), 0)
   eq(nextMatchIndexAfterReplace([], 0, 1), -1)
+})
+
+// ---------------- paragraphs 移动 / 插段 / 跨段边界 ----------------
+
+test('paragraphs: moveParagraph 上下移动与越界保护（越界返回原引用）', () => {
+  const list = [
+    { id: 'p1', text: '一' },
+    { id: 'p2', text: '二' },
+    { id: 'p3', text: '三' },
+  ]
+  const upBound = moveParagraph(list, 'p1', -1)
+  ok(upBound === list, '首段上移应原样返回原引用')
+  const downBound = moveParagraph(list, 'p3', 1)
+  ok(downBound === list, '末段下移应原样返回原引用')
+  const missing = moveParagraph(list, 'ghost', 1)
+  ok(missing === list)
+
+  const movedDown = moveParagraph(list, 'p1', 1)
+  eq(movedDown.map((p) => p.id), ['p2', 'p1', 'p3'])
+  const movedUp = moveParagraph(movedDown, 'p3', -1)
+  eq(movedUp.map((p) => p.id), ['p2', 'p3', 'p1'])
+})
+
+test('paragraphs: insertParagraphAfter 在指定位置之后插入新段', () => {
+  const list = [
+    { id: 'p1', text: '一' },
+    { id: 'p2', text: '二' },
+  ]
+  eq(insertParagraphAfter(list, 'ghost', { id: 'p3', text: '' }), null)
+  const res = insertParagraphAfter(list, 'p1', { id: 'p-new', text: '' })
+  ok(res !== null)
+  eq(res.index, 1)
+  eq(res.paragraphs.map((p) => p.id), ['p1', 'p-new', 'p2'])
+})
+
+test('paragraphs: isCaretAtBoundary 区分单行/多行、选区折叠与首尾边界', () => {
+  // 非折叠选区（拖选）绝不跨段
+  eq(isCaretAtBoundary('abc', 0, 2, 'left', true), false)
+  eq(isCaretAtBoundary('abc', 0, 3, 'right', true), false)
+  eq(isCaretAtBoundary('abc', 0, 1, 'up', true), false)
+
+  // 左右只在 0 / length 边界触发
+  eq(isCaretAtBoundary('abc', 0, 0, 'left'), true)
+  eq(isCaretAtBoundary('abc', 1, 1, 'left'), false)
+  eq(isCaretAtBoundary('abc', 3, 3, 'right'), true)
+  eq(isCaretAtBoundary('abc', 2, 2, 'right'), false)
+
+  // 多行折行（visualSingleLine=false）：只在段首 0 / 段尾 length 触发，文本中间不误跳
+  eq(isCaretAtBoundary('abcdef', 2, 2, 'up', false), false)
+  eq(isCaretAtBoundary('abcdef', 0, 0, 'up', false), true)
+  eq(isCaretAtBoundary('abcdef', 4, 4, 'down', false), false)
+  eq(isCaretAtBoundary('abcdef', 6, 6, 'down', false), true)
+
+  // 单行视觉段落（visualSingleLine=true）：无硬换行的光标可上/下跨段；有硬换行的只在首/末行跨段
+  eq(isCaretAtBoundary('abcdef', 2, 2, 'up', true), true)
+  eq(isCaretAtBoundary('abcdef', 2, 2, 'down', true), true)
+  eq(isCaretAtBoundary('line1\nline2', 7, 7, 'up', true), false)
+  eq(isCaretAtBoundary('line1\nline2', 2, 2, 'down', true), false)
 })
 
 // ---------------- styles.css 视觉与可访问性契约 ----------------

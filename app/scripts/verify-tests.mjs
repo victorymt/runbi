@@ -2492,6 +2492,49 @@ const MUTATIONS = [
     replace: "      if (key === 'f') return",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/EditorFind.test.tsx'] },
   },
+  {
+    name: 'paragraphs: moveParagraph 越界时原样返回原数组引用',
+    file: 'src/lib/paragraphs.ts',
+    search: '  if (idx < 0 || target < 0 || target >= paragraphs.length) return paragraphs',
+    replace: '  if (idx < 0 || target < 0 || target >= paragraphs.length) return paragraphs.slice()',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'paragraphs: isCaretAtBoundary 非折叠选区不跨段',
+    file: 'src/lib/paragraphs.ts',
+    search: '  if (start !== end) return false',
+    replace: '  // 变异：非折叠选区也允许跨段',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'paragraphs: store.moveParagraphBy 移动后重建自动上下文',
+    file: 'src/store.ts',
+    search: '    const newIdx = paragraphs.findIndex((p) => p.id === pid)\n    if (newIdx >= 0) get().rebuildAutoContext(newIdx)',
+    replace: '    // 变异：移动后不重建自动上下文',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ParagraphEditing.test.tsx'] },
+  },
+  {
+    name: 'paragraphs: store.moveParagraphBy 只读守卫生效',
+    file: 'src/store.ts',
+    search: '  moveParagraphBy: (pid, delta) => {\n    const { doc, readOnly } = get()\n    if (!doc || readOnly) return false',
+    replace: '  moveParagraphBy: (pid, delta) => {\n    const { doc } = get()\n    if (!doc) return false',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ParagraphEditing.test.tsx'] },
+  },
+  {
+    name: 'paragraphs: store.insertParagraphBelow 写入撤销历史',
+    file: 'src/store.ts',
+    search: "    if (!res) return null\n    captureHistory('structural', 'insert-paragraph')",
+    replace: '    if (!res) return null',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ParagraphEditing.test.tsx'] },
+  },
+  {
+    name: 'paragraphs: Alt+ArrowUp/Down 移动段落生效',
+    file: 'src/components/ParagraphBlock.tsx',
+    search:
+      "    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey) {\n      e.preventDefault()\n      syncFrom(el)\n      const caret = el.selectionStart ?? el.value.length\n      const delta = e.key === 'ArrowUp' ? -1 : 1\n      scheduleFocus(para.id, caret)\n      if (!useApp.getState().moveParagraphBy(para.id, delta)) {\n        clearPending(para.id)\n      }\n      return\n    }",
+    replace: "    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.altKey) return",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ParagraphEditing.test.tsx'] },
+  },
 ]
 
 /** 备份：路径 -> 原始内容，异常退出时用它恢复 */

@@ -201,6 +201,12 @@ export function Editor(): JSX.Element {
     () => doc?.paragraphs.reduce((n, p) => n + p.text.length, 0) ?? 0,
     [doc],
   )
+  const activeParaInfo = useMemo(() => {
+    if (!doc || !activeId) return null
+    const idx = doc.paragraphs.findIndex((p) => p.id === activeId)
+    if (idx < 0) return null
+    return { index: idx + 1, chars: doc.paragraphs[idx].text.length }
+  }, [doc, activeId])
   const outlineMarks = useMemo(
     () => (doc ? paragraphOutlineMarks(outline.nodes, outline, doc.paragraphs) : new Map<ID, ParagraphMark>()),
     [outline, doc],
@@ -503,6 +509,12 @@ export function Editor(): JSX.Element {
           />
           <div className="doc-meta">
             {chars} 字 · {doc.paragraphs.length} 段
+            {activeParaInfo && (
+              <span>
+                {' '}
+                · 当前第 {activeParaInfo.index} 段 {activeParaInfo.chars} 字
+              </span>
+            )}
             {readOnly && <span className="badge doc-meta-badge">只读</span>}
           </div>
           <div className="paras">
@@ -511,6 +523,7 @@ export function Editor(): JSX.Element {
                 <ParagraphBlock
                   para={p}
                   index={i}
+                  totalParagraphs={doc.paragraphs.length}
                   active={p.id === activeId}
                   inContext={ctxIds.has(p.id)}
                   outlineMark={outlineMarks.get(p.id)}

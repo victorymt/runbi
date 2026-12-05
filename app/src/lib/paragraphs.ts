@@ -4,7 +4,7 @@
 // markdown 标题符号、超长无换行文本。
 // ============================================================
 
-import type { Paragraph } from '../types'
+import type { ID, Paragraph } from '../types'
 
 /** 生成一个稳定唯一的 id。优先 randomUUID，非安全上下文（局域网 http）下退回 getRandomValues。 */
 export function newId(): string {
@@ -129,4 +129,49 @@ export function docTitleFromText(raw: string, fallback: string): string {
   const chars = Array.from(title)
   if (chars.length > 20) title = chars.slice(0, 20).join('').trim()
   return title || fallback
+}
+
+/** 将指定段落上移（-1）或下移（1）一位；越界或找不到时返回原数组引用，方便调用方跳过无效操作。 */
+export function moveParagraph(paragraphs: Paragraph[], id: ID, delta: -1 | 1): Paragraph[] {
+  const idx = paragraphs.findIndex((p) => p.id === id)
+  const target = idx + delta
+  if (idx < 0 || target < 0 || target >= paragraphs.length) return paragraphs
+  const next = paragraphs.slice()
+  const swap = next[target]
+  next[target] = next[idx]
+  next[idx] = swap
+  return next
+}
+
+/** 在指定段落之后插入新段落，返回新列表及插入下标；找不到目标段落返回 null。 */
+export function insertParagraphAfter(
+  paragraphs: Paragraph[],
+  id: ID,
+  created: Paragraph,
+): { paragraphs: Paragraph[]; index: number } | null {
+  const idx = paragraphs.findIndex((p) => p.id === id)
+  if (idx < 0) return null
+  const next = paragraphs.slice()
+  next.splice(idx + 1, 0, created)
+  return { paragraphs: next, index: idx + 1 }
+}
+
+export type CaretMoveDir = 'up' | 'down' | 'left' | 'right'
+
+/**
+ * 判断 textarea 光标是否落在可跨段移动的边界上。
+ * 仅折叠选区（start === end）可跨段；多行折行段只在首/尾边界跨段，单行视觉段在首/尾行即可跨段。
+ */
+export function isCaretAtBoundary(
+  text: string,
+  start: number,
+  end: number,
+  dir: CaretMoveDir,
+  visualSingleLine = false,
+): boolean {
+  if (start !== end) return false
+  if (dir === 'left') return start === 0
+  if (dir === 'right') return end === text.length
+  if (dir === 'up') return start === 0 || (visualSingleLine && !text.slice(0, start).includes('\n'))
+  return end === text.length || (visualSingleLine && !text.slice(end).includes('\n'))
 }
