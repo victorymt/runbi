@@ -2292,10 +2292,17 @@ const MUTATIONS = [
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
-    name: 'styles.css: --tab-h 令牌值保持 36px，不缩小标签热区',
+    name: 'styles.css: --tab-h 标签高度令牌值保持 36px',
     file: 'src/styles.css',
     search: '  --tab-h: 36px;',
     replace: '  --tab-h: 28px;',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: 'styles.css: --tap 令牌值保持 44px，触控热区不缩小',
+    file: 'src/styles.css',
+    search: '  --tap: 44px;',
+    replace: '  --tap: 36px;',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
 ]

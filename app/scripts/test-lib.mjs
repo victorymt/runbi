@@ -3615,7 +3615,7 @@ test('styles.css: 暗色实心按钮前景使用 --on-accent，不写死 #fff', 
     darkStart > -1 && /--on-accent:\s*oklch\(18%\s+0\.02\s+255\);/.test(css.slice(darkStart)),
     '暗色应把 --on-accent 覆写为深墨色',
   )
-  ok(!/color:\s*#fff/.test(css), '实心控件前景应统一走 --on-accent，不再写死 #fff')
+  ok(!/(?:^|[;{\s])color:\s*#fff/i.test(css), '实心控件前景应统一走 --on-accent，不再写死 #fff')
 })
 
 test('styles.css: 标签栏保留 --tab-h / --tap 热区契约且 hover 不覆盖激活态', () => {
