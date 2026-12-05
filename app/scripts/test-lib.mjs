@@ -3604,30 +3604,33 @@ test('export: formatDocExport 区分 txt 与 md 格式', () => {
 
 // ---------------- styles.css 视觉与可访问性契约 ----------------
 
+const STYLES_PATH = resolve(dirname(fileURLToPath(import.meta.url)), '../src/styles.css')
+const readStyles = () => readFileSync(STYLES_PATH, 'utf8')
+
 test('styles.css: 暗色实心按钮前景使用 --on-accent，不写死 #fff', () => {
-  const cssPath = resolve(dirname(fileURLToPath(import.meta.url)), '../src/styles.css')
-  const css = readFileSync(cssPath, 'utf8')
-  ok(css.includes('--on-accent: #fff;'))
-  ok(css.includes('--on-accent: oklch(18%'))
-  ok(!/\.btn--primary\s*\{[^}]*color:\s*#fff/s.test(css))
-  ok(!/\.dock-btn--primary\s*\{[^}]*color:\s*#fff/s.test(css))
-  ok(!/\.outline-chip--current\s*\{[^}]*color:\s*#fff/s.test(css))
-  ok(!/\.toast--error\s*\{[^}]*color:\s*#fff/s.test(css))
+  const css = readStyles()
+  ok(/--on-accent:\s*#fff;/.test(css), '亮色应采用 --on-accent: #fff')
+  const darkStart = css.indexOf('@media (prefers-color-scheme: dark)')
+  ok(
+    darkStart > -1 && /--on-accent:\s*oklch\(18%\s+0\.02\s+255\);/.test(css.slice(darkStart)),
+    '暗色应把 --on-accent 覆写为深墨色',
+  )
+  ok(!/color:\s*#fff/.test(css), '实心控件前景应统一走 --on-accent，不再写死 #fff')
 })
 
 test('styles.css: 标签栏保留 --tab-h / --tap 热区契约且 hover 不覆盖激活态', () => {
-  const cssPath = resolve(dirname(fileURLToPath(import.meta.url)), '../src/styles.css')
-  const css = readFileSync(cssPath, 'utf8')
+  const css = readStyles()
+  ok(/--tab-h:\s*36px;/.test(css), '--tab-h 应为 36px')
+  ok(/--tap:\s*44px;/.test(css), '--tap 应为 44px')
   ok(/\.tab\s*\{[^}]*height:\s*var\(--tab-h\)/s.test(css))
   ok(/\.tab-close\s*\{[^}]*width:\s*var\(--tab-h\);\s*height:\s*var\(--tab-h\)/s.test(css))
   ok(/\.tab-add\s*\{[^}]*width:\s*var\(--tap\);\s*height:\s*var\(--tap\)/s.test(css))
   ok(css.includes('.tab:not(.tab--active):hover'))
-  ok(!/^\.tab:hover\s*\{/m.test(css))
+  ok(!/^\s*\.tab:hover\s*\{/m.test(css))
 })
 
 test('styles.css: doc-title-input 不屏蔽 focus-visible，且包含减弱动效降级与 44px 删除热区', () => {
-  const cssPath = resolve(dirname(fileURLToPath(import.meta.url)), '../src/styles.css')
-  const css = readFileSync(cssPath, 'utf8')
+  const css = readStyles()
   const titleMatch = css.match(/\.doc-title-input\s*\{([^}]*)\}/s)
   ok(Boolean(titleMatch), '应存在 .doc-title-input 规则')
   ok(!/outline\s*:\s*none/.test(titleMatch[1]), 'doc-title-input 不应写 outline: none 掩盖键盘焦点')

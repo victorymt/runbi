@@ -2291,6 +2291,13 @@ const MUTATIONS = [
   min-height: 36px;`,
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
+  {
+    name: 'styles.css: --tab-h 令牌值保持 36px，不缩小标签热区',
+    file: 'src/styles.css',
+    search: '  --tab-h: 36px;',
+    replace: '  --tab-h: 28px;',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
 ]
 
 /** 备份：路径 -> 原始内容，异常退出时用它恢复 */
