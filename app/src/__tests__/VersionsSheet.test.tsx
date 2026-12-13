@@ -18,6 +18,45 @@ describe('历史版本面板', () => {
     await state().importText('下着雨。\n风停了。', '河岸')
   })
 
+  it('开关共用同一个面板，滑出时释放焦点，过渡后清掉旧稿且不再读盘', async () => {
+    const reads = vi.spyOn(storage, 'loadDocVersions')
+    const { container } = render(<VersionsSheet />)
+    const sheet = container.querySelector('.sheet')!
+    expect(sheet.getAttribute('aria-hidden')).toBe('true')
+    expect(reads).not.toHaveBeenCalled()
+    act(() => state().openSheet('versions'))
+    expect(screen.getByRole('dialog')).toBe(sheet)
+    const input = await screen.findByRole('textbox', { name: '版本名称' })
+    input.focus()
+    expect(document.activeElement).toBe(input)
+    act(() => state().closeSheet())
+    expect(container.querySelector('.sheet')).toBe(sheet)
+    expect(sheet.classList.contains('sheet--open')).toBe(false)
+    expect(sheet.getAttribute('aria-hidden')).toBe('true')
+    expect(sheet.contains(document.activeElement)).toBe(false)
+    expect(sheet.contains(input)).toBe(true)
+    await waitFor(() => expect(sheet.contains(input)).toBe(false))
+    expect(container.querySelector('.sheet')).toBe(sheet)
+    expect(reads).toHaveBeenCalledTimes(1)
+  })
+
+  it('滑出期间快速重开时回到版本列表，不继承先前的预览和名称草稿', async () => {
+    const user = userEvent.setup()
+    await state().saveVersion(state().doc!.id, '首版')
+    state().openSheet('versions')
+    render(<VersionsSheet />)
+    await user.type(await screen.findByRole('textbox', { name: '版本名称' }), '未存草稿')
+    await user.click(screen.getByRole('button', { name: /首版/ }))
+    await user.click(button('版本全文'))
+    expect(screen.getByRole('article')).toBeTruthy()
+    act(() => state().closeSheet())
+    act(() => state().openSheet('versions'))
+    expect(screen.queryByRole('article')).toBeNull()
+    const input = await screen.findByRole('textbox', { name: '版本名称' }) as HTMLInputElement
+    expect(input.value).toBe('')
+    expect(screen.getByRole('button', { name: /首版/ })).toBeTruthy()
+  })
+
   it('从菜单保存命名版本，对比与阅读全文，确认后恢复并可撤销', async () => {
     const user = userEvent.setup()
     const doc = state().doc!

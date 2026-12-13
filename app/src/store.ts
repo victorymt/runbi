@@ -103,7 +103,7 @@ import {
   saveOpenTabs,
   saveSettings,
 } from './lib/storage'
-import { matchesVersion, VERSION_NAME_MAX, type DocVersion } from './lib/versions'
+import { matchesVersion, VERSION_NAME_MAX, VersionBackupError, type DocVersion } from './lib/versions'
 import {
   buildLibraryBackup,
   mergeImportedSettings,
@@ -1019,13 +1019,28 @@ export const useApp = create<AppState>((set, get) => ({
         if (!target || !unchanged() || matchesVersion(doc, target)) return false
         const backup = makeVersion(doc, activeParagraphId, '恢复前的稿件', true)
         await addDocVersion(docId, backup)
-        if (!unchanged()) return false
-        const restored = touch({ ...doc, title: target.title, paragraphs: target.paragraphs })
-        const metas = await saveDoc(restored)
-        if (!unchanged()) {
-          // 写入途中切走或编辑了原稿，先撤回磁盘改动。新的编辑仍在写队列后方。
-          await saveDoc(doc)
+        const discardBackup = async () => {
+          await deleteDocVersion(docId, backup.id)
           return false
+        }
+        if (!unchanged()) return discardBackup()
+        const restored = touch({ ...doc, title: target.title, paragraphs: target.paragraphs })
+        let metas: DocMeta[]
+        try {
+          metas = await saveDoc(restored)
+        } catch (error) {
+          await discardBackup()
+          throw error
+        }
+        if (!unchanged()) {
+          // 写回原稿失败时，自动版本可能是磁盘上唯一一份原稿，必须保留。
+          try {
+            await saveDoc(doc)
+          } catch {
+            get().toast('恢复中断，原稿未能写回，请在历史版本中查看「恢复前的稿件」', 'error')
+            return false
+          }
+          return discardBackup()
         }
         abortOutlineRequests()
         captureHistory('structural', 'structure')
@@ -1050,8 +1065,9 @@ export const useApp = create<AppState>((set, get) => ({
         settings: get().settings,
         includeApiKey: opts?.includeApiKey,
       })
-    } catch {
-      get().toast('导出失败：无法读取本地数据', 'error')
+    } catch (error) {
+      const reason = error instanceof VersionBackupError ? error.message : '无法读取本地数据'
+      get().toast(`导出失败：${reason}`, 'error')
       return null
     }
   },

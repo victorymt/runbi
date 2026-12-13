@@ -33,7 +33,7 @@ function paragraphChanges(current: Paragraph[], saved: Paragraph[]): Change[] {
     sharedIndex++
     const before = current[from].text
     if (!moved && before === p.text) return
-    const label = from === index ? `第 ${index + 1} 段` : `第 ${from + 1} 段 → 第 ${index + 1} 段`
+    const label = moved ? `第 ${from + 1} 段 → 第 ${index + 1} 段` : `第 ${index + 1} 段`
     changes.push({ label, before, after: p.text })
   })
   return changes

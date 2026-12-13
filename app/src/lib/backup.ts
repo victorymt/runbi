@@ -16,12 +16,15 @@ import { normalizeStoredContext, pruneStoredContext } from './context-cards.ts'
 import { normalizeStoredOutline } from './outline.ts'
 import { makeParagraph, newId } from './paragraphs.ts'
 import { sanitizeSettings } from './storage.ts'
-import { normalizeDocVersions, type DocVersion } from './versions.ts'
+import { normalizeDocVersions, VersionBackupError, type DocVersion } from './versions.ts'
 
 export const BACKUP_APP = 'runbi'
 export const BACKUP_VERSION = 1
 export const BACKUP_MAX_DOCS = 2000
 export const BACKUP_MAX_PARAS_PER_DOC = 20000
+export const BACKUP_MAX_VERSIONS_PER_DOC = 1000
+export const BACKUP_MAX_PARAS_PER_VERSION = 50000
+export const BACKUP_MAX_VERSION_PARAS = 500000
 
 export interface BackupDocEntry {
   doc: Doc
@@ -60,6 +63,28 @@ export interface BackupSummary {
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+}
+
+/** 进出备份共用同一组上限，在复制历史正文前只检查数组长度。日常存稿不受限制。 */
+function versionLimitError(entries: unknown[]): string | null {
+  let total = 0
+  for (const entry of entries) {
+    if (!isPlainObject(entry) || !Array.isArray(entry.versions)) continue
+    if (entry.versions.length > BACKUP_MAX_VERSIONS_PER_DOC) {
+      return `每篇文档最多备份 ${BACKUP_MAX_VERSIONS_PER_DOC} 个历史版本`
+    }
+    for (const version of entry.versions) {
+      if (!isPlainObject(version) || !Array.isArray(version.paragraphs)) continue
+      if (version.paragraphs.length > BACKUP_MAX_PARAS_PER_VERSION) {
+        return `单个历史版本最多备份 ${BACKUP_MAX_PARAS_PER_VERSION} 段`
+      }
+      total += version.paragraphs.length
+      if (total > BACKUP_MAX_VERSION_PARAS) {
+        return `整库历史版本合计最多备份 ${BACKUP_MAX_VERSION_PARAS} 段`
+      }
+    }
+  }
+  return null
 }
 
 function validTimestamp(v: unknown, fallback: number): number {
@@ -164,6 +189,8 @@ export function buildLibraryBackup(opts: {
   includeApiKey?: boolean
   now?: number
 }): LibraryBackup {
+  const limitError = versionLimitError(opts.docs)
+  if (limitError) throw new VersionBackupError(limitError)
   const cleanSettings = sanitizeSettings(opts.settings)
   const hasKey = Boolean(cleanSettings.apiKey.trim())
   const keepKey = Boolean(opts.includeApiKey && hasKey)
@@ -225,13 +252,16 @@ export function parseLibraryBackup(raw: string): BackupParseResult {
     return { ok: false, error: '备份缺少文档列表' }
   }
 
+  const entries = parsed.docs.slice(0, BACKUP_MAX_DOCS)
+  const limitError = versionLimitError(entries)
+  if (limitError) return { ok: false, error: limitError }
   const now = Date.now()
   const exportedAt = validTimestamp(parsed.exportedAt, now)
   const usedDocIds = new Set<ID>()
   const docs: BackupDocEntry[] = []
   let skippedDocs = Math.max(0, parsed.docs.length - BACKUP_MAX_DOCS)
 
-  for (const item of parsed.docs.slice(0, BACKUP_MAX_DOCS)) {
+  for (const item of entries) {
     const entry = normalizeBackupDocEntry(item, usedDocIds, exportedAt)
     if (!entry) {
       skippedDocs += 1

@@ -1,4 +1,4 @@
-import { clear } from 'idb-keyval'
+import { clear, set } from 'idb-keyval'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as storage from '../lib/storage'
 import { useApp } from '../store'
@@ -139,6 +139,24 @@ describe('文档版本', () => {
     expect(await storage.loadDocVersions(docId)).toEqual([version])
   })
 
+  it('导出遇到损坏的版本时指出文档名，拒绝生成缺稿的备份', async () => {
+    const { docId } = await prepareDraft()
+    await set(`runbi:doc-versions:${docId}`, [null])
+    expect(await state().exportLibraryBackup()).toBeNull()
+    expect(state().toasts.at(-1)?.text).toContain('《初稿》的历史版本')
+  })
+
+  it('恢复写入失败时移除本次留底，保留原稿和旧版本', async () => {
+    const { docId, version } = await prepareDraft()
+    await state().exportLibraryBackup()
+    const draft = state().doc
+    vi.spyOn(storage, 'saveDoc').mockRejectedValueOnce(new Error('写入失败'))
+    expect(await state().restoreVersion(docId, version.id)).toBe(false)
+    expect(state().doc).toBe(draft)
+    expect(await storage.loadDoc(docId)).toEqual(draft)
+    expect(await storage.loadDocVersions(docId)).toEqual([version])
+  })
+
   it('自动留底过程中产生的新编辑不能被覆盖', async () => {
     const { docId, version, second } = await prepareDraft()
     const addVersion = storage.addDocVersion
@@ -152,6 +170,7 @@ describe('文档版本', () => {
     expect(state().doc?.paragraphs[1].text).toBe('恢复期间的新内容')
     await state().exportLibraryBackup()
     expect(await storage.loadDoc(docId)).toEqual(state().doc)
+    expect(await storage.loadDocVersions(docId)).toEqual([version])
   })
 
   it('自动留底期间切到另一篇，不能把恢复结果写到前台或后台标签', async () => {
@@ -172,6 +191,7 @@ describe('文档版本', () => {
     await state().exportLibraryBackup()
     expect(await storage.loadDoc(docId)).toEqual(draft)
     expect(await storage.loadDoc(other.id)).toEqual(other)
+    expect(await storage.loadDocVersions(docId)).toEqual([version])
   })
 
   it('恢复稿写盘完成时已切入只读，磁盘也要退回原稿', async () => {
@@ -189,5 +209,25 @@ describe('文档版本', () => {
     expect(state().readOnly).toBe(true)
     expect(state().doc).toBe(draft)
     expect(await storage.loadDoc(docId)).toEqual(draft)
+    expect(await storage.loadDocVersions(docId)).toEqual([version])
+  })
+
+  it('恢复中断且原稿写回失败时保留救援副本并提示用户', async () => {
+    const { docId, version } = await prepareDraft()
+    await state().exportLibraryBackup()
+    const draft = state().doc!
+    const saveDoc = storage.saveDoc
+    vi.spyOn(storage, 'saveDoc').mockImplementationOnce(async (doc) => {
+      const metas = await saveDoc(doc)
+      state().setReadOnly(true)
+      return metas
+    }).mockRejectedValueOnce(new Error('无法写回'))
+
+    expect(await state().restoreVersion(docId, version.id)).toBe(false)
+    expect(state().doc).toBe(draft)
+    expect(state().toasts.at(-1)?.text).toContain('原稿未能写回')
+    const versions = await storage.loadDocVersions(docId)
+    expect(versions[0]).toMatchObject({ automatic: true, paragraphs: draft.paragraphs })
+    expect(versions[1]).toEqual(version)
   })
 })

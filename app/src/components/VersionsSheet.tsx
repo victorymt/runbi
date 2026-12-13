@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { matchesVersion, VERSION_NAME_MAX, type DocVersion } from '../lib/versions'
 import { useApp } from '../store'
-import type { Doc } from '../types'
 import { Sheet } from './Sheet'
 import { VersionDiff } from './VersionDiff'
 
@@ -20,12 +19,11 @@ function VersionInfo({ version }: { version: DocVersion }) {
 }
 
 export function VersionsSheet() {
-  const doc = useApp((s) => s.sheet === 'versions' ? s.doc : null)
-  // 关闭后释放所有旧稿，切篇时也不能把上篇的选择和命名草稿带过来。
-  return doc ? <VersionPanel key={doc.id} doc={doc} /> : null
-}
-
-function VersionPanel({ doc }: { doc: Doc }) {
+  const active = useApp((s) => s.sheet === 'versions' ? s.doc : null)
+  const open = Boolean(active)
+  const docId = active?.id
+  const [lastDoc, setLastDoc] = useState(active)
+  const doc = active ?? lastDoc
   const readOnly = useApp((s) => s.readOnly)
   const hasRun = useApp((s) => Boolean(s.run))
   const close = useApp((s) => s.closeSheet)
@@ -37,27 +35,58 @@ function VersionPanel({ doc }: { doc: Doc }) {
   const [failed, setFailed] = useState(false)
   const [reload, setReload] = useState(0)
   const heading = useRef<HTMLDivElement>(null)
+  const session = useRef(0)
+
+  useLayoutEffect(() => {
+    session.current++
+    function resetPanel() {
+      setVersions(null)
+      setSelected(null)
+      setName('')
+      setBusy(false)
+      setFailed(false)
+    }
+    if (docId) {
+      // 快速重开或直接切篇时，不让旧稿在新文档下闪现。
+      resetPanel()
+      return
+    }
+    // Sheet 的滑出过渡为 280ms。稍后释放历史正文，避免在动画中途突然收起。
+    const timer = setTimeout(() => {
+      resetPanel()
+      setLastDoc(null)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [docId])
 
   useEffect(() => {
+    if (active) setLastDoc(active)
+  }, [active])
+
+  useEffect(() => {
+    if (!docId) return
     let current = true
     setFailed(false)
-    void useApp.getState().listVersions(doc.id).then(
+    void useApp.getState().listVersions(docId).then(
       (list) => { if (current) setVersions(list) },
       () => { if (current) setFailed(true) },
     )
     return () => { current = false }
-  }, [doc.id, reload])
+  }, [docId, reload])
 
   useEffect(() => {
+    if (!docId) return
     // 从列表底部进入一部长稿时，让读者从版本名和第一处改动开始看。
     heading.current?.focus()
     heading.current?.scrollIntoView({ block: 'start' })
-  }, [selected])
+  }, [docId, selected])
 
   async function save() {
-    if (busy || !name.trim() || readOnly) return
+    if (!docId || busy || !name.trim() || readOnly) return
+    const started = session.current
     setBusy(true)
-    const next = await useApp.getState().saveVersion(doc.id, name)
+    const next = await useApp.getState().saveVersion(docId, name)
+    if (started !== session.current) return
     setBusy(false)
     if (!next) return
     setVersions(next)
@@ -66,9 +95,12 @@ function VersionPanel({ doc }: { doc: Doc }) {
   }
 
   async function remove(version: DocVersion) {
+    if (!docId) return
     if (!window.confirm(`删除版本「${version.name}」？\n当前稿会保留，删除的版本无法恢复。`)) return
+    const started = session.current
     setBusy(true)
-    const next = await useApp.getState().deleteVersion(doc.id, version.id)
+    const next = await useApp.getState().deleteVersion(docId, version.id)
+    if (started !== session.current) return
     setBusy(false)
     if (!next) return
     setSelected(null)
@@ -77,9 +109,12 @@ function VersionPanel({ doc }: { doc: Doc }) {
   }
 
   async function restore(version: DocVersion) {
+    if (!docId) return
     if (!window.confirm(`恢复「${version.name}」的标题和正文？\n将先保存当前稿。大纲和笔记保留，失效的上下文段落引用会移除。`)) return
+    const started = session.current
     setBusy(true)
-    const ok = await useApp.getState().restoreVersion(doc.id, version.id)
+    const ok = await useApp.getState().restoreVersion(docId, version.id)
+    if (started !== session.current) return
     setBusy(false)
     if (!ok) {
       setSelected(null)
@@ -90,6 +125,8 @@ function VersionPanel({ doc }: { doc: Doc }) {
     close()
     useApp.getState().toast('已恢复版本，原稿保存在历史版本中', 'success')
   }
+
+  if (!doc) return <Sheet open={false} title="历史版本" onClose={close}>{null}</Sheet>
 
   const footer = selected && (
     <div className="version-actions">
@@ -115,7 +152,7 @@ function VersionPanel({ doc }: { doc: Doc }) {
   )
 
   return (
-    <Sheet open title="历史版本" onClose={() => { if (!busy) close() }} foot={footer}>
+    <Sheet open={open} title="历史版本" onClose={() => { if (!busy) close() }} foot={footer}>
       <div className="version-panel" aria-busy={busy}>
         <div className="version-heading" ref={heading} tabIndex={-1}>
           {selected ? <VersionInfo version={selected} /> : <strong>{doc.title}</strong>}

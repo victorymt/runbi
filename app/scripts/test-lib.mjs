@@ -11,10 +11,13 @@ import { fileURLToPath } from 'node:url'
 import { estimateTokens, estimateTokensOfParagraphs } from '../src/lib/token.ts'
 import { diffStats, diffText, tokenizeForDiff } from '../src/lib/diff.ts'
 import { exportFileName, formatDocExport } from '../src/lib/export.ts'
-import { VERSION_NAME_MAX } from '../src/lib/versions.ts'
+import { VERSION_NAME_MAX, VersionBackupError } from '../src/lib/versions.ts'
 import {
   BACKUP_APP,
   BACKUP_MAX_PARAS_PER_DOC,
+  BACKUP_MAX_PARAS_PER_VERSION,
+  BACKUP_MAX_VERSION_PARAS,
+  BACKUP_MAX_VERSIONS_PER_DOC,
   BACKUP_VERSION,
   backupFileName,
   buildLibraryBackup,
@@ -3730,7 +3733,9 @@ test('versions: 旧备份没有版本，损坏、空白或标识重复的历史�
     version: BACKUP_VERSION,
     docs: [{ ...entry, versions }],
   }))
-  eq(parse(undefined).backup.docs[0].versions, [])
+  const legacy = parse(undefined)
+  eq(legacy.ok, true, legacy.error)
+  eq(legacy.backup.docs[0].versions, [])
   const v = sampleVersion()
   for (const invalid of [
     null, {}, [null], [v, v], [{ ...v, id: '' }], [{ ...v, name: ' ' }],
@@ -3751,6 +3756,37 @@ test('versions: 旧稿段数超过普通导入上限时也保留末段', () => {
   const parsed = parseLibraryBackup(JSON.stringify({ app: BACKUP_APP, version: BACKUP_VERSION, docs }))
   ok(parsed.ok)
   eq(parsed.backup.docs[0].versions[0].paragraphs.at(-1), paragraphs.at(-1))
+})
+
+test('versions: 备份导出和导入在复制旧稿前检查篇内版本数、单版本段数和跨文档总段数', () => {
+  const [entry] = sampleBackupEntries()
+  const checkRejected = (docs, hint) => {
+    const parsed = parseLibraryBackup(JSON.stringify({ app: BACKUP_APP, version: BACKUP_VERSION, docs }))
+    eq(parsed.ok, false)
+    includes(parsed.error, hint)
+    let failure
+    try {
+      buildLibraryBackup({ docs, settings: DEFAULT_SETTINGS })
+    } catch (error) {
+      failure = error
+    }
+    ok(failure instanceof VersionBackupError)
+    includes(failure.message, hint)
+  }
+
+  const versions = Array.from({ length: BACKUP_MAX_VERSIONS_PER_DOC }, (_, i) => ({ ...sampleVersion(), id: `${i}` }))
+  const atLimit = buildLibraryBackup({ docs: [{ ...entry, versions }], settings: DEFAULT_SETTINGS })
+  const parsed = parseLibraryBackup(serializeLibraryBackup(atLimit))
+  ok(parsed.ok, parsed.error)
+  eq(parsed.backup.docs[0].versions.length, BACKUP_MAX_VERSIONS_PER_DOC)
+  checkRejected([{ ...entry, versions: [...versions, sampleVersion()] }], '每篇文档')
+
+  // 用空槽模拟超大数组，若先逐段清洗，会误报“数据损坏”。
+  const manuscript = (count) => ({ ...entry, versions: [{ ...sampleVersion(), paragraphs: Array(count) }] })
+  checkRejected([manuscript(BACKUP_MAX_PARAS_PER_VERSION + 1)], '单个历史版本')
+  const full = Math.floor(BACKUP_MAX_VERSION_PARAS / BACKUP_MAX_PARAS_PER_VERSION)
+  const docs = Array(full).fill(manuscript(BACKUP_MAX_PARAS_PER_VERSION))
+  checkRejected([...docs, manuscript(BACKUP_MAX_VERSION_PARAS % BACKUP_MAX_PARAS_PER_VERSION + 1)], '整库历史版本')
 })
 
 test('backup: parseLibraryBackup 拒绝非法格式、非 runbi、高版本与空备份', () => {

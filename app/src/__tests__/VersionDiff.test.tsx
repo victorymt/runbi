@@ -44,17 +44,32 @@ describe('版本恢复预览', () => {
     expect(screen.getByText(second.text)).toBeTruthy()
   })
 
+  it('前文增删导致段号变化时，文字修改只显示目标段号', () => {
+    const third = { id: 'c', text: '第三段' }
+    preview([first, second, third], [first, { ...third, text: '第三段修订' }])
+    expect(screen.getByText('删除第 2 段')).toBeTruthy()
+    expect(screen.getByText('第 2 段')).toBeTruthy()
+    expect(screen.getByText('修订').tagName).toBe('INS')
+    expect(screen.queryByText('第 3 段 → 第 2 段')).toBeNull()
+  })
+
   it('内容未变时提示一致，版本名和时间戳不参与对比', () => {
     preview([first], [{ ...first }])
     expect(screen.getByText('标题和正文与当前稿一致。')).toBeTruthy()
   })
 
-  it('限制一次渲染的变化段落数，极长段落整段对比', () => {
+  it('限制一次渲染的变化段落数', () => {
     const saved = Array.from({ length: 42 }, (_, i) => ({ id: `${i}`, text: `旧稿${i}` }))
-    const text = '长'.repeat(33_000)
-    const container = preview([{ id: '0', text }], saved)
+    const container = preview([{ id: '0', text: '原文' }], saved)
     expect(screen.getByText(/共 42 段有变化/)).toBeTruthy()
     expect(container.querySelectorAll('ins')).toHaveLength(40)
+  })
+
+  it('极长段落即使有相同前缀也整段对比', () => {
+    const text = '长'.repeat(33_000)
+    const container = preview([{ id: '0', text }], [{ id: '0', text: '长旧稿' }])
+    expect(screen.getByText('第 1 段 · 整段对比')).toBeTruthy()
     expect(container.querySelector('del')?.textContent).toBe(text)
+    expect(container.querySelector('ins')?.textContent).toBe('长旧稿')
   })
 })

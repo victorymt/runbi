@@ -59,8 +59,24 @@ describe('文档版本存储', () => {
     await set('runbi:doc-versions:a', bad)
     await expect(loadDocVersions('a')).rejects.toThrow()
     await expect(addDocVersion('a', version('new'))).rejects.toThrow()
-    await expect(loadAllDocEntries()).rejects.toThrow()
+    await expect(loadAllDocEntries()).rejects.toThrow('《现稿》的历史版本')
     expect(await get('runbi:doc-versions:a')).toEqual(bad)
+  })
+
+  it('非数组索引能在下次保存时重建', async () => {
+    await set('runbi:docs:index', { broken: true })
+    await saveDoc({ ...doc('a'), title: '重新保存' })
+    expect(await loadDocMetas()).toMatchObject([{ id: 'a', title: '重新保存' }])
+  })
+
+  it('索引读取异常时终止保存，避免空索引覆盖其他文档', async () => {
+    const read = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementationOnce(() => {
+      throw new Error('无法读取索引')
+    })
+    await expect(saveDoc(doc('b'))).rejects.toThrow('无法读取索引')
+    read.mockRestore()
+    expect(await loadDoc('b')).toBeNull()
+    expect(await loadDocMetas()).toMatchObject([{ id: 'a' }])
   })
 
   it('同 ID 合并时历史随备份另存，覆盖旧版备份清掉同 ID 和已移除文档的旧稿', async () => {

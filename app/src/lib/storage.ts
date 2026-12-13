@@ -4,7 +4,7 @@ import type { BackupDocEntry, BackupImportMode } from './backup.ts'
 import { DEFAULT_ACTIONS, normalizeActions } from './actions.ts'
 import { normalizeStoredContext } from './context-cards.ts'
 import { normalizeStoredOutline } from './outline.ts'
-import { normalizeDocVersions, type DocVersion } from './versions.ts'
+import { normalizeDocVersions, VersionBackupError, type DocVersion } from './versions.ts'
 import {
   AUTO_NEXT_DEFAULT,
   AUTO_NEXT_MAX,
@@ -154,10 +154,14 @@ export async function saveOpenTabs(tabs: PersistedTabs): Promise<void> {
   await set(K_OPEN_TABS, tabs)
 }
 
+async function readDocIndex(): Promise<DocMeta[]> {
+  const list = await get<DocMeta[]>(K_INDEX)
+  return Array.isArray(list) ? list : []
+}
+
 export async function loadDocMetas(): Promise<DocMeta[]> {
   try {
-    const list = await get<DocMeta[]>(K_INDEX)
-    return Array.isArray(list) ? list : []
+    return await readDocIndex()
   } catch {
     return []
   }
@@ -190,7 +194,7 @@ function docMetaOf(doc: Doc): DocMeta {
 /** 保存文档并同步索引。索引里只存轻量元信息。 */
 export async function saveDoc(doc: Doc): Promise<DocMeta[]> {
   // 写入时读取索引失败必须中止，不能像列表展示那样降级为空数组再覆盖原索引。
-  const metas = (await get<DocMeta[]>(K_INDEX)) ?? []
+  const metas = await readDocIndex()
   const next = metas.filter((m) => m.id !== doc.id)
   next.push(docMetaOf(doc))
   await setMany([
@@ -264,16 +268,19 @@ export async function deleteDocData(id: string): Promise<DocMeta[]> {
 
 /** 读取整库全部文档及关联的上下文、大纲和历史版本（跳过已缺失正文的孤立索引条目）。 */
 export async function loadAllDocEntries(): Promise<BackupDocEntry[]> {
-  const metas = await loadDocMetas()
+  const metas = await readDocIndex()
   const raw = await Promise.all(
     metas.map(async (m) => {
-      const [doc, context, outline, versions] = await Promise.all([
-        loadDoc(m.id),
+      const doc = await loadDoc(m.id)
+      if (!doc) return null
+      const [context, outline, versions] = await Promise.all([
         loadDocContext(m.id),
         loadDocOutline(m.id),
-        loadDocVersions(m.id),
+        loadDocVersions(m.id).catch(() => {
+          throw new VersionBackupError(`无法读取《${doc.title}》的历史版本`)
+        }),
       ])
-      return doc ? { doc, context, outline, versions } : null
+      return { doc, context, outline, versions }
     }),
   )
   return raw.filter((item) => item !== null)

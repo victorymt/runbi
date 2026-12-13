@@ -1,6 +1,7 @@
 import type { Doc, ID, Paragraph } from '../types.ts'
 
 export const VERSION_NAME_MAX = 60
+export class VersionBackupError extends Error {}
 
 /** 归属由文档的存储键决定，合并导入另存副本时不会指回原文档。 */
 export interface DocVersion {
