@@ -125,13 +125,17 @@ describe('文档版本存储', () => {
     expect(useApp.getState().toasts.at(-1)?.text).toContain('无法读取《现稿》的正文')
   })
 
-  it('整库导出与编辑器按同样规则读取旧格式的上下文和大纲', async () => {
+  it('整库导出与编辑器按同样规则读取旧格式的上下文', async () => {
     await set('runbi:doc-context:a', { cards: [{ id: 'n', kind: 'note', text: '备注' }, null] })
-    await set('runbi:doc-outline:a', { nodes: [{ id: 'o', title: '  引子  ', level: 3 }] })
     const [entry] = await loadAllDocEntries()
     expect(entry.context).toEqual(await loadDocContext('a'))
-    expect(entry.outline).toEqual(await loadDocOutline('a'))
     expect(entry.context.cards).toMatchObject([{ text: '备注', enabled: true }])
+  })
+
+  it('整库导出与编辑器按同样规则读取旧格式的大纲', async () => {
+    await set('runbi:doc-outline:a', { nodes: [{ id: 'o', title: '  引子  ', level: 3 }] })
+    const [entry] = await loadAllDocEntries()
+    expect(entry.outline).toEqual(await loadDocOutline('a'))
     expect(entry.outline.nodes).toMatchObject([{ title: '引子', level: 1 }])
   })
 
