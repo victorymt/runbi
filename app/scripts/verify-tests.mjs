@@ -2710,6 +2710,13 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/versionStorage.test.ts'] },
   },
   {
+    name: 'versions: 备份保留规范化后的上下文和大纲',
+    file: 'src/lib/storage.ts',
+    search: '      return { doc, context, outline, versions }',
+    replace: '      return { doc, context: normalizeStoredContext(undefined), outline, versions }',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/versionStorage.test.ts'] },
+  },
+  {
     name: 'versions: 上下文读取异常时中止整库导出',
     file: 'src/lib/storage.ts',
     search: 'throw new VersionBackupError(`无法读取《${doc.title}》的上下文和笔记`)',

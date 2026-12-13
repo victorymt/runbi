@@ -205,10 +205,14 @@ export async function saveDoc(doc: Doc): Promise<DocMeta[]> {
   return next
 }
 
+async function readDocOutline(id: string): Promise<StoredOutline> {
+  return normalizeStoredOutline(await get<unknown>(outlineKey(id)))
+}
+
 /** 读某篇文档的大纲；读不到 / 数据坏了都返回空大纲，不会 throw */
 export async function loadDocOutline(id: string): Promise<StoredOutline> {
   try {
-    return normalizeStoredOutline(await get<unknown>(outlineKey(id)))
+    return await readDocOutline(id)
   } catch {
     return normalizeStoredOutline(undefined)
   }
@@ -218,10 +222,14 @@ export async function saveDocOutline(id: string, outline: StoredOutline): Promis
   await set(outlineKey(id), outline)
 }
 
+async function readDocContext(id: string): Promise<StoredContext> {
+  return normalizeStoredContext(await get<unknown>(ctxKey(id)))
+}
+
 /** 读某篇文档持久化的上下文配置；读不到 / 数据坏了都返回空配置，不会 throw */
 export async function loadDocContext(id: string): Promise<StoredContext> {
   try {
-    return normalizeStoredContext(await get<unknown>(ctxKey(id)))
+    return await readDocContext(id)
   } catch {
     return normalizeStoredContext(undefined)
   }
@@ -279,10 +287,10 @@ export async function loadAllDocEntries(): Promise<BackupDocEntry[]> {
       if (doc === undefined) return null
       // 旧库没有笔记或大纲时仍可导出，读取异常时不能用空内容覆盖用户的数据。
       const [context, outline, versions] = await Promise.all([
-        get<unknown>(ctxKey(m.id)).then(normalizeStoredContext).catch(() => {
+        readDocContext(m.id).catch(() => {
           throw new VersionBackupError(`无法读取《${doc.title}》的上下文和笔记`)
         }),
-        get<unknown>(outlineKey(m.id)).then(normalizeStoredOutline).catch(() => {
+        readDocOutline(m.id).catch(() => {
           throw new VersionBackupError(`无法读取《${doc.title}》的大纲`)
         }),
         loadDocVersions(m.id).catch(() => {
