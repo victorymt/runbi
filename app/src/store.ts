@@ -84,14 +84,17 @@ import {
   AUTO_PREV_MIN,
 } from './lib/limits'
 import {
+  addDocVersion,
   DEFAULT_SETTINGS,
   deleteDocData,
+  deleteDocVersion,
   importLibraryEntries,
   loadAllDocEntries,
   loadDoc,
   loadDocContext,
   loadDocMetas,
   loadDocOutline,
+  loadDocVersions,
   loadOpenTabs,
   loadSettings,
   saveDoc,
@@ -100,6 +103,7 @@ import {
   saveOpenTabs,
   saveSettings,
 } from './lib/storage'
+import { matchesVersion, VERSION_NAME_MAX, type DocVersion } from './lib/versions'
 import {
   buildLibraryBackup,
   mergeImportedSettings,
@@ -164,6 +168,11 @@ interface AppState {
   historyMeta: CaptureMeta | null
   undo: () => void
   redo: () => void
+  // 持久版本按文档读写，只在打开面板时加载，避免每个后台标签常驻多份全文。
+  listVersions: (docId: ID) => Promise<DocVersion[]>
+  saveVersion: (docId: ID, name: string) => Promise<DocVersion[] | null>
+  deleteVersion: (docId: ID, versionId: ID) => Promise<DocVersion[] | null>
+  restoreVersion: (docId: ID, versionId: ID) => Promise<boolean>
   /** 把一段按给定内容切分：parts[0] 留在本段，其余依序成为新段落（回车/多行粘贴共用，一步撤销） */
   splitParagraph: (pid: ID, parts: string[]) => ID | null
   /** 把本段并进上一段（段首退格），整件事算一步撤销；currentText 用于带上 DOM 里还没同步进 store 的实时文本 */
@@ -558,18 +567,30 @@ function stopStreamingRunForHistory(): void {
   useApp.getState().toast('已停止生成', 'info')
 }
 
-/** 把历史快照恢复到文档上（撤销和重做共用）。 */
-function applySnapshot(snap: DocSnapshot): void {
+function makeVersion(doc: Doc, activeParagraphId: ID | null, name: string, automatic: boolean): DocVersion {
+  return {
+    id: newId(), name, automatic, savedAt: Date.now(), activeParagraphId,
+    title: doc.title, paragraphs: doc.paragraphs.slice(),
+  }
+}
+
+function canChangeVersions(id: ID): boolean {
+  const { doc, readOnly, listOpen } = useApp.getState()
+  return doc?.id === id && !readOnly && !listOpen && !deletedDocs.has(id)
+}
+
+/** 撤销和重做走防抖保存，恢复持久版本时正文与索引已一起落盘。 */
+function applySnapshot(snap: DocSnapshot, savedMetas?: DocMeta[]): void {
   // 段落数组再复制一份：快照之后可能被重做栈继续持有，不能和当前文档共享同一个数组。
   // 用 touch 刷新 updatedAt：撤销/重做本身也是一次文档变更，不能让文档在列表里「跳回旧位置」。
   const paragraphs = snap.doc.paragraphs.slice()
-  const doc = touch({ ...snap.doc, paragraphs })
+  const doc = savedMetas ? { ...snap.doc, paragraphs } : touch({ ...snap.doc, paragraphs })
   const activeId =
     snap.activeParagraphId && paragraphs.some((p) => p.id === snap.activeParagraphId)
       ? snap.activeParagraphId
       : (paragraphs[0]?.id ?? null)
-  useApp.setState({ doc, activeParagraphId: activeId })
-  scheduleSave(doc)
+  useApp.setState({ doc, activeParagraphId: activeId, ...(savedMetas ? { docMetas: savedMetas } : {}) })
+  if (!savedMetas) scheduleSave(doc)
   // 撤销可能把「快照之后新增的段落」撤掉：上下文里指向它们的引用要一起清掉
   const exists = new Set(paragraphs.map((p) => p.id))
   pruneContextRefs((id) => !exists.has(id))
@@ -948,6 +969,74 @@ export const useApp = create<AppState>((set, get) => ({
     if (!(await persistNewDoc(doc, '导入失败：浏览器存储不可用'))) return
     attachTab(doc)
     get().toast(`已导入 ${paragraphs.length} 段`, 'success')
+  },
+
+  // ---------------- 持久版本 ----------------
+  listVersions: (docId) => enqueueWrite(() => loadDocVersions(docId)),
+
+  saveVersion: async (docId, name) => {
+    const { doc, activeParagraphId } = get()
+    const label = name.trim()
+    if (!doc || !canChangeVersions(docId) || !label || label.length > VERSION_NAME_MAX) return null
+    const version = makeVersion(doc, activeParagraphId, label, false)
+    try {
+      await flushSave()
+      return await enqueueWrite(async () => {
+        if (!canChangeVersions(docId)) return null
+        return addDocVersion(docId, version)
+      })
+    } catch {
+      get().toast('版本保存失败，请检查浏览器存储空间', 'error')
+      return null
+    }
+  },
+
+  deleteVersion: async (docId, versionId) => {
+    if (!canChangeVersions(docId)) return null
+    try {
+      return await enqueueWrite(async () => {
+        if (!canChangeVersions(docId)) return null
+        return deleteDocVersion(docId, versionId)
+      })
+    } catch {
+      get().toast('版本删除失败，请重试', 'error')
+      return null
+    }
+  },
+
+  restoreVersion: async (docId, versionId) => {
+    const { doc, activeParagraphId, sheet } = get()
+    // 正文采用不可变更新。只比较 id 会覆盖等待读盘期间用户在同一篇里写的新内容。
+    const unchanged = () => canChangeVersions(docId) && get().doc === doc && !get().run && get().sheet === sheet
+    if (!doc || !unchanged()) return false
+    try {
+      // 先排空原稿的防抖保存，避免它在恢复完成后覆盖新正文。
+      await flushSave()
+      return await enqueueWrite(async () => {
+        if (!unchanged()) return false
+        const versions = await loadDocVersions(docId)
+        const target = versions.find((v) => v.id === versionId)
+        if (!target || !unchanged() || matchesVersion(doc, target)) return false
+        const backup = makeVersion(doc, activeParagraphId, '恢复前的稿件', true)
+        await addDocVersion(docId, backup)
+        if (!unchanged()) return false
+        const restored = touch({ ...doc, title: target.title, paragraphs: target.paragraphs })
+        const metas = await saveDoc(restored)
+        if (!unchanged()) {
+          // 写入途中切走或编辑了原稿，先撤回磁盘改动。新的编辑仍在写队列后方。
+          await saveDoc(doc)
+          return false
+        }
+        abortOutlineRequests()
+        captureHistory('structural', 'structure')
+        set({ locatedRange: null, outlineCheck: null, outlineCheckDismissed: [] })
+        applySnapshot({ doc: restored, activeParagraphId: target.activeParagraphId }, metas)
+        return true
+      })
+    } catch {
+      get().toast('恢复失败，当前稿未替换，请检查浏览器存储空间', 'error')
+      return false
+    }
   },
 
   // ---------------- backup ----------------

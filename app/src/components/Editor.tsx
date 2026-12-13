@@ -390,7 +390,7 @@ export function Editor(): JSX.Element {
               aria-label="更多"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
-              title="更多（上下文 / 只读 / 设置）"
+              title="更多操作"
               onClick={() => setMenuOpen((v) => !v)}
             >
               ⋯
@@ -473,6 +473,21 @@ export function Editor(): JSX.Element {
                   className="menu-item"
                   onClick={() => {
                     closeMenu()
+                    commitActiveParagraph()
+                    openSheet('versions')
+                  }}
+                >
+                  历史版本
+                </button>
+                <button
+                  ref={(el) => {
+                    menuItemRefs.current[5] = el
+                  }}
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  onClick={() => {
+                    closeMenu()
                     void handleCopyAll()
                   }}
                 >
@@ -480,7 +495,7 @@ export function Editor(): JSX.Element {
                 </button>
                 <button
                   ref={(el) => {
-                    menuItemRefs.current[5] = el
+                    menuItemRefs.current[6] = el
                   }}
                   type="button"
                   role="menuitem"
@@ -494,7 +509,7 @@ export function Editor(): JSX.Element {
                 </button>
                 <button
                   ref={(el) => {
-                    menuItemRefs.current[6] = el
+                    menuItemRefs.current[7] = el
                   }}
                   type="button"
                   role="menuitem"
@@ -509,7 +524,7 @@ export function Editor(): JSX.Element {
                 <div className="menu-sep" role="separator" />
                 <button
                   ref={(el) => {
-                    menuItemRefs.current[7] = el
+                    menuItemRefs.current[8] = el
                   }}
                   type="button"
                   role="menuitem"

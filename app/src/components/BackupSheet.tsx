@@ -128,11 +128,11 @@ export function BackupSheet() {
 
   const keyHint = includeApiKey
     ? '⚠️ 将以明文写入 API Key，请妥善保管导出的备份文件，勿直接分享给他人。'
-    : '默认不包含 API Key，导出的 JSON 可放心存网盘或传给其他设备。'
+    : '默认不包含 API Key。备份含历史稿件，请妥善保管。'
 
   let modeHint = '保留本机现有文档；如遇到同 ID 文档，自动另存为「（导入）」副本。'
   if (mode === 'replace') {
-    modeHint = '⚠️ 将清空本机现有的全部文档、大纲与上下文，并关闭当前已打开标签，恢复为备份里的内容。'
+    modeHint = '⚠️ 将清空本机现有的全部文档、历史版本、大纲与上下文，并关闭当前已打开标签，恢复为备份里的内容。'
   }
 
   let settingsDesc = '不含设置快照'
@@ -169,7 +169,7 @@ export function BackupSheet() {
           <div className="card card--muted">
             <div className="card-list">
               <div className="small">
-                打包当前全部 {docMetas.length} 篇文档（含各自大纲与手动上下文）、{settings.actions.length}{' '}
+                打包当前全部 {docMetas.length} 篇文档（含历史版本、大纲与手动上下文）、{settings.actions.length}{' '}
                 个动作及接口设置。
               </div>
               <div className="field-hint">{keyHint}</div>
@@ -231,6 +231,7 @@ export function BackupSheet() {
                   </li>
                   <li>
                     附带：大纲 {pending.summary.withOutlineCount} 篇 · 手动上下文 {pending.summary.withContextCount} 篇
+                    {' '}· 历史版本 {pending.summary.versionCount} 个
                   </li>
                   <li>配置：{settingsDesc}</li>
                   {pending.skippedDocs > 0 && <li>已自动跳过 {pending.skippedDocs} 条损坏的文档记录</li>}

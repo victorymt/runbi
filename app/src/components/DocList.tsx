@@ -41,7 +41,7 @@ export function DocList() {
   const configured = Boolean(settings.baseUrl.trim() && settings.apiKey.trim() && settings.model.trim())
 
   async function handleDelete(meta: DocMeta) {
-    const ok = window.confirm(`删除《${meta.title}》？\n删除后无法恢复。`)
+    const ok = window.confirm(`删除《${meta.title}》和它的全部历史版本？\n删除后无法恢复。`)
     if (!ok) return
     await deleteDoc(meta.id)
   }

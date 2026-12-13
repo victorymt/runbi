@@ -16,6 +16,7 @@ import { normalizeStoredContext, pruneStoredContext } from './context-cards.ts'
 import { normalizeStoredOutline } from './outline.ts'
 import { makeParagraph, newId } from './paragraphs.ts'
 import { sanitizeSettings } from './storage.ts'
+import { normalizeDocVersions, type DocVersion } from './versions.ts'
 
 export const BACKUP_APP = 'runbi'
 export const BACKUP_VERSION = 1
@@ -26,6 +27,8 @@ export interface BackupDocEntry {
   doc: Doc
   context: StoredContext
   outline: StoredOutline
+  /** 早期 v1 备份没有这一项，覆盖导入时视作无历史版本。 */
+  versions?: DocVersion[]
 }
 
 export interface LibraryBackup {
@@ -48,6 +51,7 @@ export interface BackupSummary {
   totalChars: number
   withOutlineCount: number
   withContextCount: number
+  versionCount: number
   hasSettings: boolean
   actionCount: number
   includesApiKey: boolean
@@ -111,6 +115,7 @@ function cloneBackupDocEntry(entry: BackupDocEntry): BackupDocEntry {
     },
     context,
     outline,
+    versions: normalizeDocVersions(entry.versions),
   }
 }
 
@@ -232,6 +237,12 @@ export function parseLibraryBackup(raw: string): BackupParseResult {
       skippedDocs += 1
       continue
     }
+    try {
+      entry.versions = normalizeDocVersions(item.versions)
+    } catch {
+      // 覆盖模式会清空旧版本，不能拿一份缺稿的备份去替换它。
+      return { ok: false, error: `《${entry.doc.title}》的历史版本数据损坏，请检查备份文件` }
+    }
     docs.push(entry)
   }
 
@@ -259,16 +270,19 @@ export function summarizeLibraryBackup(backup: LibraryBackup): BackupSummary {
   let totalChars = 0
   let withOutlineCount = 0
   let withContextCount = 0
+  let versionCount = 0
   for (const entry of backup.docs) {
     for (const p of entry.doc.paragraphs) totalChars += p.text.length
     if (entry.outline.nodes.length > 0) withOutlineCount += 1
     if (entry.context.cards.length > 0) withContextCount += 1
+    versionCount += entry.versions?.length ?? 0
   }
   return {
     docCount: backup.docs.length,
     totalChars,
     withOutlineCount,
     withContextCount,
+    versionCount,
     hasSettings: Boolean(backup.settings),
     actionCount: backup.settings?.actions.length ?? 0,
     includesApiKey: Boolean(backup.settings?.apiKey.trim()),

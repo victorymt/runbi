@@ -1443,6 +1443,8 @@ body:has(.app--bar-collapsed) {
   right: 0;
   z-index: 30;
   min-width: 192px;
+  max-height: calc(100dvh - var(--safe-t) - var(--safe-b) - 76px);
+  overflow-y: auto;
   padding: 6px;
   display: flex;
   flex-direction: column;
@@ -2512,6 +2514,101 @@ body:has(.app--bar-collapsed) {
   text-decoration-thickness: 1.5px;
   border-radius: 4px;
   padding: 1px 4px;
+}
+
+/* ---------------- 历史版本 ---------------- */
+
+.version-panel,
+.version-actions {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+  display: flex;
+  gap: 12px;
+}
+
+.version-panel {
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.version-heading {
+  outline: none;
+  font-size: 16px;
+}
+
+.version-form .input {
+  min-width: 0;
+  min-height: var(--tap);
+  flex: 1;
+  font-size: 16px;
+}
+
+.version-empty {
+  padding: 24px 0;
+  color: var(--muted);
+  text-align: center;
+  font-size: 14px;
+}
+
+.version-list {
+  border-top: 1px solid var(--line);
+}
+
+.version-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 14px 4px;
+  gap: 12px;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  background: transparent;
+  font-size: 22px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.version-row:is(:hover, :focus-visible) {
+  background: var(--tint);
+}
+
+.version-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 15px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.version-actions {
+  gap: 6px;
+}
+
+.version-actions .btn,
+.version-views .btn {
+  flex: 1;
+  padding: 0 5px;
+}
+
+.version-views [aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.version-preview {
+  white-space: pre-wrap;
+  font: 16px/1.85 var(--serif);
+}
+
+.version-preview > strong {
+  display: block;
+  margin-bottom: 12px;
+  font-size: 19px;
 }
 
 /* ---------------- 上下文发送前预览 ---------------- */

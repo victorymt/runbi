@@ -1,9 +1,10 @@
-import { get, set, del } from 'idb-keyval'
+import { delMany, get, set, setMany, update } from 'idb-keyval'
 import type { AiSettings, Doc, DocMeta, ID, StoredContext, StoredOutline } from '../types'
 import type { BackupDocEntry, BackupImportMode } from './backup.ts'
 import { DEFAULT_ACTIONS, normalizeActions } from './actions.ts'
 import { normalizeStoredContext } from './context-cards.ts'
 import { normalizeStoredOutline } from './outline.ts'
+import { normalizeDocVersions, type DocVersion } from './versions.ts'
 import {
   AUTO_NEXT_DEFAULT,
   AUTO_NEXT_MAX,
@@ -29,6 +30,7 @@ const K_INDEX = 'runbi:docs:index'
 const docKey = (id: string) => `runbi:doc:${id}`
 const ctxKey = (id: string) => `runbi:doc-context:${id}`
 const outlineKey = (id: string) => `runbi:doc-outline:${id}`
+const versionsKey = (id: ID) => `runbi:doc-versions:${id}`
 
 export const DEFAULT_SETTINGS: AiSettings = {
   baseUrl: '',
@@ -187,11 +189,14 @@ function docMetaOf(doc: Doc): DocMeta {
 
 /** 保存文档并同步索引。索引里只存轻量元信息。 */
 export async function saveDoc(doc: Doc): Promise<DocMeta[]> {
-  await set(docKey(doc.id), doc)
-  const metas = await loadDocMetas()
+  // 写入时读取索引失败必须中止，不能像列表展示那样降级为空数组再覆盖原索引。
+  const metas = (await get<DocMeta[]>(K_INDEX)) ?? []
   const next = metas.filter((m) => m.id !== doc.id)
   next.push(docMetaOf(doc))
-  await writeIndex(next)
+  await setMany([
+    [docKey(doc.id), doc],
+    [K_INDEX, sortMetas(next)],
+  ])
   return next
 }
 
@@ -221,31 +226,57 @@ export async function saveDocContext(id: string, ctx: StoredContext): Promise<vo
   await set(ctxKey(id), ctx)
 }
 
+/** 读取失败必须上报，避免界面误称历史为空或备份悄悄遗漏旧稿。 */
+export async function loadDocVersions(id: ID): Promise<DocVersion[]> {
+  return normalizeDocVersions(await get<unknown>(versionsKey(id)))
+}
+
+/** 同一篇稿子可能在两个浏览器标签中打开，读取和写回必须在同一事务内完成。 */
+async function updateVersions(id: ID, change: (versions: DocVersion[]) => DocVersion[]): Promise<DocVersion[]> {
+  let next: DocVersion[] = []
+  await update<unknown>(versionsKey(id), (raw) => {
+    next = change(normalizeDocVersions(raw))
+    return next
+  })
+  return next
+}
+
+export async function addDocVersion(id: ID, version: DocVersion): Promise<DocVersion[]> {
+  const [snapshot] = normalizeDocVersions([version])
+  return updateVersions(id, (versions) => {
+    if (versions.some((v) => v.id === snapshot.id)) throw new Error('版本标识重复')
+    return [snapshot, ...versions]
+  })
+}
+
+export async function deleteDocVersion(id: ID, versionId: ID): Promise<DocVersion[]> {
+  return updateVersions(id, (versions) => versions.filter((v) => v.id !== versionId))
+}
+
 export async function deleteDocData(id: string): Promise<DocMeta[]> {
-  await del(docKey(id))
-  // 文档没了，它的上下文配置和大纲也必须一起删，否则同 id 重建会读到旧数据
-  await del(ctxKey(id))
-  await del(outlineKey(id))
+  // 正文和附属数据一起删除，否则同 id 重建会读到旧稿。
+  await delMany([docKey(id), ctxKey(id), outlineKey(id), versionsKey(id)])
   const metas = await loadDocMetas()
   const next = metas.filter((m) => m.id !== id)
   await writeIndex(next)
   return next
 }
 
-/** 读取整库全部文档及关联的上下文、大纲快照（跳过已缺失正文的孤立索引条目）。 */
+/** 读取整库全部文档及关联的上下文、大纲和历史版本（跳过已缺失正文的孤立索引条目）。 */
 export async function loadAllDocEntries(): Promise<BackupDocEntry[]> {
   const metas = await loadDocMetas()
   const raw = await Promise.all(
     metas.map(async (m) => {
-      const [doc, context, outline] = await Promise.all([
+      const [doc, context, outline, versions] = await Promise.all([
         loadDoc(m.id),
         loadDocContext(m.id),
         loadDocOutline(m.id),
+        loadDocVersions(m.id),
       ])
-      return doc ? { doc, context, outline } : null
+      return doc ? { doc, context, outline, versions } : null
     }),
   )
-  return raw.filter((item): item is BackupDocEntry => item !== null)
+  return raw.filter((item) => item !== null)
 }
 
 function sortMetas(metas: DocMeta[]): DocMeta[] {
@@ -264,16 +295,6 @@ export async function importLibraryEntries(opts: {
   const oldMetas = opts.mode === 'replace' ? await loadDocMetas() : []
   const currentMetas = opts.mode === 'merge' ? await loadDocMetas() : []
 
-  await Promise.all(
-    opts.entries.map(async ({ doc, context, outline }) => {
-      await Promise.all([
-        set(docKey(doc.id), doc),
-        set(ctxKey(doc.id), context),
-        set(outlineKey(doc.id), outline),
-      ])
-    }),
-  )
-
   const newMetas = opts.entries.map((e) => docMetaOf(e.doc))
   const newIds = new Set(newMetas.map((m) => m.id))
   const merged =
@@ -281,17 +302,23 @@ export async function importLibraryEntries(opts: {
       ? sortMetas([...currentMetas.filter((m) => !newIds.has(m.id)), ...newMetas])
       : sortMetas(newMetas)
 
-  await set(K_INDEX, merged)
-  if (opts.settings) {
-    await saveSettings(opts.settings)
+  // 历史可能比正文大很多，写入超出配额时需让正文、历史与索引一起回滚。
+  const writes: [string, unknown][] = [[K_INDEX, merged]]
+  for (const { doc, context, outline, versions } of opts.entries) {
+    writes.push(
+      [docKey(doc.id), doc],
+      [ctxKey(doc.id), context],
+      [outlineKey(doc.id), outline],
+      [versionsKey(doc.id), versions ?? []],
+    )
   }
+  if (opts.settings) writes.push([K_SETTINGS, opts.settings])
+  await setMany(writes)
 
   if (opts.mode === 'replace') {
     await saveOpenTabs({ tabIds: [], activeId: null, listOpen: true })
     const obsoleteIds = oldMetas.map((m) => m.id).filter((id) => !newIds.has(id))
-    await Promise.all(
-      obsoleteIds.map((id) => Promise.all([del(docKey(id)), del(ctxKey(id)), del(outlineKey(id))])),
-    )
+    await delMany(obsoleteIds.flatMap((id) => [docKey(id), ctxKey(id), outlineKey(id), versionsKey(id)]))
   }
 
   return merged

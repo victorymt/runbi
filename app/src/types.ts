@@ -313,7 +313,7 @@ export interface AiRun {
 
 // ---------------- UI ----------------
 
-export type SheetKind = 'action' | 'context' | 'settings' | 'import' | 'actions' | 'outline' | 'backup' | null
+export type SheetKind = 'action' | 'context' | 'settings' | 'import' | 'actions' | 'outline' | 'backup' | 'versions' | null
 
 export interface Toast {
   id: ID

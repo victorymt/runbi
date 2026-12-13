@@ -11,8 +11,10 @@ import { fileURLToPath } from 'node:url'
 import { estimateTokens, estimateTokensOfParagraphs } from '../src/lib/token.ts'
 import { diffStats, diffText, tokenizeForDiff } from '../src/lib/diff.ts'
 import { exportFileName, formatDocExport } from '../src/lib/export.ts'
+import { VERSION_NAME_MAX } from '../src/lib/versions.ts'
 import {
   BACKUP_APP,
+  BACKUP_MAX_PARAS_PER_DOC,
   BACKUP_VERSION,
   backupFileName,
   buildLibraryBackup,
@@ -3689,6 +3691,66 @@ test('backup: buildLibraryBackup 默认剥离 API Key，显式开启才保留', 
   })
   eq(withKey.includesApiKey, true)
   eq(withKey.settings.apiKey, 'sk-secret')
+})
+
+function sampleVersion() {
+  return {
+    id: 'v-1',
+    name: '原稿',
+    savedAt: 1700000000000,
+    title: '旧标题',
+    paragraphs: [{ id: 'old', text: '已从当前稿删掉的一段' }],
+    activeParagraphId: 'old',
+    automatic: false,
+  }
+}
+
+test('versions: 整库备份保留旧稿独有的段落、光标和自动版本，且不保留额外字段', () => {
+  const docs = sampleBackupEntries()
+  const original = sampleVersion()
+  docs[0].versions = [
+    { ...sampleVersion(), id: 'v-2', automatic: true, activeParagraphId: 'gone' },
+    { ...sampleVersion(), apiKey: 'secret' },
+  ]
+  const backup = buildLibraryBackup({ docs, settings: DEFAULT_SETTINGS })
+  docs[0].versions[1].paragraphs[0].text = '修改输入不能污染已导出的快照'
+  const text = serializeLibraryBackup(backup)
+  excludes(text, 'secret')
+  const parsed = parseLibraryBackup(text)
+  ok(parsed.ok)
+  eq(summarizeLibraryBackup(parsed.backup).versionCount, 2)
+  const { entries } = resolveBackupImportEntries(parsed.backup.docs, new Set(['d-1']), 'merge', () => 'copy')
+  eq(entries[0].versions, [{ ...original, id: 'v-2', automatic: true, activeParagraphId: null }, original])
+})
+
+test('versions: 旧备份没有版本，损坏、空白或标识重复的历史必须拒绝导入', () => {
+  const [entry] = sampleBackupEntries()
+  const parse = (versions) => parseLibraryBackup(JSON.stringify({
+    app: BACKUP_APP,
+    version: BACKUP_VERSION,
+    docs: [{ ...entry, versions }],
+  }))
+  eq(parse(undefined).backup.docs[0].versions, [])
+  const v = sampleVersion()
+  for (const invalid of [
+    null, {}, [null], [v, v], [{ ...v, id: '' }], [{ ...v, name: ' ' }],
+    [{ ...v, name: '长'.repeat(VERSION_NAME_MAX + 1) }], [{ ...v, savedAt: 0 }],
+    [{ ...v, paragraphs: [] }], [{ ...v, paragraphs: [...v.paragraphs, ...v.paragraphs] }],
+    [{ ...v, paragraphs: [...v.paragraphs, { id: 'bad', text: 1 }] }],
+  ]) {
+    const result = parse(invalid)
+    eq(result.ok, false)
+    includes(result.error, '历史版本')
+  }
+})
+
+test('versions: 旧稿段数超过普通导入上限时也保留末段', () => {
+  const paragraphs = Array.from({ length: BACKUP_MAX_PARAS_PER_DOC + 1 }, (_, i) => ({ id: `id-${i}`, text: `${i}` }))
+  const docs = sampleBackupEntries()
+  docs[0].versions = [{ ...sampleVersion(), paragraphs }]
+  const parsed = parseLibraryBackup(JSON.stringify({ app: BACKUP_APP, version: BACKUP_VERSION, docs }))
+  ok(parsed.ok)
+  eq(parsed.backup.docs[0].versions[0].paragraphs.at(-1), paragraphs.at(-1))
 })
 
 test('backup: parseLibraryBackup 拒绝非法格式、非 runbi、高版本与空备份', () => {
