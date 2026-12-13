@@ -154,7 +154,8 @@ export async function saveOpenTabs(tabs: PersistedTabs): Promise<void> {
   await set(K_OPEN_TABS, tabs)
 }
 
-async function readDocIndex(): Promise<DocMeta[]> {
+/** 备份及写操作必须区分索引为空和读取失败。只有列表展示允许吞掉异常。 */
+export async function readDocIndex(): Promise<DocMeta[]> {
   const list = await get<DocMeta[]>(K_INDEX)
   return Array.isArray(list) ? list : []
 }
@@ -258,10 +259,10 @@ export async function deleteDocVersion(id: ID, versionId: ID): Promise<DocVersio
 }
 
 export async function deleteDocData(id: string): Promise<DocMeta[]> {
+  const metas = await readDocIndex()
+  const next = metas.filter((m) => m.id !== id)
   // 正文和附属数据一起删除，否则同 id 重建会读到旧稿。
   await delMany([docKey(id), ctxKey(id), outlineKey(id), versionsKey(id)])
-  const metas = await loadDocMetas()
-  const next = metas.filter((m) => m.id !== id)
   await writeIndex(next)
   return next
 }
@@ -271,8 +272,11 @@ export async function loadAllDocEntries(): Promise<BackupDocEntry[]> {
   const metas = await readDocIndex()
   const raw = await Promise.all(
     metas.map(async (m) => {
-      const doc = await loadDoc(m.id)
-      if (!doc) return null
+      // 展示用的 loadDoc 会吞掉存储异常，导出时不能把这种情况当作孤立索引。
+      const doc = await get<Doc>(docKey(m.id)).catch(() => {
+        throw new VersionBackupError(`无法读取《${m.title}》的正文`)
+      })
+      if (doc === undefined) return null
       const [context, outline, versions] = await Promise.all([
         loadDocContext(m.id),
         loadDocOutline(m.id),
@@ -299,14 +303,13 @@ export async function importLibraryEntries(opts: {
   mode: BackupImportMode
   settings?: AiSettings
 }): Promise<DocMeta[]> {
-  const oldMetas = opts.mode === 'replace' ? await loadDocMetas() : []
-  const currentMetas = opts.mode === 'merge' ? await loadDocMetas() : []
+  const oldMetas = await readDocIndex()
 
   const newMetas = opts.entries.map((e) => docMetaOf(e.doc))
   const newIds = new Set(newMetas.map((m) => m.id))
   const merged =
     opts.mode === 'merge'
-      ? sortMetas([...currentMetas.filter((m) => !newIds.has(m.id)), ...newMetas])
+      ? sortMetas([...oldMetas.filter((m) => !newIds.has(m.id)), ...newMetas])
       : sortMetas(newMetas)
 
   // 历史可能比正文大很多，写入超出配额时需让正文、历史与索引一起回滚。

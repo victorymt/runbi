@@ -57,6 +57,24 @@ describe('历史版本面板', () => {
     expect(screen.getByRole('button', { name: /首版/ })).toBeTruthy()
   })
 
+  it('退出时保留最新标题直到滑出结束', async () => {
+    render(<VersionsSheet />)
+    act(() => state().openSheet('versions'))
+    await screen.findByRole('textbox', { name: '版本名称' })
+    act(() => state().renameDoc('河岸新稿'))
+    vi.useFakeTimers()
+    try {
+      act(() => state().closeSheet())
+      act(() => vi.advanceTimersByTime(280))
+      expect(screen.getByText('河岸新稿')).toBeTruthy()
+      act(() => vi.advanceTimersByTime(50))
+      expect(screen.queryByText('河岸新稿')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+      await act(async () => { await state().exportLibraryBackup() })
+    }
+  })
+
   it('从菜单保存命名版本，对比与阅读全文，确认后恢复并可撤销', async () => {
     const user = userEvent.setup()
     const doc = state().doc!

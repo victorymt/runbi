@@ -97,6 +97,7 @@ import {
   loadDocVersions,
   loadOpenTabs,
   loadSettings,
+  readDocIndex,
   saveDoc,
   saveDocContext,
   saveDocOutline,
@@ -1089,7 +1090,7 @@ export const useApp = create<AppState>((set, get) => ({
     try {
       result = await enqueueWrite(async () => {
         const existingIds =
-          opts.mode === 'merge' ? new Set((await loadDocMetas()).map((m) => m.id)) : new Set<ID>()
+          opts.mode === 'merge' ? new Set((await readDocIndex()).map((m) => m.id)) : new Set<ID>()
         const { entries, renamedCount } = resolveBackupImportEntries(backup.docs, existingIds, opts.mode)
         const nextSettings =
           opts.restoreSettings && backup.settings

@@ -1,4 +1,4 @@
-import { clear, get, set } from 'idb-keyval'
+import { clear, del, get, set } from 'idb-keyval'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildLibraryBackup, parseLibraryBackup, resolveBackupImportEntries, serializeLibraryBackup } from '../lib/backup'
 import {
@@ -14,6 +14,7 @@ import {
   saveDoc,
 } from '../lib/storage'
 import type { DocVersion } from '../lib/versions'
+import { useApp } from '../store'
 import type { Doc } from '../types'
 
 function doc(id: string): Doc {
@@ -25,6 +26,18 @@ function version(id: string): DocVersion {
     id, name: '第一版', savedAt: 1, title: '旧稿', automatic: false,
     paragraphs: [{ id: 'old', text: `原文 ${id}` }], activeParagraphId: 'old',
   }
+}
+
+// 只让指定键的第一次读取失败，后续读取成功才能暴露「先吞错再覆盖原稿」。
+function failNextRead(target: string) {
+  const read = IDBObjectStore.prototype.get
+  const spy = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, key) {
+    if (key === target) {
+      spy.mockRestore()
+      throw new Error('读取失败')
+    }
+    return read.call(this, key)
+  })
 }
 
 describe('文档版本存储', () => {
@@ -70,13 +83,50 @@ describe('文档版本存储', () => {
   })
 
   it('索引读取异常时终止保存，避免空索引覆盖其他文档', async () => {
-    const read = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementationOnce(() => {
-      throw new Error('无法读取索引')
-    })
-    await expect(saveDoc(doc('b'))).rejects.toThrow('无法读取索引')
-    read.mockRestore()
+    failNextRead('runbi:docs:index')
+    await expect(saveDoc(doc('b'))).rejects.toThrow('读取失败')
     expect(await loadDoc('b')).toBeNull()
     expect(await loadDocMetas()).toMatchObject([{ id: 'a' }])
+  })
+
+  it('删除前读索引失败时，保留正文、历史和其他文档的索引', async () => {
+    await addDocVersion('a', version('1'))
+    await saveDoc(doc('b'))
+    const before = await loadDocMetas()
+    failNextRead('runbi:docs:index')
+    await expect(deleteDocData('a')).rejects.toThrow('读取失败')
+    expect(await loadDoc('a')).toEqual(doc('a'))
+    expect(await loadDocVersions('a')).toEqual([version('1')])
+    expect(await loadDocMetas()).toEqual(before)
+  })
+
+  it.each(['merge', 'replace'] as const)('导入写入前读索引失败时中止 %s，不落盘新稿也不改旧库', async (mode) => {
+    const [entry] = await loadAllDocEntries()
+    failNextRead('runbi:docs:index')
+    await expect(importLibraryEntries({ mode, entries: [{ ...entry, doc: doc('b') }] })).rejects.toThrow('读取失败')
+    expect(await loadDoc('b')).toBeNull()
+    expect(await loadAllDocEntries()).toEqual([entry])
+  })
+
+  it('合并导入检查同 ID 冲突时读索引失败，不能把本地稿当成新文档覆盖', async () => {
+    const backup = buildLibraryBackup({ docs: await loadAllDocEntries(), settings: DEFAULT_SETTINGS })
+    backup.docs[0].doc.title = '备份中的旧标题'
+    failNextRead('runbi:docs:index')
+    const result = await useApp.getState().importLibraryBackup(backup, { mode: 'merge', restoreSettings: false })
+    expect(result.ok).toBe(false)
+    expect(await loadDoc('a')).toEqual(doc('a'))
+  })
+
+  it('读取正文异常会中止导出，并在提示中指出该篇文档', async () => {
+    failNextRead('runbi:doc:a')
+    expect(await useApp.getState().exportLibraryBackup()).toBeNull()
+    expect(useApp.getState().toasts.at(-1)?.text).toContain('无法读取《现稿》的正文')
+  })
+
+  it('导出跳过确实缺失正文的孤立索引，保留其余文档', async () => {
+    await saveDoc(doc('b'))
+    await del('runbi:doc:a')
+    expect(await loadAllDocEntries()).toMatchObject([{ doc: doc('b') }])
   })
 
   it('同 ID 合并时历史随备份另存，覆盖旧版备份清掉同 ID 和已移除文档的旧稿', async () => {

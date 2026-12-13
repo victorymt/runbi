@@ -5,6 +5,8 @@ import { Sheet } from './Sheet'
 import { VersionDiff } from './VersionDiff'
 
 const timestamp = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
+// styles.css 的 .sheet transform 过渡为 280ms，额外留一帧再释放正文。
+const SHEET_EXIT_MS = 300
 
 function VersionInfo({ version }: { version: DocVersion }) {
   const chars = version.paragraphs.reduce((sum, p) => sum + p.text.length, 0)
@@ -51,15 +53,14 @@ export function VersionsSheet() {
       resetPanel()
       return
     }
-    // Sheet 的滑出过渡为 280ms。稍后释放历史正文，避免在动画中途突然收起。
     const timer = setTimeout(() => {
       resetPanel()
       setLastDoc(null)
-    }, 300)
+    }, SHEET_EXIT_MS)
     return () => clearTimeout(timer)
   }, [docId])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (active) setLastDoc(active)
   }, [active])
 
