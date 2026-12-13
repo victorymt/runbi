@@ -19,6 +19,20 @@ import type { DocVersion } from '../lib/versions'
 import { useApp } from '../store'
 import type { Doc } from '../types'
 
+// 固定旧库键名，确保迁移后仍能读取原始数据。
+const keys = {
+  index: 'runbi:docs:index',
+  body: 'runbi:doc:a',
+  context: 'runbi:doc-context:a',
+  outline: 'runbi:doc-outline:a',
+  versions: 'runbi:doc-versions:a',
+} as const
+
+function onlyEntry<T>(entries: T[]): T {
+  expect(entries).toHaveLength(1)
+  return entries[0]
+}
+
 function doc(id: string): Doc {
   return { id, title: '现稿', paragraphs: [{ id: 'p', text: '现在的正文' }], createdAt: 1, updatedAt: 2 }
 }
@@ -71,21 +85,21 @@ describe('文档版本存储', () => {
 
   it('损坏的历史不会被解释成空列表、被新版本覆盖或从备份里静默丢弃', async () => {
     const bad = [{ ...version('bad'), paragraphs: [] }]
-    await set('runbi:doc-versions:a', bad)
-    await expect(loadDocVersions('a')).rejects.toThrow()
-    await expect(addDocVersion('a', version('new'))).rejects.toThrow()
+    await set(keys.versions, bad)
+    await expect(loadDocVersions('a')).rejects.toThrow('版本格式错误')
+    await expect(addDocVersion('a', version('new'))).rejects.toThrow('版本格式错误')
     await expect(loadAllDocEntries()).rejects.toThrow('《现稿》的历史版本')
-    expect(await get('runbi:doc-versions:a')).toEqual(bad)
+    expect(await get(keys.versions)).toEqual(bad)
   })
 
   it('非数组索引能在下次保存时重建', async () => {
-    await set('runbi:docs:index', { broken: true })
+    await set(keys.index, { broken: true })
     await saveDoc({ ...doc('a'), title: '重新保存' })
     expect(await loadDocMetas()).toMatchObject([{ id: 'a', title: '重新保存' }])
   })
 
   it('索引读取异常时终止保存，避免空索引覆盖其他文档', async () => {
-    failNextRead('runbi:docs:index')
+    failNextRead(keys.index)
     await expect(saveDoc(doc('b'))).rejects.toThrow('读取失败')
     expect(await loadDoc('b')).toBeNull()
     expect(await loadDocMetas()).toMatchObject([{ id: 'a' }])
@@ -95,7 +109,7 @@ describe('文档版本存储', () => {
     await addDocVersion('a', version('1'))
     await saveDoc(doc('b'))
     const before = await loadDocMetas()
-    failNextRead('runbi:docs:index')
+    failNextRead(keys.index)
     await expect(deleteDocData('a')).rejects.toThrow('读取失败')
     expect(await loadDoc('a')).toEqual(doc('a'))
     expect(await loadDocVersions('a')).toEqual([version('1')])
@@ -103,8 +117,8 @@ describe('文档版本存储', () => {
   })
 
   it.each(['merge', 'replace'] as const)('导入写入前读索引失败时中止 %s，不落盘新稿也不改旧库', async (mode) => {
-    const [entry] = await loadAllDocEntries()
-    failNextRead('runbi:docs:index')
+    const entry = onlyEntry(await loadAllDocEntries())
+    failNextRead(keys.index)
     await expect(importLibraryEntries({ mode, entries: [{ ...entry, doc: doc('b') }] })).rejects.toThrow('读取失败')
     expect(await loadDoc('b')).toBeNull()
     expect(await loadAllDocEntries()).toEqual([entry])
@@ -112,36 +126,36 @@ describe('文档版本存储', () => {
 
   it('合并导入检查同 ID 冲突时读索引失败，不能把本地稿当成新文档覆盖', async () => {
     const backup = buildLibraryBackup({ docs: await loadAllDocEntries(), settings: DEFAULT_SETTINGS })
-    backup.docs[0].doc.title = '备份中的旧标题'
-    failNextRead('runbi:docs:index')
+    onlyEntry(backup.docs).doc.title = '备份中的旧标题'
+    failNextRead(keys.index)
     const result = await useApp.getState().importLibraryBackup(backup, { mode: 'merge', restoreSettings: false })
     expect(result.ok).toBe(false)
     expect(await loadDoc('a')).toEqual(doc('a'))
   })
 
   it('读取正文异常会中止导出，并在提示中指出该篇文档', async () => {
-    failNextRead('runbi:doc:a')
+    failNextRead(keys.body)
     expect(await useApp.getState().exportLibraryBackup()).toBeNull()
     expect(useApp.getState().toasts.at(-1)?.text).toContain('无法读取《现稿》的正文')
   })
 
   it('整库导出与编辑器按同样规则读取旧格式的上下文', async () => {
-    await set('runbi:doc-context:a', { cards: [{ id: 'n', kind: 'note', text: '备注' }, null] })
-    const [entry] = await loadAllDocEntries()
+    await set(keys.context, { cards: [{ id: 'n', kind: 'note', text: '备注' }, null] })
+    const entry = onlyEntry(await loadAllDocEntries())
     expect(entry.context).toEqual(await loadDocContext('a'))
     expect(entry.context.cards).toMatchObject([{ text: '备注', enabled: true }])
   })
 
   it('整库导出与编辑器按同样规则读取旧格式的大纲', async () => {
-    await set('runbi:doc-outline:a', { nodes: [{ id: 'o', title: '  引子  ', level: 3 }] })
-    const [entry] = await loadAllDocEntries()
+    await set(keys.outline, { nodes: [{ id: 'o', title: '  引子  ', level: 3 }] })
+    const entry = onlyEntry(await loadAllDocEntries())
     expect(entry.outline).toEqual(await loadDocOutline('a'))
     expect(entry.outline.nodes).toMatchObject([{ title: '引子', level: 1 }])
   })
 
   it.each([
-    ['runbi:doc-context:a', '上下文和笔记'],
-    ['runbi:doc-outline:a', '大纲'],
+    [keys.context, '上下文和笔记'],
+    [keys.outline, '大纲'],
   ])('导出读取 %s 失败时中止并提示，重试时允许旧文档缺少该项', async (key, label) => {
     failNextRead(key)
     expect(await useApp.getState().exportLibraryBackup()).toBeNull()
@@ -152,7 +166,7 @@ describe('文档版本存储', () => {
 
   it('导出跳过确实缺失正文的孤立索引，保留其余文档', async () => {
     await saveDoc(doc('b'))
-    await del('runbi:doc:a')
+    await del(keys.body)
     expect(await loadAllDocEntries()).toMatchObject([{ doc: doc('b') }])
   })
 
@@ -166,7 +180,7 @@ describe('文档版本存储', () => {
     await importLibraryEntries({ entries, mode: 'merge' })
     expect(await loadDocVersions('a')).toEqual([version('local'), version('backup')])
     expect(await loadDocVersions('b')).toEqual([version('backup')])
-    const { doc: manuscript, context, outline } = backup.docs[0]
+    const { doc: manuscript, context, outline } = onlyEntry(backup.docs)
     await importLibraryEntries({ entries: [{ doc: manuscript, context, outline }], mode: 'replace' })
     expect(await loadDocVersions('a')).toEqual([])
     expect(await loadDocVersions('b')).toEqual([])
@@ -176,11 +190,11 @@ describe('文档版本存储', () => {
     const put = IDBObjectStore.prototype.put
     vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
       const request = put.call(this, value, key)
-      if (key === 'runbi:docs:index') request.addEventListener('success', () => this.transaction.abort())
+      if (key === keys.index) request.addEventListener('success', () => this.transaction.abort())
       return request
     })
     await expect(saveDoc({ ...doc('a'), title: '未提交的改动' })).rejects.toBeDefined()
     expect(await loadDoc('a')).toEqual(doc('a'))
-    expect((await loadDocMetas())[0].title).toBe('现稿')
+    expect(onlyEntry(await loadDocMetas()).title).toBe('现稿')
   })
 })

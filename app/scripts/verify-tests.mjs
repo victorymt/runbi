@@ -2654,6 +2654,13 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/versions.test.ts'] },
   },
   {
+    name: 'versions: 损坏版本必须触发明确的格式错误',
+    file: 'src/lib/versions.ts',
+    search: "throw new Error('版本格式错误')",
+    replace: "throw new TypeError('无关的类型错误')",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/versionStorage.test.ts'] },
+  },
+  {
     name: 'versions: 拒绝冲突的版本或段落标识',
     file: 'src/lib/versions.ts',
     search: ' || seen.has(value)',
