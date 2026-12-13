@@ -277,9 +277,14 @@ export async function loadAllDocEntries(): Promise<BackupDocEntry[]> {
         throw new VersionBackupError(`无法读取《${m.title}》的正文`)
       })
       if (doc === undefined) return null
+      // 旧库没有笔记或大纲时仍可导出，读取异常时不能用空内容覆盖用户的数据。
       const [context, outline, versions] = await Promise.all([
-        loadDocContext(m.id),
-        loadDocOutline(m.id),
+        get<unknown>(ctxKey(m.id)).then(normalizeStoredContext).catch(() => {
+          throw new VersionBackupError(`无法读取《${doc.title}》的上下文和笔记`)
+        }),
+        get<unknown>(outlineKey(m.id)).then(normalizeStoredOutline).catch(() => {
+          throw new VersionBackupError(`无法读取《${doc.title}》的大纲`)
+        }),
         loadDocVersions(m.id).catch(() => {
           throw new VersionBackupError(`无法读取《${doc.title}》的历史版本`)
         }),

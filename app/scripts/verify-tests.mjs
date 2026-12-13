@@ -2710,6 +2710,20 @@ const MUTATIONS = [
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/versionStorage.test.ts'] },
   },
   {
+    name: 'versions: 上下文读取异常时中止整库导出',
+    file: 'src/lib/storage.ts',
+    search: 'throw new VersionBackupError(`无法读取《${doc.title}》的上下文和笔记`)',
+    replace: 'return normalizeStoredContext(undefined)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/versionStorage.test.ts'] },
+  },
+  {
+    name: 'versions: 大纲读取异常时中止整库导出',
+    file: 'src/lib/storage.ts',
+    search: 'throw new VersionBackupError(`无法读取《${doc.title}》的大纲`)',
+    replace: 'return normalizeStoredOutline(undefined)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/versionStorage.test.ts'] },
+  },
+  {
     name: 'versions: 正文读取异常时不可静默导出残缺的备份',
     file: 'src/lib/storage.ts',
     search: 'throw new VersionBackupError(`无法读取《${m.title}》的正文`)',

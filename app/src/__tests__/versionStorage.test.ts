@@ -123,6 +123,17 @@ describe('文档版本存储', () => {
     expect(useApp.getState().toasts.at(-1)?.text).toContain('无法读取《现稿》的正文')
   })
 
+  it.each([
+    ['runbi:doc-context:a', '上下文和笔记'],
+    ['runbi:doc-outline:a', '大纲'],
+  ])('导出读取 %s 失败时中止并提示，重试时允许旧文档缺少该项', async (key, label) => {
+    failNextRead(key)
+    expect(await useApp.getState().exportLibraryBackup()).toBeNull()
+    expect(useApp.getState().toasts.at(-1)?.text).toContain(`无法读取《现稿》的${label}`)
+    const backup = await useApp.getState().exportLibraryBackup()
+    expect(backup?.docs).toMatchObject([{ doc: doc('a'), context: { cards: [] }, outline: { nodes: [] } }])
+  })
+
   it('导出跳过确实缺失正文的孤立索引，保留其余文档', async () => {
     await saveDoc(doc('b'))
     await del('runbi:doc:a')
