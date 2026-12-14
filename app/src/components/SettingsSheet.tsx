@@ -122,6 +122,7 @@ function NumberField({
 export function SettingsSheet() {
   const sheet = useApp((s) => s.sheet)
   const settings = useApp((s) => s.settings)
+  const checkingProxy = useApp((s) => s.checkingProxy && s.settings.useProxy === undefined)
   const updateSettings = useApp((s) => s.updateSettings)
   const closeSheet = useApp((s) => s.closeSheet)
   const openSheet = useApp((s) => s.openSheet)
@@ -135,6 +136,8 @@ export function SettingsSheet() {
   const [fimResult, setFimResult] = useState<TestResult | null>(null)
 
   const configured = Boolean(settings.baseUrl.trim() && settings.apiKey.trim() && settings.model.trim())
+  let connectionHint = settings.useProxy ? 'AI 请求经本站服务器转发。' : '浏览器直连你填写的接口。'
+  if (checkingProxy) connectionHint = '正在检测本站中转，检测完成后再发送 AI 请求。'
 
   /**
    * 连接测试的公共流程（聊天 / FIM 共用）：重入保护、忙碌态、成功/失败 toast、结果面板。
@@ -289,6 +292,7 @@ export function SettingsSheet() {
             通过本站中转
           </label>
           <div className="field-hint" id="st-proxy-hint">
+            {checkingProxy && '正在检测本站中转，检测成功后自动开启。'}
             公网 HTTPS 接口可直接中转，避免跨域（CORS）限制。开启后本站服务器会转发 API Key 和请求内容（含大纲、FIM）。
             仅在可信站点使用，局域网访问请用 HTTPS。
           </div>
@@ -610,7 +614,7 @@ export function SettingsSheet() {
           <div className="card-list">
             <div className="small">API Key 保存在这台设备的浏览器（IndexedDB）里。</div>
             <div className="field-hint">
-              {settings.useProxy ? 'AI 请求经本站服务器转发。' : '浏览器直连你填写的接口。'}
+              {connectionHint}
               换设备或清缓存后需要重新填。改动即时保存，点「完成」收起面板。
             </div>
           </div>

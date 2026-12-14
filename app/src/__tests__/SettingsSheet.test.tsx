@@ -8,8 +8,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { set } from 'idb-keyval'
-import { loadSettings, saveSettings } from '../lib/storage'
-import { hasAiProxy } from '../lib/ai-request'
+import { saveSettings } from '../lib/storage'
+import { hasAiProxy, postAi } from '../lib/ai-request'
 import { SettingsSheet } from '../components/SettingsSheet'
 import { testFimConnection } from '../lib/ai'
 import { useApp } from '../store'
@@ -20,6 +20,11 @@ vi.mock('../lib/ai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/ai')>()
   return { ...actual, testFimConnection: vi.fn() }
 })
+
+async function hydrateSettings() {
+  await useApp.getState().hydrate()
+  return useApp.getState().settings
+}
 
 function openSettings(): void {
   seedState({ sheet: 'settings' })
@@ -37,14 +42,14 @@ describe('SettingsSheet · FIM', () => {
     vi.stubGlobal('AbortSignal', { timeout: undefined })
     try {
       await set('runbi:settings', undefined)
-      expect((await loadSettings()).useProxy).toBe(true)
+      expect((await hydrateSettings()).useProxy).toBe(true)
       await set('runbi:settings', { baseUrl: 'https://custom.test/v1', apiKey: 'test' })
-      const settings = await loadSettings()
+      const settings = await hydrateSettings()
       expect(settings.useProxy).toBe(true)
       expect(settings.baseUrl).toBe('https://custom.test/v1')
       expect(probe).toHaveBeenCalledWith('/api/ai-proxy', expect.objectContaining({ method: 'HEAD', credentials: 'omit' }))
       await set('runbi:settings', { ...settings, useProxy: false })
-      expect((await loadSettings()).useProxy).toBe(false)
+      expect((await hydrateSettings()).useProxy).toBe(false)
       expect(probe).toHaveBeenCalledTimes(1)
     } finally {
       sessionStorage.clear()
@@ -80,12 +85,51 @@ describe('SettingsSheet · FIM', () => {
     vi.stubGlobal('fetch', probe)
     try {
       await set('runbi:settings', undefined)
-      const settings = await loadSettings()
+      const settings = await hydrateSettings()
       expect(settings.useProxy).toBeUndefined()
       await saveSettings({ ...settings, model: 'test-model' })
-      expect(await loadSettings()).toMatchObject({ model: 'test-model', useProxy: true })
+      expect(await hydrateSettings()).toMatchObject({ model: 'test-model', useProxy: true })
       expect(probe).toHaveBeenCalledTimes(2)
     } finally {
+      sessionStorage.clear()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each([false, true])('探测不阻塞编辑，首个请求等待结果，期间手动直连 %s', async (manual) => {
+    sessionStorage.clear()
+    await set('runbi:settings', undefined)
+    seedState({ ready: false })
+    let finishProbe!: (response: Response) => void
+    const pending = new Promise<Response>((resolve) => { finishProbe = resolve })
+    const fetchMock = vi.fn()
+      .mockReturnValueOnce(pending)
+      .mockResolvedValue(new Response('{}', { headers: { 'X-Runbi-Proxy': 'upstream' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    const hydration = hydrateSettings()
+    try {
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+      expect(useApp.getState().ready).toBe(true)
+      expect(useApp.getState().checkingProxy).toBe(true)
+      const { settings, updateSettings } = useApp.getState()
+      const url = 'https://model.test/v1/chat/completions'
+      const request = postAi(url, settings, {})
+      const controller = new AbortController()
+      const cancelled = postAi(url, settings, {}, controller.signal)
+      controller.abort()
+      await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
+      updateSettings({ model: 'edited' })
+      if (manual) updateSettings({ useProxy: false })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      finishProbe(new Response(null, { status: 204, headers: { 'X-Runbi-Proxy': 'ready' } }))
+      await request
+      expect(await hydration).toMatchObject({ model: 'edited', useProxy: !manual })
+      expect(useApp.getState().checkingProxy).toBe(false)
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(fetchMock.mock.calls[1][0]).toBe(manual ? url : '/api/ai-proxy')
+    } finally {
+      finishProbe(new Response(null, { status: 404 }))
+      await hydration
       sessionStorage.clear()
       vi.unstubAllGlobals()
     }

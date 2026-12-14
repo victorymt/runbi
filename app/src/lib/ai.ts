@@ -8,7 +8,7 @@
 // 错误必须分类到可操作的中文提示（CORS / Key / 地址 / 模型 / 限流 / 服务端）。
 // ============================================================
 
-import { postAi, proxyError } from './ai-request.ts'
+import { postAi, proxyError, usesAiProxy } from './ai-request.ts'
 import {
   effectiveMaxTokens,
   TEMPERATURE_DEFAULT,
@@ -116,7 +116,7 @@ function testTimeoutError(e: unknown): AiErrorInfo {
 }
 
 function networkError(e: unknown, settings: AiSettings): AiErrorInfo {
-  if (settings.useProxy) return proxyError(e)
+  if (usesAiProxy(settings)) return proxyError(e)
   const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e)
   return {
     kind: 'cors',

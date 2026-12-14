@@ -24,6 +24,34 @@ const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  */
 const MUTATIONS = [
   {
+    name: '慢中转不能阻塞首屏',
+    file: 'src/store.ts',
+    search: 'set({ ready: true, checkingProxy: check })',
+    replace: 'await probe\n    set({ ready: true, checkingProxy: check })',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/SettingsSheet.test.tsx'] },
+  },
+  {
+    name: '首个 AI 请求等待探测结束',
+    file: 'src/lib/ai-request.ts',
+    search: '    await waitForProbe(pendingProbe, signal)',
+    replace: '',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/SettingsSheet.test.tsx'] },
+  },
+  {
+    name: '探测不能覆盖用户手动直连',
+    file: 'src/store.ts',
+    search: 'if (available && current.useProxy === undefined)',
+    replace: 'if (available)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/SettingsSheet.test.tsx'] },
+  },
+  {
+    name: '等待中的请求尊重手动直连',
+    file: 'src/lib/ai-request.ts',
+    search: 'detectedProxy = currentChoice() ?? ready',
+    replace: 'detectedProxy = ready',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/SettingsSheet.test.tsx'] },
+  },
+  {
     name: '首次探测等待慢网响应',
     file: 'src/lib/ai-request.ts',
     search: 'const PROXY_PROBE_TIMEOUT_MS = 1500',
@@ -33,8 +61,8 @@ const MUTATIONS = [
   {
     name: '探测失败不持久化为手动直连',
     file: 'src/lib/storage.ts',
-    search: 'settings.useProxy = (await hasAiProxy()) || undefined',
-    replace: 'settings.useProxy = await hasAiProxy()',
+    search: 'if (raw?.useProxy === undefined) settings.useProxy = undefined',
+    replace: 'if (raw?.useProxy === undefined) settings.useProxy = false',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/SettingsSheet.test.tsx'] },
   },
   {
@@ -75,7 +103,7 @@ const MUTATIONS = [
   {
     name: '大纲请求保留中转网络故障提示',
     file: 'src/lib/chat-once.ts',
-    search: 'if (settings.useProxy) return { ok: false, error: proxyError(e) }',
+    search: 'if (usesAiProxy(settings)) return { ok: false, error: proxyError(e) }',
     replace: '',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
@@ -124,7 +152,7 @@ const MUTATIONS = [
   {
     name: '开启中转后聊天、FIM 与大纲都走同源路径',
     file: 'src/lib/ai-request.ts',
-    search: 'if (!settings.useProxy) return fetch(url, init)',
+    search: 'if (!usesAiProxy(settings)) return fetch(url, init)',
     replace: 'return fetch(url, init)',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
@@ -152,8 +180,8 @@ const MUTATIONS = [
   {
     name: '站点有中转时默认启用，保留手动直连',
     file: 'src/lib/storage.ts',
-    search: 'if (raw?.useProxy === undefined) settings.useProxy = (await hasAiProxy()) || undefined',
-    replace: 'settings.useProxy = (await hasAiProxy()) || undefined',
+    search: 'if (raw?.useProxy === undefined) settings.useProxy = undefined',
+    replace: 'settings.useProxy = undefined',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/SettingsSheet.test.tsx'] },
   },
   {

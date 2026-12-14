@@ -46,6 +46,7 @@ export function cloneDefaults(): ActionMeta[] {
 export function seedState(patch: Partial<ReturnType<typeof useApp.getState>> = {}): void {
   useApp.setState({
     ready: true,
+    checkingProxy: false,
     doc: null,
     docMetas: [],
     settings: { ...DEFAULT_SETTINGS, systemPrompt: '', actions: cloneDefaults() },

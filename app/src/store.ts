@@ -40,6 +40,7 @@ import {
 } from './lib/paragraphs'
 import { buildFimPrompt, buildPrompt } from './lib/context'
 import { chatConfigError, fimConfigError, streamChat, streamFim } from './lib/ai'
+import { startProxyProbe } from './lib/ai-request'
 import { shouldUseFim } from './lib/fim'
 import {
   changeLevel,
@@ -132,6 +133,7 @@ type PromptPlan =
 interface AppState {
   // ---- data ----
   ready: boolean
+  checkingProxy: boolean
   docMetas: DocMeta[]
   doc: Doc | null
   settings: AiSettings
@@ -762,6 +764,7 @@ function activateTab(id: ID): void {
 
 export const useApp = create<AppState>((set, get) => ({
   ready: false,
+  checkingProxy: false,
   docMetas: [],
   doc: null,
   settings: { ...DEFAULT_SETTINGS },
@@ -796,7 +799,19 @@ export const useApp = create<AppState>((set, get) => ({
     } catch {
       // 恢复失败就当没开过标签，不影响正常使用
     }
-    set({ ready: true })
+    const check = get().settings.useProxy === undefined
+    const probe = check ? startProxyProbe(() => get().settings.useProxy) : undefined
+    set({ ready: true, checkingProxy: check })
+    if (probe) {
+      const available = await probe
+      // 用户可能已经开始编辑设置。只补上自动探测成功的结果，保留手动直连和其它修改。
+      const current = get().settings
+      if (available && current.useProxy === undefined) {
+        set({ checkingProxy: false, settings: { ...current, useProxy: true } })
+      } else {
+        set({ checkingProxy: false })
+      }
+    }
   },
 
   // ---------------- documents ----------------

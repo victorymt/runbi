@@ -10,6 +10,43 @@ export const PROXY_STATUS = {
 // 只在本标签内复用成功的探测，临时断网不能让用户永久落在直连模式。
 const PROXY_CACHE_KEY = 'runbi:proxy-ready'
 const PROXY_PROBE_TIMEOUT_MS = 1500
+
+// 首屏和首个 AI 请求共享一次探测。请求持有启动时的设置快照，等待期间的手动选择优先。
+let pendingProbe: Promise<boolean> | undefined
+let detectedProxy = false
+
+export function startProxyProbe(currentChoice: () => boolean | undefined): Promise<boolean> {
+  if (!pendingProbe) {
+    pendingProbe = hasAiProxy().then((ready) => {
+      detectedProxy = currentChoice() ?? ready
+      pendingProbe = undefined
+      return ready
+    })
+  }
+  return pendingProbe
+}
+
+export function usesAiProxy(settings: AiSettings): boolean {
+  return settings.useProxy ?? detectedProxy
+}
+
+// 取消单次生成时立即结束等待，其他请求仍可使用同一个探测结果。
+async function waitForProbe(probe: Promise<boolean>, signal?: AbortSignal): Promise<void> {
+  if (!signal) {
+    await probe
+    return
+  }
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
+    if (signal.aborted) return onAbort()
+    signal.addEventListener('abort', onAbort, { once: true })
+    probe.then(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, reject)
+  })
+}
+
 function cacheProxyReady(ready: boolean): void {
   try {
     if (ready) sessionStorage.setItem(PROXY_CACHE_KEY, '1')
@@ -67,13 +104,16 @@ export async function postAi(
   body: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<Response> {
+  if (settings.useProxy === undefined && pendingProbe) {
+    await waitForProbe(pendingProbe, signal)
+  }
   // 直连时多一个头都可能导致厂商拒绝预检。
   const headers = {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${settings.apiKey.trim()}`,
   }
   const init = { method: 'POST', headers, body: JSON.stringify(body), signal }
-  if (!settings.useProxy) return fetch(url, init)
+  if (!usesAiProxy(settings)) return fetch(url, init)
 
   const res = await fetch(AI_PROXY_PATH, {
     ...init,

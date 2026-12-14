@@ -8,7 +8,7 @@
 // ============================================================
 
 import type { AiErrorInfo, AiSettings, ChatMessage } from '../types.ts'
-import { postAi, proxyError } from './ai-request.ts'
+import { postAi, proxyError, usesAiProxy } from './ai-request.ts'
 import { chatCompletionsUrl, classifyHttpError, normalizeBaseUrl } from './ai.ts'
 
 export interface ChatOnceOptions {
@@ -113,7 +113,7 @@ export async function requestChatOnce(opts: ChatOnceOptions): Promise<ChatOnceRe
       }
       return { ok: false, error: { kind: 'aborted', message: `${label}被取消了。` } }
     }
-    if (settings.useProxy) return { ok: false, error: proxyError(e) }
+    if (usesAiProxy(settings)) return { ok: false, error: proxyError(e) }
     const raw = e instanceof Error ? e.message : String(e)
     return {
       ok: false,

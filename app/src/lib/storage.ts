@@ -1,7 +1,6 @@
 import { delMany, get, set, setMany, update } from 'idb-keyval'
 import type { AiSettings, Doc, DocMeta, ID, StoredContext, StoredOutline } from '../types'
 import type { BackupDocEntry, BackupImportMode } from './backup.ts'
-import { hasAiProxy } from './ai-request.ts'
 import { DEFAULT_ACTIONS, normalizeActions } from './actions.ts'
 import { normalizeStoredContext } from './context-cards.ts'
 import { normalizeStoredOutline } from './outline.ts'
@@ -117,8 +116,8 @@ export async function loadSettings(): Promise<AiSettings> {
   try {
     const raw = await get<Partial<AiSettings>>(K_SETTINGS)
     const settings = sanitizeSettings(raw)
-    // 整份设置会在编辑模型名时一起保存，探测失败不能写成用户手动选择了直连。
-    if (raw?.useProxy === undefined) settings.useProxy = (await hasAiProxy()) || undefined
+    // 自动模式留给启动后的后台探测，读取本地数据不等待网络。
+    if (raw?.useProxy === undefined) settings.useProxy = undefined
     return settings
   } catch {
     return defaultSettings()
