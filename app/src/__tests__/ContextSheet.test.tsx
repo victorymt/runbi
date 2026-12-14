@@ -258,6 +258,16 @@ describe('ContextSheet', () => {
     expect(state().contextCards).toHaveLength(0)
   })
 
+  it('扣除目标段后只剩空白时，卡片统一提示目标段已单独发送', () => {
+    const doc = makeCtxDoc()
+    doc.paragraphs[1].text = '  '
+    openSheet(doc, [{ ...userParaCardOf(doc, 1), paragraphIds: doc.paragraphs.slice(0, 2).map((p) => p.id) }])
+    render(<ContextSheet />)
+    expect(screen.getByText('已作为目标段')).toBeTruthy()
+    expect(screen.getByText('目标段单独发送')).toBeTruthy()
+    expect(screen.getByText('0 字')).toBeTruthy()
+  })
+
   it('预览默认跟随动作顺序，多段卡片统计扣除已作为目标的段落', () => {
     const doc = makeCtxDoc()
     openSheet(doc, [{ ...userParaCardOf(doc, 1), paragraphIds: doc.paragraphs.slice(0, 2).map((p) => p.id) }])

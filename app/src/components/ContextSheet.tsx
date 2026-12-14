@@ -309,6 +309,7 @@ export function ContextSheet() {
           <div className="card-list">
             {cards.map((card) => {
               const text = cardText(card, paragraphs, outlineNodes, target?.id)
+              const preview = oneLine(text)
               const includesTarget = target && card.paragraphIds?.includes(target.id)
               const isUser = card.source === 'user'
               const editing = editingId === card.id
@@ -387,12 +388,12 @@ export function ContextSheet() {
                           <span className="badge">FIM 不发送</span>
                         )}
                         {card.enabled && includesTarget && (
-                          <span className="badge">{text ? '已扣除目标段' : '已作为目标段'}</span>
+                          <span className="badge">{preview ? '已扣除目标段' : '已作为目标段'}</span>
                         )}
                       </div>
                       <div className="row row--between">
                         <span className={card.enabled ? 'small muted' : 'small muted chip--off'}>
-                          {oneLine(text) || (includesTarget ? '目标段单独发送' : '（空内容）')}
+                          {preview || (includesTarget ? '目标段单独发送' : '（空内容）')}
                         </span>
                         <div className="card-tools">
                           {isUser && card.kind === 'note' && (

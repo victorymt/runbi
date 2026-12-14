@@ -143,6 +143,7 @@ import {
   paragraphOutlineMarks,
 } from '../src/lib/outline.ts'
 import {
+  CONTEXT_WINDOW_DEFAULT,
   MAX_TOKENS_DEFAULT,
   MAX_TOKENS_MAX,
   MAX_TOKENS_MIN,
@@ -1008,7 +1009,9 @@ test('context: 前后文同时过长时共享剩余预算，保留完整目标�
     }
     excludes(user, '甲')
     const limit = 1000 - maxTokens
-    ok(result.promptTokens <= limit && result.promptTokens >= limit * 0.9)
+    // 两侧都是足够长的纯汉字，只允许分段取整和省略号留下少量余量。
+    ok(result.promptTokens <= limit && result.promptTokens >= limit - 5)
+    eq(result.trimmed.length, 2)
     eq(result.promptTokens, estimateTokens(result.messages[0].content) + estimateTokens(user) + MESSAGE_OVERHEAD_TOKENS * 2)
     includes(result.trimmed.join(''), '前文')
     includes(result.trimmed.join(''), '后文')
@@ -2031,6 +2034,7 @@ test('fim: 极小窗口裁空前文时按实际接口估算，非法小数窗口
     const budget = estimateBudget(input)
     eq(budget.kind, buildPromptPlan(input).kind)
     eq(budget.kind, contextWindow === 1 ? 'chat' : 'fim')
+    if (contextWindow < 1) eq(budget.total, CONTEXT_WINDOW_DEFAULT - fimReserveOf(input.settings))
     ok(budget.total > 0 && Number.isFinite(budget.ratio))
   }
 })

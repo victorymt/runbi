@@ -464,12 +464,12 @@ export function estimateBudget(input: BuildPromptInput): {
 } {
   const fim = shouldUseFim(metaOf(input), input.settings)
   if (fim) {
-    const prepared = prepareFim(input)
-    const { prefix, suffix } = prepared
+    const fimPrepared = prepareFim(input)
+    const { prefix, suffix } = fimPrepared
     const { usable: total } = budgetOf(input.settings, fimReserveOf(input.settings))
     const used = estimateTokens(prefix) + estimateTokens(suffix)
     // 极小窗口可能连最后一个字符都放不下。按裁剪后的前文判定接口，预算条仍展示裁剪前的需求。
-    const prompt = used > total ? fitFim(input, prepared).prompt : prefix
+    const prompt = used > total ? fitFim(input, fimPrepared).prompt : prefix
     if (prompt.trim()) {
       const target = estimateTokens(input.target.text.trim())
       return { kind: 'fim', used, total, ratio: used / total, segments: { context: used - target, target } }

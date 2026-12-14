@@ -24,6 +24,27 @@ const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  */
 const MUTATIONS = [
   {
+    name: '只剩空白的卡片与目标段提示一致',
+    file: 'src/components/ContextSheet.tsx',
+    search: "preview ? '已扣除目标段'",
+    replace: "text ? '已扣除目标段'",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx'] },
+  },
+  {
+    name: '无效小数窗口回退到默认窗口而非最小预算',
+    file: 'src/lib/context.ts',
+    search: '      : CONTEXT_WINDOW_DEFAULT',
+    replace: '      : MIN_USABLE_TOKENS',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '相邻正文足够长时充分使用两侧可用预算',
+    file: 'src/lib/context.ts',
+    search: 'fitNeighbors(before, after, usable - base)',
+    replace: 'fitNeighbors(before, after, usable - base - 20)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
     name: '预览初始动作按用户顺序选择',
     file: 'src/components/ContextSheet.tsx',
     search: 'setPreviewId] = useState<string>()',
