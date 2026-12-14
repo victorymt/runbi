@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useApp } from '../store'
+import { FOLLOW_MAX_CHARS, FOLLOW_MAX_PARAS } from '../lib/context'
 import { HINT_MAX, INSTRUCTION_MAX, LABEL_MAX, SYSTEM_EXTRA_MAX, isDefaultActionOrder } from '../lib/actions'
 import type { ActionMeta } from '../types'
 import { Sheet } from './Sheet'
@@ -246,7 +247,7 @@ export function ActionEditorSheet() {
             </div>
             <div className="field-hint">
               普通对话会把已选的连续后文放在目标段之后。开启「衔接紧邻后文」会提醒模型注意衔接，
-              后文最多取 2 段、800 个字符，其余已选段落列为参考资料。
+              后文最多取 {FOLLOW_MAX_PARAS} 段、{FOLLOW_MAX_CHARS} 个字符，其余已选段落列为参考资料。
               FIM 仅适用于「插入新段」，只发送连续前文和目标段，开启衔接时才发送紧邻后文。
               FIM 不发送动作提示词、备注和大纲。
             </div>

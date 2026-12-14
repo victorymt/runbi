@@ -275,7 +275,7 @@ function buildUser(input: BuildPromptInput, prepared: Prepared): string {
   const emptyText = meta.allowEmptyTarget ? '（这一段还是空的，请直接开始写）' : '（这一段是空的）'
   parts.push(`【目标段落】\n${prepared.targetText || emptyText}`)
   if (followingText) {
-    const hint = meta.useFollowing ? '（注意衔接，不要重写或重复后文）' : ''
+    const hint = meta.useFollowing ? '（注意衔接，不要重写或重复后文）' : '（仅供参考，不要重写或重复后文）'
     parts.push(`【后文】${hint}\n${followingText}`)
   }
   return parts.join('\n\n')
@@ -310,7 +310,7 @@ export function budgetOf(
   // 不夹下界：小窗口是预算计算的合法输入（测试与极端场景都靠它验证裁剪行为），
   // 下界只属于设置面板/读回清洗那一层
   const total =
-    Number.isFinite(rawTotal) && rawTotal > 0
+    Number.isFinite(rawTotal) && rawTotal >= 1
       ? Math.min(CONTEXT_WINDOW_MAX, Math.floor(rawTotal))
       : CONTEXT_WINDOW_DEFAULT
   // 预留输出 = 请求体真正发出的 max_tokens（含无效值回退默认值），两处口径必须一致
@@ -366,7 +366,9 @@ export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
     prepared.previousText = clipToBudget(previousText, MIN_EXCERPT_TOKENS, true)
     prepared.followingText = clipToBudget(followingText, MIN_EXCERPT_TOKENS, false)
     const drop = (cards: PreparedCard[], victim: PreparedCard) => {
-      cards.splice(cards.indexOf(victim), 1)
+      const index = cards.indexOf(victim)
+      if (index < 0) return
+      cards.splice(index, 1)
       const kind = victim.card.source === 'auto' ? '自动加入的上下文' : '你添加的上下文'
       trimmed.push(`已省略${kind}「${victim.label}」（超出模型上下文预算）`)
     }
@@ -382,7 +384,8 @@ export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
       const target = resolveTargetIndex(input)
       const distance = (c: PreparedCard) => Math.abs((index.get(c.card.paragraphIds?.[0] ?? '') ?? Infinity) - target)
       for (const card of auto.sort((a, b) => distance(b) - distance(a))) {
-        if (cost({ ...prepared, previousText, followingText }) <= usable) break
+        // 此时先为两侧留出摘录，剩余空间仍能容纳的资料不应被整批移除。
+        if (cost(prepared) <= usable) break
         drop(prepared.references, card)
       }
     }
@@ -461,11 +464,13 @@ export function estimateBudget(input: BuildPromptInput): {
 } {
   const fim = shouldUseFim(metaOf(input), input.settings)
   if (fim) {
-    const { prefix, suffix } = prepareFim(input)
-    // 没有前文时实际走普通对话，预留输出和提示词也随之切换。
-    if (prefix) {
-      const { usable: total } = budgetOf(input.settings, fimReserveOf(input.settings))
-      const used = estimateTokens(prefix) + estimateTokens(suffix)
+    const prepared = prepareFim(input)
+    const { prefix, suffix } = prepared
+    const { usable: total } = budgetOf(input.settings, fimReserveOf(input.settings))
+    const used = estimateTokens(prefix) + estimateTokens(suffix)
+    // 极小窗口可能连最后一个字符都放不下。按裁剪后的前文判定接口，预算条仍展示裁剪前的需求。
+    const prompt = used > total ? fitFim(input, prepared).prompt : prefix
+    if (prompt.trim()) {
       const target = estimateTokens(input.target.text.trim())
       return { kind: 'fim', used, total, ratio: used / total, segments: { context: used - target, target } }
     }
@@ -567,7 +572,11 @@ function prepareFim(input: BuildPromptInput) {
 }
 
 export function buildFimPrompt(input: BuildPromptInput): BuiltFimPrompt {
-  const { prefix, suffix, trimmed, followingClipped } = prepareFim(input)
+  return fitFim(input, prepareFim(input))
+}
+
+function fitFim(input: BuildPromptInput, prepared: ReturnType<typeof prepareFim>): BuiltFimPrompt {
+  const { prefix, suffix, trimmed, followingClipped } = prepared
   const { usable } = budgetOf(input.settings, fimReserveOf(input.settings))
   let promptText = prefix
   let suffixText = suffix

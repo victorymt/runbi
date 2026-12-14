@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ActionEditorSheet } from '../components/ActionEditorSheet'
 import { useApp } from '../store'
+import { FOLLOW_MAX_CHARS, FOLLOW_MAX_PARAS } from '../lib/context'
 import { INSTRUCTION_MAX } from '../lib/actions'
 import { seedState } from './helpers'
 
@@ -82,6 +83,7 @@ describe('ActionEditorSheet', () => {
     render(<ActionEditorSheet />)
     await user.click(screen.getByRole('button', { name: '编辑动作《改写》' }))
     const chip = screen.getByRole('button', { name: '衔接紧邻后文' })
+    expect(screen.getByText(new RegExp(`后文最多取 ${FOLLOW_MAX_PARAS} 段、${FOLLOW_MAX_CHARS} 个字符`))).toBeTruthy()
     expect(chip.getAttribute('aria-pressed')).toBe('true')
     await user.click(chip)
     await user.click(screen.getByRole('button', { name: '保存' }))

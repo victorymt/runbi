@@ -17,12 +17,12 @@ function oneLine(text: string, max = PREVIEW_MAX): string {
   return t.length > max ? `${t.slice(0, max)}…` : t
 }
 
-function cardText(card: ContextCard, paragraphs: Paragraph[], outlineNodes: OutlineNode[]): string {
+function cardText(card: ContextCard, paragraphs: Paragraph[], outlineNodes: OutlineNode[], targetId?: string): string {
   if (card.kind === 'note') return card.text ?? ''
   // 大纲卡只做引用：这里渲染的就是真正会注入的内容，改完大纲预览立刻跟着变
   if (card.kind === 'outline') return outlineToContextText(outlineNodes).text
   const ids = card.paragraphIds ?? []
-  return paragraphs.filter((p) => ids.includes(p.id)).map((p) => p.text).join('\n')
+  return paragraphs.filter((p) => p.id !== targetId && ids.includes(p.id)).map((p) => p.text).join('\n')
 }
 
 /**
@@ -76,7 +76,7 @@ export function ContextSheet() {
   const target = targetIndex >= 0 ? paragraphs[targetIndex] : null
 
   // 动作决定是否带后文、是否走 FIM，以及预留多少输出。切换预览不修改用户的动作设置。
-  const [previewId, setPreviewId] = useState('polish')
+  const [previewId, setPreviewId] = useState<string>()
   const action = settings.actions.find((a) => a.id === previewId) ?? settings.actions[0]
   // 面板关闭时不参与后台重算（ContextSheet 常驻挂载）
   const promptInput = useMemo<BuildPromptInput | null>(() => {
@@ -308,7 +308,8 @@ export function ContextSheet() {
         ) : (
           <div className="card-list">
             {cards.map((card) => {
-              const text = cardText(card, paragraphs, outlineNodes)
+              const text = cardText(card, paragraphs, outlineNodes, target?.id)
+              const includesTarget = target && card.paragraphIds?.includes(target.id)
               const isUser = card.source === 'user'
               const editing = editingId === card.id
               const indexInUser = userIndexOf(card)
@@ -385,13 +386,13 @@ export function ContextSheet() {
                         {card.enabled && budget?.kind === 'fim' && (card.kind === 'note' || card.kind === 'outline') && (
                           <span className="badge">FIM 不发送</span>
                         )}
-                        {card.enabled && card.paragraphIds?.length === 1 && card.paragraphIds[0] === target?.id && (
-                          <span className="badge">已作为目标段</span>
+                        {card.enabled && includesTarget && (
+                          <span className="badge">{text ? '已扣除目标段' : '已作为目标段'}</span>
                         )}
                       </div>
                       <div className="row row--between">
                         <span className={card.enabled ? 'small muted' : 'small muted chip--off'}>
-                          {oneLine(text) || '（空内容）'}
+                          {oneLine(text) || (includesTarget ? '目标段单独发送' : '（空内容）')}
                         </span>
                         <div className="card-tools">
                           {isUser && card.kind === 'note' && (

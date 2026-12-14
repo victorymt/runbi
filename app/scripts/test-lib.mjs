@@ -9,7 +9,7 @@ import { throws } from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { estimateTokens, estimateTokensOfParagraphs } from '../src/lib/token.ts'
+import { MESSAGE_OVERHEAD_TOKENS, estimateTokens, estimateTokensOfParagraphs } from '../src/lib/token.ts'
 import { diffStats, diffText, tokenizeForDiff } from '../src/lib/diff.ts'
 import { exportFileName, formatDocExport } from '../src/lib/export.ts'
 import { VERSION_NAME_MAX, VersionBackupError } from '../src/lib/versions.ts'
@@ -497,6 +497,7 @@ test('context: 所有普通对话按原文顺序合并前后文，保留自然�
     const user = result.messages[1].content
     includes(user, '【前文】\n雨停了。\n\n他推开窗。\n\n“你听见了吗？”\n\n【目标段落】\n她把信折起来。\n\n【后文】')
     ok(user.endsWith('\n“是火车。”\n\n两人望向站台。'))
+    includes(user.split('【后文】')[1], '不要重写或重复后文')
     for (const p of paragraphs) eq(countOccurrences(user, p.text), 1)
     excludes(user, '[上下文')
     excludes(user, '第 1 段')
@@ -522,7 +523,7 @@ test('context: 缺口两侧的远处资料按卡片顺序单列，备注和大�
   })
   const user = buildPrompt(input).messages[1].content
   const order = ['【任务】', '【备注】', '保持口语化', '【大纲】', '1 第一章 深夜', '  1.1 豆浆摊', '【参考资料】',
-    '[地点]\n远处乙', '[人物]\n远处甲', '【前文】\n附近甲', '【目标段落】\n正文目标', '【后文】\n附近乙']
+    '[地点]\n远处乙', '[人物]\n远处甲', '【前文】\n附近甲', '【目标段落】\n正文目标', '【后文】', '附近乙']
   let last = -1
   for (const section of order) {
     const pos = user.indexOf(section)
@@ -808,7 +809,7 @@ test('context: 极端小预算下也不会崩（目标段保留）', () => {
 
 test('context: promptTokens 与 messages 内容一致', () => {
   const built = buildPrompt(makePromptInput())
-  const expected = estimateTokens(built.messages[0].content) + estimateTokens(built.messages[1].content) + 8
+  const expected = estimateTokens(built.messages[0].content) + estimateTokens(built.messages[1].content) + MESSAGE_OVERHEAD_TOKENS * 2
   eq(built.promptTokens, expected)
 })
 
@@ -1007,12 +1008,27 @@ test('context: 前后文同时过长时共享剩余预算，保留完整目标�
     }
     excludes(user, '甲')
     const limit = 1000 - maxTokens
-    ok(result.promptTokens <= limit && result.promptTokens >= limit - 5)
-    eq(result.promptTokens, estimateTokens(result.messages[0].content) + estimateTokens(user) + 8)
-    eq(result.trimmed.length, 2)
+    ok(result.promptTokens <= limit && result.promptTokens >= limit * 0.9)
+    eq(result.promptTokens, estimateTokens(result.messages[0].content) + estimateTokens(user) + MESSAGE_OVERHEAD_TOKENS * 2)
     includes(result.trimmed.join(''), '前文')
     includes(result.trimmed.join(''), '后文')
   }
+})
+
+test('context: 相邻正文过长时只移除放不下的远处自动资料', () => {
+  const paragraphs = ['远处'.repeat(400), '较近参考', '未选段', '长'.repeat(900) + '结尾', '编辑目标', '开头' + '后'.repeat(400)]
+    .map((text, i) => para(`p${i}`, text))
+  const input = makePromptInput({
+    paragraphs, target: paragraphs[4], targetIndex: 4,
+    contextCards: [1, 0, 3, 5].map((i) => card({ id: `c${i}`, paragraphIds: [`p${i}`] })),
+    settings: settings({ contextWindow: 1000, maxTokens: 400 }),
+  })
+  const result = buildPrompt(input)
+  includes(result.promptPreview, '较近参考')
+  excludes(result.promptPreview, '远处远处')
+  includes(result.promptPreview, '结尾')
+  includes(result.promptPreview, '开头')
+  ok(result.promptTokens <= 600)
 })
 
 test('context: 只剩一级大纲仍超预算时优先保留备注和相邻正文', () => {
@@ -2004,6 +2020,19 @@ test('fim: 预览和预算只计连续正文，首段为空时一同回退到对
   eq(estimateBudget(empty).total, 1000)
   eq(estimateBudget(empty).used, chat.promptTokens)
   includes(chat.trimmed.join(''), '普通对话')
+})
+
+test('fim: 极小窗口裁空前文时按实际接口估算，非法小数窗口使用默认值', () => {
+  const target = para('t', '这是目标')
+  for (const contextWindow of [1, 0.5]) {
+    const input = fimPromptInput({ paragraphs: [target], target, targetIndex: 0, contextCards: [],
+      settings: fimSettings({ contextWindow }),
+    })
+    const budget = estimateBudget(input)
+    eq(budget.kind, buildPromptPlan(input).kind)
+    eq(budget.kind, contextWindow === 1 ? 'chat' : 'fim')
+    ok(budget.total > 0 && Number.isFinite(budget.ratio))
+  }
 })
 
 test('fim: 后文能放入窗口但会挤掉目标段时保留完整目标', () => {

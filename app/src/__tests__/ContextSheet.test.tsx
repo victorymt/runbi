@@ -258,6 +258,20 @@ describe('ContextSheet', () => {
     expect(state().contextCards).toHaveLength(0)
   })
 
+  it('预览默认跟随动作顺序，多段卡片统计扣除已作为目标的段落', () => {
+    const doc = makeCtxDoc()
+    openSheet(doc, [{ ...userParaCardOf(doc, 1), paragraphIds: doc.paragraphs.slice(0, 2).map((p) => p.id) }])
+    const settings = state().settings
+    const actions = settings.actions.slice().reverse()
+    useApp.setState({ settings: { ...settings, actions } })
+    render(<ContextSheet />)
+    expect((screen.getByLabelText('预览动作') as HTMLSelectElement).value).toBe(actions[0].id)
+    expect(screen.getByText('已扣除目标段')).toBeTruthy()
+    expect(screen.getByText('3 字')).toBeTruthy()
+    expect(screen.getByText('≈ 3 tok')).toBeTruthy()
+    expect(screen.getByText('第二段')).toBeTruthy()
+  })
+
   it('卡片仍可逐段停用，预览随缺口在连续后文与参考资料之间切换', async () => {
     const user = userEvent.setup()
     const doc = makeCtxDoc()
@@ -265,7 +279,7 @@ describe('ContextSheet', () => {
     render(<ContextSheet />)
     await user.click(screen.getByText(/预览本次将发送的提示词/))
     const preview = () => document.querySelector('.prompt-preview')?.textContent ?? ''
-    expect(preview()).toContain('【目标段落】\n第一段\n\n【后文】\n第二段\n\n第三段')
+    expect(preview()).toContain('【目标段落】\n第一段\n\n【后文】（仅供参考，不要重写或重复后文）\n第二段\n\n第三段')
     expect(preview()).not.toContain('后文 · 第 3 段')
     await user.click(screen.getByRole('button', { name: /第 2 段，已启用/ }))
     expect(preview()).not.toContain('第二段')
@@ -274,7 +288,7 @@ describe('ContextSheet', () => {
     expect(preview()).toContain('第三段')
     await user.click(screen.getByRole('button', { name: /第 2 段，已停用/ }))
     expect(preview()).not.toContain('【参考资料】')
-    expect(preview()).toContain('【后文】\n第二段\n\n第三段')
+    expect(preview()).toContain('【后文】（仅供参考，不要重写或重复后文）\n第二段\n\n第三段')
   })
 
   it('切换预览动作时同步切换预算与正文，FIM 不发送备注，移除后文立即生效', async () => {

@@ -24,6 +24,55 @@ const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  */
 const MUTATIONS = [
   {
+    name: '预览初始动作按用户顺序选择',
+    file: 'src/components/ContextSheet.tsx',
+    search: 'setPreviewId] = useState<string>()',
+    replace: "setPreviewId] = useState<string>('polish')",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx'] },
+  },
+  {
+    name: '多段卡片的统计跳过独立发送的目标段',
+    file: 'src/components/ContextSheet.tsx',
+    search: 'p.id !== targetId && ids.includes(p.id)',
+    replace: 'ids.includes(p.id)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx'] },
+  },
+  {
+    name: '动作编辑器与后文长度上限一致',
+    file: 'src/components/ActionEditorSheet.tsx',
+    search: '{FOLLOW_MAX_CHARS} 个字符',
+    replace: '{FOLLOW_MAX_CHARS + 1} 个字符',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ActionEditorSheet.test.tsx'] },
+  },
+  {
+    name: '非衔接动作也保留后文只读说明',
+    file: 'src/lib/context.ts',
+    search: '（仅供参考，不要重写或重复后文）',
+    replace: '',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '自动资料按摘录后的预算裁剪',
+    file: 'src/lib/context.ts',
+    search: '        if (cost(prepared) <= usable) break',
+    replace: '        if (cost({ ...prepared, previousText, followingText }) <= usable) break',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '小数窗口不会把可用预算清零',
+    file: 'src/lib/context.ts',
+    search: 'Number.isFinite(rawTotal) && rawTotal >= 1',
+    replace: 'Number.isFinite(rawTotal) && rawTotal > 0',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '前文裁空时预算按对话回退',
+    file: 'src/lib/context.ts',
+    search: 'if (prompt.trim()) {',
+    replace: 'if (prefix) {',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
     name: '预览会随卡片停用重新计算连续段落',
     file: 'src/components/ContextSheet.tsx',
     search: '[sheet, doc, target, targetIndex, cards, outlineNodes, settings, action]',
@@ -138,7 +187,7 @@ const MUTATIONS = [
   {
     name: 'FIM 前文为空时按对话预留',
     file: 'src/lib/context.ts',
-    search: '    if (prefix) {',
+    search: '    if (prompt.trim()) {',
     replace: '    if (true) {',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
