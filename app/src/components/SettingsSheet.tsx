@@ -21,7 +21,8 @@ import { Sheet } from './Sheet'
 
 /** 每种失败原因给一句「下一步该点哪」的建议，而不是只显示「失败」。 */
 const ADVICE: Record<AiErrorKind, string> = {
-  cors: '浏览器被跨域（CORS）限制挡住了。换一个允许浏览器直连的厂商，或者自建一个中转 / 反代，把 baseURL 指向它。',
+  cors: '确认地址和网络正常后，可在接口地址下方开启「通过本站中转」再测试。',
+  proxy: '公网 HTTPS 接口可直接使用中转。纯静态托管需额外部署中转服务。',
   network: '网络不通。检查手机网络、baseURL 有没有写错（多打空格 / http 少了 s）、是否被公司或校园网拦截。',
   auth: 'API Key 不对或已失效。回厂商后台重新复制一遍，注意别带前后空格或换行。',
   notfound: '地址不对。baseURL 一般以 /v1 结尾，例如 https://api.deepseek.com/v1；别把 /chat/completions 也填进来。',
@@ -270,6 +271,27 @@ export function SettingsSheet() {
             onChange={(e) => updateSettings({ baseUrl: e.target.value })}
           />
           <div className="field-hint">OpenAI 兼容接口，一般以 /v1 结尾。</div>
+        </div>
+
+        <div className="field">
+          <label className="btn">
+            <input
+              type="checkbox"
+              aria-describedby="st-proxy-hint"
+              disabled={testing || fimTesting}
+              checked={settings.useProxy}
+              onChange={(e) => {
+                updateSettings({ useProxy: e.target.checked })
+                setResult(null)
+                setFimResult(null)
+              }}
+            />
+            通过本站中转
+          </label>
+          <div className="field-hint" id="st-proxy-hint">
+            公网 HTTPS 接口可直接中转，避免跨域（CORS）限制。开启后本站服务器会转发 API Key 和请求内容（含大纲、FIM）。
+            仅在可信站点使用，局域网访问请用 HTTPS。
+          </div>
         </div>
 
         <div className="field">
@@ -586,9 +608,10 @@ export function SettingsSheet() {
 
         <div className="card card--muted">
           <div className="card-list">
-            <div className="small">API Key 只保存在这台设备的浏览器（IndexedDB）里，不会上传到我们的服务器。</div>
+            <div className="small">API Key 保存在这台设备的浏览器（IndexedDB）里。</div>
             <div className="field-hint">
-              所有请求都由手机直接发往你填的 baseURL。换设备或清缓存后需要重新填。改动即时保存，点「完成」收起面板。
+              {settings.useProxy ? 'AI 请求经本站服务器转发。' : '浏览器直连你填写的接口。'}
+              换设备或清缓存后需要重新填。改动即时保存，点「完成」收起面板。
             </div>
           </div>
         </div>

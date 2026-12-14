@@ -5,7 +5,7 @@
 上下文由你自己掌控：相邻段落会自动加入，你可以随时增删、禁用、改备注、调顺序；这些配置跟着文档保存。
 
 AI 走 BYOK（Bring Your Own Key）：在设置里填 **baseURL + API Key + 模型名**，支持任何 OpenAI 兼容接口。
-**没有服务端，没有账号，文档和 Key 都只存在这台设备的浏览器里。**
+**无需账号，文档和 Key 保存在本机浏览器。本地运行默认通过本站中转，纯静态托管默认直连。**
 
 ---
 
@@ -23,6 +23,39 @@ npm run dev          # → http://localhost:5199
 
 设置 → 选一个预设（DeepSeek / OpenAI / 硅基流动 / 通义 / Kimi）→ 填 API Key → 点「测试连接」。
 
+### 跨域与同源中转
+
+**个人自用时，直接在设置里填写公网 HTTPS 接口的 baseURL、Key 和模型名，点「测试连接」即可。** `npm run dev` 和 `npm run preview` 都内置同源中转，切换公网 HTTPS 端点无需修改 `.env.local` 或重启服务。
+
+新安装或从未保存过中转选项时，应用会发一次不带 Key 和正文的 `HEAD /api/ai-proxy`。检测到服务就默认开启「通过本站中转」，纯静态托管默认直连。已保存的选择会保留。如果之前关闭过中转，遇到 CORS 报错时可在接口地址下方重新勾选。开关同时控制聊天、流式生成、FIM 和大纲请求。请求失败时不会自动重发，避免重复计费。
+
+**只在可信站点使用中转。** 服务器会收到 API Key 和发给模型的内容。内置中转不保存这些数据。手机通过局域网 HTTP 打开编辑器时，发往中转的内容是明文的，使用真实 Key 请通过 HTTPS 或本机回环地址访问。恢复备份时保留本机的中转选择。
+
+#### 内网模型和 HTTP 接口
+
+默认中转只接受解析到公网地址的 HTTPS 补全端点。如果本机或内网的接口支持跨域，可关闭中转直接连接。要中转这些接口或 HTTP 接口，请把可信的完整请求地址写入 `app/.env.local` 的 `RUNBI_PROXY_ENDPOINTS`，用空格分隔，然后重启服务。下面的示例允许本地 mock 的聊天和 FIM 端点。
+
+```dotenv
+RUNBI_PROXY_ENDPOINTS="http://127.0.0.1:5301/v1/chat/completions http://127.0.0.1:5301/beta/completions"
+```
+
+设置页的 baseURL 仍填 `http://127.0.0.1:5301/v1`。例外配置按完整地址匹配，包括路径和查询串。`127.0.0.1` 指运行中转的机器。请只添加可信的模型接口，勿在地址中写入 Key。用 `MOCK_NO_CORS=1 node scripts/mock-server.mjs` 可以复现直连失败，再开启中转验证。
+
+#### 部署到静态站点
+
+`npm run build` 生成的 `dist/` 支持直连。要启用中转，在服务器上保留 `app/` 的 `scripts/`、`src/`、`package.json` 和 `package-lock.json`，用 Node 24 在 `app/` 下执行 `npm ci --omit=dev` 和 `npm run proxy`。它读取同一份 `.env.local`，默认监听 `127.0.0.1:5302`，端口可通过 `PORT` 修改。让站点把同源的 `HEAD /api/ai-proxy` 和 `POST /api/ai-proxy` 转发到该进程，保留原始 Host 和 Origin，关闭响应缓冲。使用 Nginx 时，可把下面的配置放进站点的 `server` 块。
+
+```nginx
+location = /api/ai-proxy {
+    proxy_pass http://127.0.0.1:5302;
+    proxy_set_header Host $http_host;
+    proxy_buffering off;
+    proxy_read_timeout 180s;
+}
+```
+
+内置中转不提供用户鉴权。部署到公网时请限制访问和请求频率，避免记录 Authorization、请求体和响应体。只有静态托管权限时，请保持直连并使用允许浏览器跨域的接口。
+
 ### 可选：续写走 FIM 补全
 
 默认续写是「普通对话接口 + 拼前后文 + 指令让模型别重复」，对任何 OpenAI 兼容接口都成立。
@@ -36,10 +69,7 @@ npm run dev          # → http://localhost:5199
 
 点「填入 DeepSeek FIM」可以一键填好前两项。填完用「测试 FIM」发一次真实的小请求验证
 （它和聊天接口用同一个 Key）。注意 DeepSeek 的 FIM 单次最多生成 4096 tokens，超过会自动裁到 4096
-（聊天不受影响），且端点路径是 `/beta` 不是 `/v1`；FIM 端点也必须允许浏览器跨域（CORS），跨不过去就自建中转。
-
-> 注意 CORS：纯前端直连要求厂商允许浏览器跨域。实测可直连的有 DeepSeek、OpenRouter、硅基流动、通义 DashScope、火山、千帆；
-> 智谱 / together / groq 预检失败，需要自建中转（任何能转发 `POST /v1/chat/completions` 的服务都行）。
+（聊天不受影响），端点路径使用 `/beta`。遇到跨域限制可使用上面的同源中转。
 
 ### 本地联调（没有真实 Key 时）
 
@@ -47,7 +77,7 @@ npm run dev          # → http://localhost:5199
 node scripts/mock-server.mjs     # → http://127.0.0.1:5301/v1
 ```
 
-设置里填 `baseUrl=http://127.0.0.1:5301/v1`、`apiKey=test`、`model=mock`，就能跑通完整的流式 → 接受流程。
+若未配置上面的 HTTP 例外，请先关闭「通过本站中转」。设置里填 `baseUrl=http://127.0.0.1:5301/v1`、`apiKey=test`、`model=mock`，就能跑通完整的流式 → 接受流程。
 mock 还支持：`apiKey=badkey` 模拟 401、`model=bad-model` 模拟模型名错误，用来验证错误提示。
 它也实现了 FIM 端点（DeepSeek 形状的 `prompt` + `suffix` → `choices[0].text`）：
 「FIM 接口地址」填 `http://127.0.0.1:5301/beta/completions`，「FIM 模型名」留空即可联调续写。
@@ -94,7 +124,8 @@ src/
                         明暗自动跟随系统，44 px 触控热区，统一 --opacity-disabled 与 --scrollbar-thumb 令牌
   lib/
     actions.ts          动作与提示词的默认值、校验、按 id 查找与顺序调整（纯函数）
-    ai.ts               流式客户端（裸 fetch + SSE）、错误分类与连接测试
+    ai.ts               流式客户端（SSE）、错误分类与连接测试
+    ai-request.ts       聊天、FIM 和大纲共用的直连与同源中转请求
     backup.ts           整库 JSON 导出与导入：快照组装、严格解析清洗、同 ID 副本分配、脱敏设置合并
     chat-once.ts        单次非流式对话请求封装（大纲提取与偏离检查共用）
     clipboard.ts        剪贴板写入封装（兼容降级）
@@ -136,6 +167,8 @@ src/
     VersionDiff.tsx        标题、段落位置与文字变化对比
     useDragSort.ts         列表长按拖拽排序手势封装
 scripts/
+  ai-proxy.mjs      公网 HTTPS 端点检查与流式转发
+  serve-proxy.mjs   独立中转服务入口
   mock-server.mjs   本地 mock OpenAI 服务（联调用）
   make-icons.mjs    生成 PWA 图标
 ```
@@ -186,7 +219,7 @@ npm run verify:tests  # 变异测试，确认测试能捕获回归
 ## 已知限制（第一版）
 
 - 只支持纯文本，不支持加粗、标题、图片或表格。
-- 数据只存在当前设备的浏览器里，没有服务端与多端自动同步；但可通过整库备份（`.json`）手工导出留档或迁移到另一台设备。
+- 文档保存在当前设备的浏览器里，不支持多端自动同步；但可通过整库备份（`.json`）手工导出留档或迁移到另一台设备。
 - 不做行内 ghost text 补全（手机上没有 Tab 键接受，且会与系统输入法预测冲突）。
 - 撤销/重做是“当前这篇文档”的内存历史（最多 100 步）：刷新页面、新建、导入、删除文档，以及文档列表或上下文卡片排序操作都不进撤销历史；只读模式下撤销与重做锁定。
 - 上下文按文档持久化：手动卡片和“已排除的自动段”会跟着文档保存；自动卡片每次按当前段落和设置里的窗口重新生成，不会保留调整过的自动卡顺序（自动卡始终排在手动卡前面）。

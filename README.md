@@ -5,8 +5,8 @@
 
 - 📱 手机优先（Android Chrome 实测通过），可「添加到主屏幕」当 App 用
 - 🎛 动作按钮可拖动排序（内置与自定义统一排，顺序随设置保存）
-- 🔒 无服务端、无账号，文档和 Key 只存在本机浏览器
-- 🧩 纯静态，`npm run build` 出来的 `dist/` 丢到任何静态托管就能用
+- 🔒 无账号，文档和 Key 保存在本机浏览器
+- 🧩 内置同源中转，支持自定义公网 HTTPS 接口，纯静态部署可直连
 
 ---
 
@@ -35,13 +35,15 @@ npm run dev          # → http://localhost:5199
 
 **配置 AI**：右上角 ⚙️ → 选预设（DeepSeek / OpenAI / 硅基流动 / 通义 / Kimi）→ 填 Key → 测试连接。
 
+`npm run dev` 和 `npm run preview` 默认开启「通过本站中转」，避免浏览器跨域限制。公网 HTTPS 接口直接填地址即可，换端点无需改配置或重启。中转时 API Key 和请求内容会经过运行编辑器的服务器，请在可信环境中使用，手机连局域网时请用 HTTPS。纯静态托管默认直连。详见[中转配置](app/README.md#跨域与同源中转)。
+
 **没有 Key 也能先试**：
 
 ```bash
 node app/scripts/mock-server.mjs    # → http://127.0.0.1:5301/v1
 ```
 
-设置里填 `baseUrl=http://<本机IP>:5301/v1`、`apiKey=test`、`model=mock`，可跑通完整流式流程。
+本地 mock 使用 HTTP，在设置里关闭「通过本站中转」，填 `baseUrl=http://<本机IP>:5301/v1`、`apiKey=test`、`model=mock`，可跑通完整流式流程。
 mock 还支持 `apiKey=badkey` 模拟 401、`model=bad-model` 模拟模型名错误，用来验证错误提示；
 FIM 端点填 `http://<本机IP>:5301/beta/completions` 可联调「续写走 FIM」。
 

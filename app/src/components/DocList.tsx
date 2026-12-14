@@ -94,7 +94,7 @@ export function DocList() {
             <div className="note-block">
               <p className="kicker">接口未配置</p>
               <p className="note-block-text">
-                填上接口地址、API Key 和模型名，才能用润色、续写、改写。用你自己的 Key，不经过我们。
+                填上接口地址、API Key 和模型名，才能用润色、续写、改写。{settings.useProxy ? '本站会中转 AI 请求，可在设置中关闭。' : '浏览器会直连你填写的接口。'}
               </p>
               <button type="button" className="btn btn--sm btn--primary" onClick={() => openSheet('settings')}>
                 去配置

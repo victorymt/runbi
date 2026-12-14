@@ -39,7 +39,10 @@ import {
   shouldDebounceFind,
   stepMatchIndex,
 } from '../src/lib/find.ts'
-import { DEFAULT_SETTINGS } from '../src/lib/storage.ts'
+import { DEFAULT_SETTINGS, sanitizeSettings } from '../src/lib/storage.ts'
+import { requestChatOnce } from '../src/lib/chat-once.ts'
+import { createAiProxy } from './ai-proxy.mjs'
+import { hasAiProxy } from '../src/lib/ai-request.ts'
 import { classifyHttpError } from '../src/lib/ai.ts'
 import {
   docTitleFromText,
@@ -1004,6 +1007,134 @@ async function runStream(opts = {}) {
   })
   return events
 }
+
+test('ai: 中转覆盖聊天、FIM、连接测试及大纲，保留查询串和取消信号', async () => {
+  const chat = 'https://x.test/v1/chat/completions?api-version=1'
+  const fim = 'https://api.deepseek.com/beta/completions'
+  const config = fimSettings({ useProxy: true, baseUrl: chat })
+  const signal = new AbortController().signal
+  const calls = stubFetch((url, init) => {
+    const res = jsonResponse({ choices: [{ message: { content: '通过' } }] })
+    if (JSON.parse(init.body).stream) {
+      const chunk = init.headers['X-Runbi-Endpoint'] === fim ? fimSseChunk('补') : sseChunk('写')
+      const stream = sseResponse([chunk, 'data: [DONE]\n\n'])
+      stream.headers.set('X-Runbi-Proxy', 'upstream')
+      return stream
+    }
+    res.headers.set('X-Runbi-Proxy', 'upstream')
+    return res
+  })
+  try {
+    eq((await testConnection(config)).ok, true)
+    eq((await testFimConnection(config)).ok, true)
+    eq((await runStream({ settings: config, signal })).deltas, ['写'])
+    eq((await runFim({ settings: config, signal })).deltas, ['补'])
+    const once = await requestChatOnce({ settings: config, messages: [], label: '提取', timeoutMs: 1000 })
+    eq(once.content, '通过')
+    eq(calls.map(({ init }) => init.headers['X-Runbi-Endpoint']), [chat, fim, chat, fim, chat])
+    ok(calls[2].init.signal === signal && calls[3].init.signal === signal)
+    for (const { url, init } of calls) {
+      eq(url, '/api/ai-proxy')
+      eq(init.mode, 'same-origin')
+      eq(init.redirect, 'error')
+      eq(init.credentials, 'omit')
+      eq(init.headers.Authorization, 'Bearer sk-test')
+      eq(init.headers['Content-Type'], 'application/json')
+    }
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('ai: 中转缺失或拒绝时不误报成功、不回退直连，上游 401 仍提示 Key', async () => {
+  const config = fimSettings({ useProxy: true })
+  const responses = [
+    new Response('<html>SPA fallback</html>'),
+    new Response(null, { status: 403, headers: { 'X-Runbi-Proxy': 'denied' } }),
+    new Response(null, { status: 401, headers: { 'X-Runbi-Proxy': 'upstream' } }),
+  ]
+  const calls = stubFetch(() => responses.shift())
+  try {
+    includes((await testConnection(config)).error.message, '中转不可用')
+    includes((await runFim({ settings: config })).errors[0].message, 'RUNBI_PROXY_ENDPOINTS')
+    eq((await testFimConnection(config)).error.kind, 'auth')
+    eq(calls.length, 3)
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('ai: 探测中转不带用户信息，静态托管的首页及网络错误回退直连', async () => {
+  const calls = stubFetch(() => new Response('<html>static</html>'))
+  try {
+    eq(await hasAiProxy(), false)
+    eq(calls[0].url, '/api/ai-proxy')
+    eq(calls[0].init.method, 'HEAD')
+    eq(calls[0].init.credentials, 'omit')
+    eq(calls[0].init.headers, undefined)
+    eq(calls[0].init.body, undefined)
+    stubFetch(() => { throw new TypeError('offline') })
+    eq(await hasAiProxy(), false)
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('ai: 公网 HTTPS 自定义端点免配置，连接复用已验证的解析结果，不转发站点 Cookie', async () => {
+  const custom = 'http://127.0.0.1:5301/v1/chat/completions?api-version=1'
+  const calls = []
+  const publicIP = { address: '8.8.8.8', family: 4 }
+  const resolve = async (host) => {
+    if (host === 'unavailable.test') throw new Error('offline')
+    if (host === 'mixed.test') return [publicIP, { address: '10.0.0.2', family: 4 }]
+    if (host === 'local.test') return [{ address: '192.168.1.1', family: 4 }]
+    if (host === '127.0.0.1') return [{ address: host, family: 4 }]
+    if (host.includes(':')) return [{ address: host, family: 6 }]
+    return [publicIP]
+  }
+  const proxy = createAiProxy(custom, (url, options) => calls.push({ url: url.href, options }), resolve)
+  async function send(endpoint, origin = 'https://editor.test', method = 'POST') {
+    let status
+    await proxy({
+      method, url: '/api/ai-proxy',
+      headers: {
+        origin, host: 'editor.test', cookie: 'site=value', 'content-type': 'application/json',
+        authorization: 'Bearer test', 'x-runbi-endpoint': endpoint,
+      },
+    }, { setHeader() {}, writeHead(code) { status = code }, end() {} })
+    return status
+  }
+  eq(await send(undefined, undefined, 'HEAD'), 204)
+  eq(await send(custom, 'https://different.test'), 403)
+  eq(await send(custom, undefined, 'GET'), 405)
+  eq(await send(custom + '2'), 403)
+  eq(await send('https://unavailable.test/completions'), 502)
+  eq(await send('https://example.test/not-a-completion'), 400)
+  eq(await send('https://user@example.test/completions'), 400)
+  eq(await send('http://example.test/completions'), 403)
+  for (const host of ['127.0.0.1', '[::1]', '[::ffff:127.0.0.1]', '[fd00::1]', 'local.test', 'mixed.test']) {
+    eq(await send(`https://${host}/v1/completions`), 403, host)
+  }
+  const endpoints = [custom, 'https://provider.test:8443/v1/chat/completions?api-version=1', 'https://another.test/beta/completions']
+  for (const endpoint of endpoints) await send(endpoint)
+  eq(calls.map(({ url }) => url), endpoints)
+  for (const { options } of calls) {
+    eq(options.headers, { Authorization: 'Bearer test', 'Content-Type': 'application/json' })
+  }
+  const { lookup } = calls[1].options
+  let addresses
+  lookup('provider.test', { all: true }, (_, result) => { addresses = result })
+  eq(addresses, [publicIP])
+})
+
+test('ai: 设置清洗不凭空启用中转，导入备份保留本机选择', () => {
+  eq(sanitizeSettings({}).useProxy, false)
+  eq(sanitizeSettings({ useProxy: 'true' }).useProxy, false)
+  const enabled = sanitizeSettings({ useProxy: true })
+  eq(enabled.useProxy, true)
+  eq(mergeImportedSettings(DEFAULT_SETTINGS, enabled).useProxy, false)
+  eq(mergeImportedSettings(enabled, DEFAULT_SETTINGS).useProxy, true)
+})
 
 test('ai: streamChat SSE 流式成功，请求头只有 Content-Type 和 Authorization', async () => {
   const calls = stubFetch(() => sseResponse([sseChunk('你'), sseChunk('好'), 'data: [DONE]\n\n']))

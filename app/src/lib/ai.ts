@@ -1,13 +1,14 @@
 // ============================================================
-// OpenAI 兼容的流式客户端。浏览器直连（BYOK，无服务端）。
+// OpenAI 兼容的流式客户端。BYOK，支持直连和同源中转。
 //
-// 关键约束：请求头只允许 Content-Type 和 Authorization。
+// 关键约束：直连请求头只允许 Content-Type 和 Authorization。
 // 智谱 / together / groq 等严格厂商的 CORS 预检只放行
 // `authorization, content-type`，多加任何 X-* 头都会导致整个请求失败。
 //
 // 错误必须分类到可操作的中文提示（CORS / Key / 地址 / 模型 / 限流 / 服务端）。
 // ============================================================
 
+import { postAi, proxyError } from './ai-request.ts'
 import {
   effectiveMaxTokens,
   TEMPERATURE_DEFAULT,
@@ -49,7 +50,8 @@ export function chatCompletionsUrl(baseUrl: string): string {
   try {
     const url = new URL(base)
     url.hash = ''
-    url.pathname = `${url.pathname.replace(/\/+$/, '')}/chat/completions`
+    const path = url.pathname.replace(/\/+$/, '')
+    url.pathname = /\/chat\/completions$/i.test(path) ? path : `${path}/chat/completions`
     return url.toString()
   } catch {
     // URL 不合法时退回字符串拼接，保持旧行为
@@ -113,12 +115,15 @@ function testTimeoutError(e: unknown): AiErrorInfo {
   }
 }
 
-function networkError(e: unknown): AiErrorInfo {
+function networkError(e: unknown, settings: AiSettings): AiErrorInfo {
+  if (settings.useProxy) {
+    return proxyError(e) ?? { kind: 'network', message: '与本站中转的连接失败，请检查网络和中转服务。' }
+  }
   const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e)
   return {
     kind: 'cors',
     message:
-      '无法连接接口（浏览器直连被拒绝，通常是 CORS 跨域限制或网络问题）。可换一个支持浏览器跨域的厂商，或自建一个允许跨域的中转。',
+      '无法直连接口，可能是跨域（CORS）限制或网络问题。可在设置中开启「通过本站中转」。',
     detail,
   }
 }
@@ -324,14 +329,6 @@ function classifyFimHttpError(status: number, bodyText: string): AiErrorInfo {
 }
 
 // ---------------- 请求 ----------------
-
-function headersOf(apiKey: string): Record<string, string> {
-  // 只允许这两个头：严格厂商的 CORS 预检只放行 authorization, content-type
-  return {
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${apiKey.trim()}`,
-  }
-}
 
 /** temperature 和 max_tokens 的清洗两套请求共用，避免 FIM 和 chat 的取值规则各走各的 */
 function temperatureOf(settings: AiSettings): number {
@@ -626,7 +623,8 @@ function reportError(opts: StreamCallbacks, error: AiErrorInfo): void {
  */
 async function streamRequest(
   url: string,
-  init: { headers: Record<string, string>; body: string },
+  settings: AiSettings,
+  body: Record<string, unknown>,
   callbacks: StreamCallbacks,
   httpError: (status: number, bodyText: string) => AiErrorInfo,
 ): Promise<void> {
@@ -660,18 +658,13 @@ async function streamRequest(
 
   let res: Response
   try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: init.headers,
-      body: init.body,
-      signal: callbacks.signal,
-    })
+    res = await postAi(url, settings, body, callbacks.signal)
   } catch (e) {
     if (callbacks.signal?.aborted || isAbortError(e)) {
       fail(abortedError())
       return
     }
-    fail(networkError(e))
+    fail(networkError(e, settings))
     return
   }
 
@@ -765,10 +758,8 @@ export async function streamChat(opts: StreamOptions): Promise<void> {
   }
   await streamRequest(
     chatCompletionsUrl(opts.settings.baseUrl),
-    {
-      headers: headersOf(opts.settings.apiKey),
-      body: JSON.stringify(requestBody(opts.settings, opts.messages, true)),
-    },
+    opts.settings,
+    requestBody(opts.settings, opts.messages, true),
     opts,
     classifyHttpError,
   )
@@ -786,10 +777,8 @@ export async function streamFim(opts: FimStreamOptions): Promise<void> {
   }
   await streamRequest(
     fimCompletionsUrl(opts.settings.fim.endpoint),
-    {
-      headers: headersOf(opts.settings.apiKey),
-      body: JSON.stringify(fimRequestBody(opts.settings, opts.prompt, opts.suffix, true)),
-    },
+    opts.settings,
+    fimRequestBody(opts.settings, opts.prompt, opts.suffix, true),
     opts,
     classifyFimHttpError,
   )
@@ -803,24 +792,19 @@ export async function streamFim(opts: FimStreamOptions): Promise<void> {
 async function testRequest(
   url: string,
   body: Record<string, unknown>,
-  apiKey: string,
+  settings: AiSettings,
   httpError: (status: number, bodyText: string) => AiErrorInfo,
   addressName: string,
 ): Promise<{ ok: true } | { ok: false; error: AiErrorInfo }> {
   let res: Response
   try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: headersOf(apiKey),
-      body: JSON.stringify(body),
-      // 没有超时的话，厂商/中转不响应时设置页的加载态会一直转下去。
-      // 旧浏览器可能没有 AbortSignal.timeout，退化成不带超时，别让请求直接失败。
-      signal: typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(TEST_TIMEOUT_MS) : undefined,
-    })
+    // 旧浏览器可能没有 AbortSignal.timeout，退化为不带超时。
+    const signal = typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(TEST_TIMEOUT_MS) : undefined
+    res = await postAi(url, settings, body, signal)
   } catch (e) {
     if (isAbortError(e)) return { ok: false, error: abortedError() }
     if (isTimeoutError(e)) return { ok: false, error: testTimeoutError(e) }
-    return { ok: false, error: networkError(e) }
+    return { ok: false, error: networkError(e, settings) }
   }
 
   let text: string
@@ -832,7 +816,7 @@ async function testRequest(
   } catch (e) {
     if (isAbortError(e)) return { ok: false, error: abortedError() }
     if (isTimeoutError(e)) return { ok: false, error: testTimeoutError(e) }
-    return { ok: false, error: networkError(e) }
+    return { ok: false, error: networkError(e, settings) }
   }
 
   if (!res.ok) return { ok: false, error: httpError(res.status, text) }
@@ -865,7 +849,7 @@ export async function testConnection(
   // 测试连接不需要生成内容，尽量少花 token
   body.max_tokens = 8
 
-  return testRequest(chatCompletionsUrl(settings.baseUrl), body, settings.apiKey, classifyHttpError, 'baseURL')
+  return testRequest(chatCompletionsUrl(settings.baseUrl), body, settings, classifyHttpError, 'baseURL')
 }
 
 /**
@@ -882,5 +866,5 @@ export async function testFimConnection(
   const body = fimRequestBody(settings, '测试', '结束', false)
   body.max_tokens = 8
 
-  return testRequest(fimCompletionsUrl(settings.fim.endpoint), body, settings.apiKey, classifyFimHttpError, 'FIM 接口地址')
+  return testRequest(fimCompletionsUrl(settings.fim.endpoint), body, settings, classifyFimHttpError, 'FIM 接口地址')
 }

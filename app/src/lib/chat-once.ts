@@ -8,6 +8,7 @@
 // ============================================================
 
 import type { AiErrorInfo, AiSettings, ChatMessage } from '../types.ts'
+import { postAi, proxyError } from './ai-request.ts'
 import { chatCompletionsUrl, classifyHttpError, normalizeBaseUrl } from './ai.ts'
 
 export interface ChatOnceOptions {
@@ -62,18 +63,13 @@ export async function requestChatOnce(opts: ChatOnceOptions): Promise<ChatOnceRe
   else opts.signal?.addEventListener('abort', onAbort, { once: true })
 
   try {
-    const res = await fetch(chatCompletionsUrl(settings.baseUrl), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${settings.apiKey.trim()}` },
-      body: JSON.stringify({
-        model: settings.model.trim(),
-        messages,
-        stream: false,
-        temperature,
-        ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }),
-      }),
-      signal: controller.signal,
-    })
+    const res = await postAi(chatCompletionsUrl(settings.baseUrl), settings, {
+      model: settings.model.trim(),
+      messages,
+      stream: false,
+      temperature,
+      ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }),
+    }, controller.signal)
     const body = await res.text()
     if (!res.ok) return { ok: false, error: classifyHttpError(res.status, body) }
 
@@ -117,6 +113,8 @@ export async function requestChatOnce(opts: ChatOnceOptions): Promise<ChatOnceRe
       }
       return { ok: false, error: { kind: 'aborted', message: `${label}被取消了。` } }
     }
+    const error = proxyError(e)
+    if (error) return { ok: false, error }
     const raw = e instanceof Error ? e.message : String(e)
     return {
       ok: false,

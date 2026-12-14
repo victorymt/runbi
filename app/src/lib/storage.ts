@@ -1,6 +1,7 @@
 import { delMany, get, set, setMany, update } from 'idb-keyval'
 import type { AiSettings, Doc, DocMeta, ID, StoredContext, StoredOutline } from '../types'
 import type { BackupDocEntry, BackupImportMode } from './backup.ts'
+import { hasAiProxy } from './ai-request.ts'
 import { DEFAULT_ACTIONS, normalizeActions } from './actions.ts'
 import { normalizeStoredContext } from './context-cards.ts'
 import { normalizeStoredOutline } from './outline.ts'
@@ -34,6 +35,7 @@ const versionsKey = (id: ID) => `runbi:doc-versions:${id}`
 
 export const DEFAULT_SETTINGS: AiSettings = {
   baseUrl: '',
+  useProxy: false,
   apiKey: '',
   model: '',
   temperature: TEMPERATURE_DEFAULT,
@@ -94,6 +96,7 @@ export function sanitizeSettings(raw: unknown): AiSettings {
   const r = raw as Record<string, unknown>
   return {
     baseUrl: pickString(r.baseUrl, d.baseUrl),
+    useProxy: r.useProxy === true,
     apiKey: pickString(r.apiKey, d.apiKey),
     model: pickString(r.model, d.model),
     temperature: pickFloatRange(r.temperature, d.temperature, TEMPERATURE_MIN, TEMPERATURE_MAX),
@@ -112,7 +115,11 @@ export function sanitizeSettings(raw: unknown): AiSettings {
 
 export async function loadSettings(): Promise<AiSettings> {
   try {
-    return sanitizeSettings(await get<unknown>(K_SETTINGS))
+    const raw = await get<Partial<AiSettings>>(K_SETTINGS)
+    const settings = sanitizeSettings(raw)
+    // 新安装和旧版设置跟随站点能力。用户选过直连时，刷新不能擅自改回中转。
+    if (raw?.useProxy === undefined) settings.useProxy = await hasAiProxy()
+    return settings
   } catch {
     return defaultSettings()
   }

@@ -362,7 +362,8 @@ export function resolveBackupImportEntries(
 
 /** 恢复设置时：若备份未带 Key 而本机已配置 Key，保留本机 Key，避免恢复一份脱敏备份后把现有接口搞断。 */
 export function mergeImportedSettings(current: AiSettings, imported: AiSettings): AiSettings {
-  const next = sanitizeSettings(imported)
+  // 对当前站点的信任只由本机决定，导入备份不能替用户开启中转。
+  const next = { ...sanitizeSettings(imported), useProxy: current.useProxy }
   if (!next.apiKey.trim() && current.apiKey.trim()) {
     return { ...next, apiKey: current.apiKey }
   }

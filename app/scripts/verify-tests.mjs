@@ -24,6 +24,62 @@ const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  */
 const MUTATIONS = [
   {
+    name: '开启中转后聊天、FIM 与大纲都走同源路径',
+    file: 'src/lib/ai-request.ts',
+    search: 'if (!settings.useProxy) return fetch(url, init)',
+    replace: 'return fetch(url, init)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '中转缺失时不能把静态首页误判为连接成功',
+    file: 'src/lib/ai-request.ts',
+    search: "if (status === 'upstream') return res",
+    replace: "if (!status || status === 'upstream') return res",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '公网 HTTPS 端点免配置',
+    file: 'scripts/ai-proxy.mjs',
+    search: 'if (!allowed.has(url.href)) {',
+    replace: "if (!allowed.has(url.href)) return finish(403, 'denied')\n      {",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '中转拒绝含内网地址的 DNS 结果',
+    file: 'scripts/ai-proxy.mjs',
+    search: 'addresses.every(isPublic)',
+    replace: 'addresses.some(isPublic)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '站点有中转时默认启用，保留手动直连',
+    file: 'src/lib/storage.ts',
+    search: 'if (raw?.useProxy === undefined) settings.useProxy = await hasAiProxy()',
+    replace: 'settings.useProxy = await hasAiProxy()',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/SettingsSheet.test.tsx'] },
+  },
+  {
+    name: '纯静态站点的成功响应不能识别成中转',
+    file: 'src/lib/ai-request.ts',
+    search: "return res.ok && res.headers.get('X-Runbi-Proxy') === 'ready'",
+    replace: 'return res.ok',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '备份不能替本机开启中转',
+    file: 'src/lib/backup.ts',
+    search: 'useProxy: current.useProxy',
+    replace: 'useProxy: imported.useProxy',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '中转开关写回设置',
+    file: 'src/components/SettingsSheet.tsx',
+    search: 'updateSettings({ useProxy: e.target.checked })',
+    replace: 'updateSettings({ useProxy: false })',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/SettingsSheet.test.tsx'] },
+  },
+  {
     name: '编辑态删除动作后退出编辑态',
     file: 'src/components/ActionEditorSheet.tsx',
     search: '    if (draft?.id === action.id) setDraft(null)',

@@ -7,6 +7,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { set } from 'idb-keyval'
+import { loadSettings } from '../lib/storage'
 import { SettingsSheet } from '../components/SettingsSheet'
 import { testFimConnection } from '../lib/ai'
 import { useApp } from '../store'
@@ -25,6 +27,38 @@ function openSettings(): void {
 describe('SettingsSheet · FIM', () => {
   beforeEach(() => {
     openSettings()
+  })
+
+  it('新安装和旧版设置自动使用本站中转，保留手动直连的选择', async () => {
+    const probe = vi.fn(async () => new Response(null, { status: 204, headers: { 'X-Runbi-Proxy': 'ready' } }))
+    vi.stubGlobal('fetch', probe)
+    try {
+      await set('runbi:settings', undefined)
+      expect((await loadSettings()).useProxy).toBe(true)
+      await set('runbi:settings', { baseUrl: 'https://custom.test/v1', apiKey: 'test' })
+      const settings = await loadSettings()
+      expect(settings.useProxy).toBe(true)
+      expect(settings.baseUrl).toBe('https://custom.test/v1')
+      expect(probe).toHaveBeenCalledWith('/api/ai-proxy', expect.objectContaining({ method: 'HEAD', credentials: 'omit' }))
+      await set('runbi:settings', { ...settings, useProxy: false })
+      expect((await loadSettings()).useProxy).toBe(false)
+      expect(probe).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('明确告知 Key 和内容的去向，切换后同步设置', async () => {
+    const user = userEvent.setup()
+    render(<SettingsSheet />)
+    const toggle = screen.getByRole('checkbox', { name: '通过本站中转' }) as HTMLInputElement
+    expect(toggle.checked).toBe(false)
+    expect(screen.getByText(/转发 API Key 和请求内容/)).toBeTruthy()
+    await user.click(toggle)
+    expect(useApp.getState().settings.useProxy).toBe(true)
+    expect(screen.getByText(/AI 请求经本站服务器转发/)).toBeTruthy()
+    await user.click(toggle)
+    expect(useApp.getState().settings.useProxy).toBe(false)
   })
 
   it('默认关闭，打开后才出现地址和模型名输入', async () => {
