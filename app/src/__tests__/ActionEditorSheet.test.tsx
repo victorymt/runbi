@@ -77,6 +77,17 @@ describe('ActionEditorSheet', () => {
     expect(screen.getByText('公文化')).toBeTruthy()
   })
 
+  it('改写动作可关闭紧邻后文衔接，保存后沿用原有动作配置字段', async () => {
+    const user = userEvent.setup()
+    render(<ActionEditorSheet />)
+    await user.click(screen.getByRole('button', { name: '编辑动作《改写》' }))
+    const chip = screen.getByRole('button', { name: '衔接紧邻后文' })
+    expect(chip.getAttribute('aria-pressed')).toBe('true')
+    await user.click(chip)
+    await user.click(screen.getByRole('button', { name: '保存' }))
+    expect(actionsOf().find((a) => a.id === 'rewrite')?.useFollowing).toBe(false)
+  })
+
   it('「支持 FIM 补全」开关会随动作一起保存', async () => {
     const user = userEvent.setup()
     render(<ActionEditorSheet />)

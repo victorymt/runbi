@@ -93,6 +93,25 @@ describe('FIM 补全链路', () => {
     seedState()
   })
 
+  it.each([true, false])('移除自动后文后续写请求不会从原文补回，FIM 开关 %s', async (enabled) => {
+    const { doc, cards } = makeFimDoc()
+    const settings = settingsWithFim()
+    settings.fim.enabled = enabled
+    seedState({ doc, activeParagraphId: doc.paragraphs[2].id, contextCards: cards, settings })
+    useApp.getState().removeContextCard(cards[1].id)
+    useApp.getState().rebuildAutoContext(2)
+    const calls = stubFetch(() => sseResponse([enabled ? fimChunk('新句子') : chatChunk('新句子'), 'data: [DONE]\n\n']))
+    try {
+      await useApp.getState().startRun('continue')
+      expect(calls).toHaveLength(1)
+      expect(JSON.stringify(calls[0].body)).not.toContain('后文段落，用来接缝')
+      expect(JSON.stringify(calls[0].body)).toContain('目标段落，接着这里写')
+      expect(useApp.getState().run?.status).toBe('done')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('启用 FIM 后，续写发到 FIM 端点，body 只有 prompt/suffix', async () => {
     const { doc, cards } = makeFimDoc()
     seedState({

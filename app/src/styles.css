@@ -814,6 +814,12 @@ body:has(.app--bar-collapsed) {
   }
 }
 
+.context-action {
+  width: auto;
+  max-width: 65%;
+  color: inherit;
+}
+
 .input--num {
   width: 84px;
 }

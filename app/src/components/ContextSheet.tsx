@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useApp } from '../store'
-import { buildPrompt, estimateBudget } from '../lib/context'
+import { buildPromptPlan, estimateBudget } from '../lib/context'
 import { copyText } from '../lib/clipboard'
-import { isFimActive } from '../lib/fim'
+import { shouldUseFim } from '../lib/fim'
 import type { BuildPromptInput } from '../lib/context'
 import { estimateTokens } from '../lib/token'
 import type { ContextCard, OutlineNode, Paragraph } from '../types'
@@ -75,12 +75,14 @@ export function ContextSheet() {
   }, [doc, activeParagraphId])
   const target = targetIndex >= 0 ? paragraphs[targetIndex] : null
 
-  // 预算按「润色」估算：上下文 + 目标段落两块和动作无关，够用且不会因为动作不同跳来跳去
+  // 动作决定是否带后文、是否走 FIM，以及预留多少输出。切换预览不修改用户的动作设置。
+  const [previewId, setPreviewId] = useState('polish')
+  const action = settings.actions.find((a) => a.id === previewId) ?? settings.actions[0]
   // 面板关闭时不参与后台重算（ContextSheet 常驻挂载）
   const promptInput = useMemo<BuildPromptInput | null>(() => {
-    if (sheet !== 'context' || !doc || !target) return null
+    if (sheet !== 'context' || !doc || !target || !action) return null
     return {
-      actionId: 'polish',
+      actionId: action.id,
       target,
       targetIndex,
       paragraphs: doc.paragraphs,
@@ -89,7 +91,7 @@ export function ContextSheet() {
       outlineNodes,
       settings,
     }
-  }, [sheet, doc, target, targetIndex, cards, outlineNodes, settings])
+  }, [sheet, doc, target, targetIndex, cards, outlineNodes, settings, action])
 
   const budget = useMemo(() => {
     if (!promptInput) return null
@@ -100,11 +102,10 @@ export function ContextSheet() {
     }
   }, [promptInput])
 
-  // 发送前原文预览：用和真正发请求同一套 buildPrompt，保证「看到的就是会发出去的」
   const builtPreview = useMemo(() => {
     if (!previewOpen || !promptInput) return null
     try {
-      return buildPrompt(promptInput)
+      return buildPromptPlan(promptInput)
     } catch {
       return null
     }
@@ -190,7 +191,18 @@ export function ContextSheet() {
           <div className="card">
             <div className="card-list">
               <div className="row row--between">
-                <span className="small">本次预计发送</span>
+                <label className="field-label" htmlFor="context-action">预览动作</label>
+                <select
+                  id="context-action"
+                  className="input context-action"
+                  value={action.id}
+                  onChange={(e) => setPreviewId(e.target.value)}
+                >
+                  {settings.actions.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+                </select>
+              </div>
+              <div className="row row--between">
+                <span className="small">{budget.kind === 'fim' ? 'FIM 补全' : '普通对话'} · 裁剪前估算</span>
                 <span className="badge">{over ? '超出预算' : `用掉 ${Math.round(budget.ratio * 100)}%`}</span>
               </div>
               <div className="token-total">
@@ -208,11 +220,17 @@ export function ContextSheet() {
               </div>
               <div className="row row--between small muted">
                 <span>上下文 {budget.segments.context.toLocaleString()}</span>
-                <span>目标段+系统 {budget.segments.target.toLocaleString()}</span>
+                <span>{budget.kind === 'fim' ? '目标段' : '目标段及指令'} {budget.segments.target.toLocaleString()}</span>
               </div>
+              {budget.kind === 'fim' && (
+                <div className="field-hint">仅发送连续的相邻正文和目标段，跳过备注、大纲和动作提示词。</div>
+              )}
+              {budget.kind === 'chat' && shouldUseFim(action, settings) && (
+                <div className="field-hint">缺少可用前文，本次将使用普通对话。</div>
+              )}
               {over && (
                 <div className="result-text--error">
-                  {`超出可用预算 ${Math.max(0, budget.used - budget.total).toLocaleString()} tokens，生成时会自动裁掉靠后的上下文。`}
+                  {`超出预算 ${(budget.used - budget.total).toLocaleString()} tokens，展开预览可查看裁剪结果。`}
                 </div>
               )}
               <details
@@ -220,7 +238,7 @@ export function ContextSheet() {
                 open={previewOpen}
                 onToggle={(e) => setPreviewOpen(e.currentTarget.open)}
               >
-                <summary className="small muted">预览本次将发送的提示词（按润色口径）</summary>
+                <summary className="small muted">预览本次将发送的提示词（{action.label}）</summary>
                 {builtPreview && (
                   <div className="prompt-preview-wrap">
                     <div className="row row--between">
@@ -252,28 +270,16 @@ export function ContextSheet() {
           <div className="card card--muted small">先点一个段落，才能估算这次要发多少内容。</div>
         )}
 
-        {isFimActive(settings) && (
-          <div className="card card--muted">
-            <div className="card-list">
-              <div className="small">
-                已启用 FIM 接口：勾了「支持 FIM 补全」且结果落点为「插入新段」的动作，会只发送紧邻的连续前文 + 后文，
-                不发送【任务】和备注（首段没有前文时仍回退普通对话接口）。
-              </div>
-              <div className="field-hint">预算条仍按普通对话口径估算；FIM 实际发送的内容更少。</div>
-            </div>
-          </div>
-        )}
-
         {/* 自动上下文的规则说明（不是空态才说，一直可见） */}
         <div className="card card--muted">
           <div className="card-list">
             <div className="small">
               相邻段落会自动加入：前 {settings.autoPrev} 段、后 {settings.autoNext} 段（设置里可改）。
-              切换段落时按新位置重新生成。
+              切换段落时按新位置重新生成。重复引用的段落只发送一次。
             </div>
             <div className="field-hint">
-              手动卡片点一下可临时停用（不发送），✕ 删掉，↑↓ 调整顺序；自动卡片点 ✕ 移除后，
-              可以用下面的「恢复自动上下文」加回来。这些配置会跟着文档保存。
+              普通对话按原文顺序合并连续的前后文，隔开的段落单列为参考资料。↑↓ 可调整备注或参考资料各自的顺序。
+              点手动卡片可临时停用，点 ✕ 移除。移除的自动卡片可通过「恢复自动上下文」加回来。
             </div>
             {autoExcluded.length > 0 && (
               <button type="button" className="btn btn--sm" onClick={resetAutoExcluded}>
@@ -376,6 +382,12 @@ export function ContextSheet() {
                         <span className="badge">≈ {estimateTokens(text).toLocaleString()} tok</span>
                         <span className="badge">{text.trim().length} 字</span>
                         {!card.enabled && <span className="badge">已停用</span>}
+                        {card.enabled && budget?.kind === 'fim' && (card.kind === 'note' || card.kind === 'outline') && (
+                          <span className="badge">FIM 不发送</span>
+                        )}
+                        {card.enabled && card.paragraphIds?.length === 1 && card.paragraphIds[0] === target?.id && (
+                          <span className="badge">已作为目标段</span>
+                        )}
                       </div>
                       <div className="row row--between">
                         <span className={card.enabled ? 'small muted' : 'small muted chip--off'}>
@@ -402,7 +414,7 @@ export function ContextSheet() {
                                 type="button"
                                 className="card-tool"
                                 aria-label={`「${card.label}」上移`}
-                                title="上移（影响发送顺序）"
+                                title="上移卡片"
                                 disabled={indexInUser <= 0}
                                 onClick={(e) => {
                                   e.stopPropagation()
@@ -415,7 +427,7 @@ export function ContextSheet() {
                                 type="button"
                                 className="card-tool"
                                 aria-label={`「${card.label}」下移`}
-                                title="下移（影响发送顺序）"
+                                title="下移卡片"
                                 disabled={indexInUser >= userCards.length - 1}
                                 onClick={(e) => {
                                   e.stopPropagation()
@@ -502,7 +514,7 @@ export function ContextSheet() {
             className="textarea"
             rows={3}
             value={note}
-            placeholder="背景设定、人物关系、语气要求……这些会随请求一起发给 AI"
+            placeholder="背景设定、人物关系、语气要求……普通对话可使用这些笔记"
             onChange={(e) => setNote(e.target.value)}
           />
           <input

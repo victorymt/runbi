@@ -6,7 +6,6 @@ import type {
   AiRun,
   AiSettings,
   ApplyMode,
-  ChatMessage,
   ContextCard,
   Doc,
   DocMeta,
@@ -38,10 +37,9 @@ import {
   newId,
   paragraphsFromText,
 } from './lib/paragraphs'
-import { buildFimPrompt, buildPrompt } from './lib/context'
+import { buildPromptPlan } from './lib/context'
 import { chatConfigError, fimConfigError, streamChat, streamFim } from './lib/ai'
 import { startProxyProbe } from './lib/ai-request'
-import { shouldUseFim } from './lib/fim'
 import {
   changeLevel,
   emptyOutline,
@@ -119,16 +117,6 @@ import {
   type FindMatch,
   type FindOptions,
 } from './lib/find'
-
-/** 自动上下文：向前取几段、向后取几段 */
-
-/**
- * 本次实际要发的 prompt。用可辨识联合而不是几个「先声明、再在两个分支里赋值」的变量：
- * 配置校验、mode、发送方式都从同一次判断推出，不会再出现「看起来走 FIM、实际发 chat」的错位。
- */
-type PromptPlan =
-  | { kind: 'fim'; prompt: string; suffix: string; promptTokens: number; promptPreview: string; trimmed: string[] }
-  | { kind: 'chat'; messages: ChatMessage[]; promptTokens: number; promptPreview: string; trimmed: string[] }
 
 interface AppState {
   // ---- data ----
@@ -1368,6 +1356,10 @@ export const useApp = create<AppState>((set, get) => ({
     if (!doc) return
     const kept = get().contextCards.filter((c) => c.source === 'user')
     const excluded = new Set(get().autoExcluded)
+    // 手动卡片已经表达了用户的选择，切到相邻段落后不能用自动卡重复发送或绕过停用。
+    for (const card of kept) {
+      for (const id of card.paragraphIds ?? []) excluded.add(id)
+    }
     // 自动上下文窗口是可配置的（设置 → 上下文窗口）；脏值/老数据回退到内置默认
     const settings = get().settings
     // 上界也要夹：updateSettings 不负责清洗，别的入口（导入设置等）写进越界值时
@@ -1972,31 +1964,7 @@ export const useApp = create<AppState>((set, get) => ({
       settings,
     }
 
-    // 用户显式提供了 FIM 端点时，声明了 useFim 的续写类动作改走 FIM：只发前文和后文。
-    // 空文档第一段没有前文，FIM 无从补起（prompt 为空），退回普通对话接口并告知用户。
-    const fimCandidate = shouldUseFim(meta, settings) ? buildFimPrompt(promptInput) : null
-    // plan 由同一次判断推出，后面校验/落点/发送都只看 plan.kind
-    let plan: PromptPlan
-    if (fimCandidate && fimCandidate.prompt.trim()) {
-      plan = {
-        kind: 'fim',
-        prompt: fimCandidate.prompt,
-        suffix: fimCandidate.suffix,
-        promptTokens: fimCandidate.promptTokens,
-        promptPreview: fimCandidate.promptPreview,
-        trimmed: fimCandidate.trimmed,
-      }
-    } else {
-      const built = buildPrompt(promptInput)
-      if (fimCandidate) built.trimmed.push('FIM 需要至少一段前文，当前没有可用前文，已改用普通对话接口')
-      plan = {
-        kind: 'chat',
-        messages: built.messages,
-        promptTokens: built.promptTokens,
-        promptPreview: built.promptPreview,
-        trimmed: built.trimmed,
-      }
-    }
+    const plan = buildPromptPlan(promptInput)
 
     // 按「这次实际走哪条接口」检查配置，而不是笼统地要求全部填齐：
     // 只配了 FIM 端点的用户点续写不该被空 baseURL 拦住；反过来，FIM 因没前文回退到对话时

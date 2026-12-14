@@ -258,6 +258,55 @@ describe('ContextSheet', () => {
     expect(state().contextCards).toHaveLength(0)
   })
 
+  it('卡片仍可逐段停用，预览随缺口在连续后文与参考资料之间切换', async () => {
+    const user = userEvent.setup()
+    const doc = makeCtxDoc()
+    openSheet(doc, [autoCardOf(doc, 2), userParaCardOf(doc, 1)])
+    render(<ContextSheet />)
+    await user.click(screen.getByText(/预览本次将发送的提示词/))
+    const preview = () => document.querySelector('.prompt-preview')?.textContent ?? ''
+    expect(preview()).toContain('【目标段落】\n第一段\n\n【后文】\n第二段\n\n第三段')
+    expect(preview()).not.toContain('后文 · 第 3 段')
+    await user.click(screen.getByRole('button', { name: /第 2 段，已启用/ }))
+    expect(preview()).not.toContain('第二段')
+    expect(preview()).not.toContain('【后文】')
+    expect(preview()).toContain('【参考资料】')
+    expect(preview()).toContain('第三段')
+    await user.click(screen.getByRole('button', { name: /第 2 段，已停用/ }))
+    expect(preview()).not.toContain('【参考资料】')
+    expect(preview()).toContain('【后文】\n第二段\n\n第三段')
+  })
+
+  it('切换预览动作时同步切换预算与正文，FIM 不发送备注，移除后文立即生效', async () => {
+    const user = userEvent.setup()
+    const doc = makeCtxDoc()
+    openSheet(doc, [autoCardOf(doc, 1), noteCard()])
+    useApp.setState({
+      settings: {
+        ...state().settings,
+        fim: { enabled: true, endpoint: 'https://model.test/completions', model: 'test' },
+      },
+    })
+    render(<ContextSheet />)
+    const selector = screen.getByRole('combobox', { name: '预览动作' })
+    await user.click(screen.getByText(/预览本次将发送的提示词/))
+    const preview = () => document.querySelector('.prompt-preview')?.textContent ?? ''
+    expect(preview()).toContain('主角是女性')
+    await user.selectOptions(selector, 'continue')
+    expect(screen.getByText(/FIM 补全 · 裁剪前估算/)).toBeTruthy()
+    expect(preview()).toContain('【FIM 后文】\n第二段')
+    expect(preview()).not.toContain('第三段')
+    expect(preview()).not.toContain('主角是女性')
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await user.click(screen.getByRole('button', { name: '删除「后文 · 第 2 段」' }))
+    expect(preview()).not.toContain('第二段')
+    await user.selectOptions(selector, 'rewrite')
+    expect(screen.getByText(/普通对话 · 裁剪前估算/)).toBeTruthy()
+    expect(preview()).toContain('改写【目标段落】')
+    expect(preview()).toContain('主角是女性')
+    expect(preview()).not.toContain('第二段')
+  })
+
   it('展开「预览本次将发送的提示词」后实时展示完整 prompt 与复制按钮', async () => {
     const user = userEvent.setup()
     const doc = makeCtxDoc()
@@ -267,7 +316,7 @@ describe('ContextSheet', () => {
     // 默认收起时不渲染预览内容
     expect(screen.queryByRole('button', { name: '复制提示词' })).toBeNull()
 
-    await user.click(screen.getByText('预览本次将发送的提示词（按润色口径）'))
+    await user.click(screen.getByText('预览本次将发送的提示词（润色）'))
     expect(screen.getByRole('button', { name: '复制提示词' })).toBeTruthy()
     const pre = document.querySelector('.prompt-preview')
     expect(pre?.textContent ?? '').toContain('主角叫林深，性格克制')

@@ -85,6 +85,21 @@ describe('上下文持久化', () => {
     ).toBe(true)
   })
 
+  it('切换目标后不会重复添加手动段落，也不能用自动卡绕过手动停用', async () => {
+    const doc = docWith(['第一段', '第二段', '第三段'])
+    await saveDoc(doc)
+    await state().openDoc(doc.id)
+    const id = doc.paragraphs[2].id
+    state().addParagraphsToContext([id])
+    state().rebuildAutoContext(1)
+    const matching = () => state().contextCards.filter((c) => c.paragraphIds?.includes(id))
+    expect(matching()).toHaveLength(1)
+    expect(matching()[0].source).toBe('user')
+    state().toggleContextCard(matching()[0].id)
+    state().rebuildAutoContext(1)
+    expect(matching().some((c) => c.enabled)).toBe(false)
+  })
+
   it('删除文档会一起删掉它的上下文配置', async () => {
     const doc = docWith(['A'])
     await saveDoc(doc)

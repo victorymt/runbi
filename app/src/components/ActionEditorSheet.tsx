@@ -231,7 +231,7 @@ export function ActionEditorSheet() {
                 aria-pressed={draft.useFollowing === true}
                 onClick={() => setDraft({ ...draft, useFollowing: !draft.useFollowing })}
               >
-                带上后续段落
+                衔接紧邻后文
               </button>
               <button
                 type="button"
@@ -245,10 +245,10 @@ export function ActionEditorSheet() {
               </button>
             </div>
             <div className="field-hint">
-              「允许空段落」给续写这类动作用；「带上后续段落」会把目标段之后 1–2 段作为【后文】一起发送，
-              便于衔接。「支持 FIM 补全」只对「插入新段」的动作生效：设置里启用 FIM 后，
-              这个动作会把紧邻的前文（仅限被已启用上下文卡片连续覆盖的段落）交给 FIM 接口，并在这两个开关都打开时
-              带上后文；本动作的提示词和备注类上下文不会发送。这些选项都会影响发给模型的内容。
+              普通对话会把已选的连续后文放在目标段之后。开启「衔接紧邻后文」会提醒模型注意衔接，
+              后文最多取 2 段、800 个字符，其余已选段落列为参考资料。
+              FIM 仅适用于「插入新段」，只发送连续前文和目标段，开启衔接时才发送紧邻后文。
+              FIM 不发送动作提示词、备注和大纲。
             </div>
           </div>
 

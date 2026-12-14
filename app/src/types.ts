@@ -120,7 +120,7 @@ export interface ActionMeta {
   defaultMode: ApplyMode
   /** 目标段落为空时是否仍允许执行（续写就是典型场景） */
   allowEmptyTarget?: boolean
-  /** 是否把目标段落之后的文字当作「后文」一起发送（续写/改写需要） */
+  /** 普通对话聚焦紧邻后文并提示衔接，FIM 据此决定是否发送后文 */
   useFollowing?: boolean
   /**
    * 开启 FIM 后，这个动作是否改走 FIM 补全接口。

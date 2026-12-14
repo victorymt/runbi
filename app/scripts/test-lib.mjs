@@ -64,6 +64,7 @@ import {
   budgetOf,
   buildFimPrompt,
   buildPrompt,
+  buildPromptPlan,
   estimateBudget,
 } from '../src/lib/context.ts'
 import {
@@ -426,7 +427,8 @@ test('context: 上下文卡和目标段落在 prompt 里', () => {
   includes(user, '第一段：前情提要。')
   includes(user, '保持口语化')
   includes(user, '第二段：目标段落，需要润色。')
-  includes(user, '前文 · 第 1 段')
+  includes(user, '【前文】\n第一段：前情提要。')
+  excludes(user, '前文 · 第 1 段')
   includes(user, '写作要求')
   includes(built.promptPreview, '【System】')
   includes(built.promptPreview, '【User】')
@@ -481,28 +483,53 @@ test('outline: 注入文本可选带上要点，不带正文', () => {
   excludes(outlineToContextText(nodes, 3, { includeNotes: false }).text, '交代场景')
 })
 
-test('context: 大纲单独成段，排在任务之后、上下文之前', () => {
+test('context: 所有普通对话按原文顺序合并前后文，保留自然分段和唯一的目标', () => {
+  const paragraphs = ['雨停了。', '他推开窗。', '“你听见了吗？”', '她把信折起来。', '“是火车。”', '两人望向站台。']
+    .map((text, i) => para(`p${i}`, text))
+  const contextCards = [
+    card({ id: 'later', paragraphIds: ['p5', 'p4', 'p3'] }),
+    card({ id: 'near', paragraphIds: ['p2'], source: 'user' }),
+    card({ id: 'early', paragraphIds: ['p0', 'p1', 'p2'] }),
+  ]
+  for (const actionId of ['polish', 'rewrite', 'expand', 'shorten', 'continue', 'custom']) {
+    const input = makePromptInput({ actionId, target: paragraphs[3], targetIndex: 0, paragraphs, contextCards })
+    const result = buildPromptPlan(input)
+    const user = result.messages[1].content
+    includes(user, '【前文】\n雨停了。\n\n他推开窗。\n\n“你听见了吗？”\n\n【目标段落】\n她把信折起来。\n\n【后文】')
+    ok(user.endsWith('\n“是火车。”\n\n两人望向站台。'))
+    for (const p of paragraphs) eq(countOccurrences(user, p.text), 1)
+    excludes(user, '[上下文')
+    excludes(user, '第 1 段')
+    excludes(user, '【参考资料】')
+    includes(result.promptPreview, user)
+    eq(estimateBudget(input).used, result.promptTokens)
+    eq(estimateBudget(input).segments.target, estimateBudget({ ...input, contextCards: [] }).used)
+  }
+})
+
+test('context: 缺口两侧的远处资料按卡片顺序单列，备注和大纲独立，重复引用只发一次', () => {
+  const paragraphs = ['远处甲', '停用甲', '附近甲', '正文目标', '附近乙', '未选乙', '远处乙'].map((t, i) => para(`p${i}`, t))
   const input = makePromptInput({
+    paragraphs, target: paragraphs[3], targetIndex: 3,
     contextCards: [
       card({ id: 'o1', kind: 'outline', label: '大纲', source: 'user' }),
-      card({ id: 'c2', kind: 'note', label: '写作要求', text: '保持口语化', source: 'user' }),
+      card({ id: 'b', label: '地点', paragraphIds: ['p6', 'p3', 'p4'], source: 'user' }),
+      card({ id: 'a', label: '人物', paragraphIds: ['p0', 'p2', 'p6'], source: 'user' }),
+      card({ id: 'off', enabled: false, paragraphIds: ['p1'] }),
+      card({ id: 'n', kind: 'note', label: '写作要求', text: '保持口语化', source: 'user' }),
     ],
     outlineNodes: [olNode('第一章 深夜', 1), olNode('豆浆摊', 2)],
   })
   const user = buildPrompt(input).messages[1].content
-  includes(user, '【大纲】')
-  includes(user, '保持口语化')
-  includes(user, '1 第一章 深夜')
-  includes(user, '  1.1 豆浆摊')
-  // 顺序：任务 → 大纲 → 上下文
-  const iTask = user.indexOf('【任务】')
-  const iOutline = user.indexOf('【大纲】')
-  const iContext = user.indexOf('【上下文】')
-  ok(iTask >= 0 && iTask < iOutline, '大纲必须在任务之后')
-  ok(iOutline < iContext, '大纲必须在上下文之前')
-  // 大纲不能混进上下文段里（否则会被当素材复述）
-  const contextBlock = user.slice(iContext, user.indexOf('【目标段落】'))
-  excludes(contextBlock, '第一章 深夜')
+  const order = ['【任务】', '【备注】', '保持口语化', '【大纲】', '1 第一章 深夜', '  1.1 豆浆摊', '【参考资料】',
+    '[地点]\n远处乙', '[人物]\n远处甲', '【前文】\n附近甲', '【目标段落】\n正文目标', '【后文】\n附近乙']
+  let last = -1
+  for (const section of order) {
+    const pos = user.indexOf(section)
+    ok(pos > last, `缺少区块或顺序错误：${section}`)
+    last = pos
+  }
+  for (const [i, p] of paragraphs.entries()) eq(countOccurrences(user, p.text), [1, 5].includes(i) ? 0 : 1)
 })
 
 test('context: 空大纲自动跳过，不发空的【大纲】段', () => {
@@ -516,9 +543,6 @@ test('context: 空大纲自动跳过，不发空的【大纲】段', () => {
 })
 
 test('context: 超预算时从最深层砍大纲，并说明省略了第几层', () => {
-  // 造一份三层大纲 + 需要砍两层才装得下的窗口（1000 窗口 / 400 预留 = 600 可用，
-  // 砍到第 1 层后约 474 token，留了 100+ 余量）。余量不能省：贴着 token 边界写，
-  // 系统提示词或段头文案一改就会误红，而失败原因和「删层优先」毫无关系。
   const many = []
   for (let i = 1; i <= 12; i++) {
     many.push(olNode(`第 ${i} 章 标题写得长一点占更多 token`, 1))
@@ -531,14 +555,15 @@ test('context: 超预算时从最深层砍大纲，并说明省略了第几层',
       card({ id: 'n1', kind: 'note', label: '写作要求', text: '保持口语化', source: 'user' }),
     ],
     outlineNodes: many,
-    settings: settings({ contextWindow: 1000, maxTokens: 400 }),
   })
+  // 用只含第一层时的实际用量给定预算，提示词精简后仍能验证逐层裁剪。
+  const top = estimateBudget({ ...input, outlineNodes: many.filter((n) => n.level === 1) })
+  input.settings = settings({ contextWindow: top.used + 100, maxTokens: 100 })
   const built = buildPrompt(input)
   const user = built.messages[1].content
   // 砍掉的是最深那层，不是随机丢条目
   includes(user, '第 1 章')
   ok(built.trimmed.some((t) => t.includes('第 3 层')), '应说明省略了第 3 层')
-  // 窗口太小（900 窗口 / 400 预留 = 500 可用），最终应该只剩第 1 层：
   // 第 3、2 层的条目必须从注入文本里消失，否则「按层裁剪」等于没做
   excludes(user, '同样很长很占地方')
   excludes(user, '节的标题也写长一些')
@@ -699,11 +724,12 @@ test('context: 禁用的上下文卡被忽略', () => {
     makePromptInput({
       contextCards: [
         card({ id: 'on', label: '启用的卡', paragraphIds: ['p0'], enabled: true }),
-        card({ id: 'off', label: '禁用的卡', paragraphIds: ['p0'], enabled: false }),
+        card({ id: 'off', label: '禁用的卡', paragraphIds: ['p2'], enabled: false }),
       ],
     }),
   )
-  includes(built.messages[1].content, '启用的卡')
+  includes(built.messages[1].content, '第一段：前情提要。')
+  excludes(built.messages[1].content, '后文独有句子XYZ')
   excludes(built.messages[1].content, '禁用的卡')
 })
 
@@ -722,16 +748,16 @@ test('context: 未超预算时不裁剪', () => {
     }),
   )
   eq(built.trimmed, [])
-  includes(built.messages[1].content, '卡A')
-  includes(built.messages[1].content, '卡B')
+  includes(built.messages[1].content, paragraphs[0].text)
+  includes(built.messages[1].content, paragraphs[2].text)
 })
 
-test('context: 超预算时先裁 auto 卡再裁 user 卡', () => {
+test('context: 超预算时优先省略自动参考资料，再省略手动参考资料', () => {
   const paragraphs = longParagraphs(9, '超')
   const cards = [
     card({ id: 'auto-1', label: '自动卡1', paragraphIds: ['p0'], source: 'auto' }),
     card({ id: 'auto-2', label: '自动卡2', paragraphIds: ['p1'], source: 'auto' }),
-    card({ id: 'auto-3', label: '自动卡3', paragraphIds: ['p3'], source: 'auto' }),
+    card({ id: 'auto-3', label: '自动卡3', paragraphIds: ['p2'], source: 'auto' }),
     card({ id: 'user-1', label: '用户卡1', paragraphIds: ['p7'], source: 'user' }),
     card({ id: 'user-2', label: '用户卡2', paragraphIds: ['p8'], source: 'user' }),
   ]
@@ -740,17 +766,18 @@ test('context: 超预算时先裁 auto 卡再裁 user 卡', () => {
     target: paragraphs[4],
     targetIndex: 4,
     contextCards: cards,
-    settings: settings({ contextWindow: 700, maxTokens: 100 }),
+    settings: settings({ contextWindow: 510, maxTokens: 100 }),
   })
   const built = buildPrompt(input)
   ok(built.trimmed.length > 0, '应当发生裁剪')
-  ok(built.promptTokens <= 600, `裁剪后不应超过可用预算 600，实际 ${built.promptTokens}`)
+  ok(built.promptTokens <= 410, `裁剪后不应超过可用预算 410，实际 ${built.promptTokens}`)
   // trimmed 要能让人看懂裁了什么
   for (const line of built.trimmed) ok(typeof line === 'string' && line.length > 0)
   // 顺序约束：只要有用户卡被裁，所有 auto 卡必须已经先被裁掉
   const autoTrimmed = built.trimmed.filter((t) => t.includes('自动加入的上下文')).length
   const userTrimmed = built.trimmed.filter((t) => t.includes('你添加的上下文')).length
-  if (userTrimmed > 0) eq(autoTrimmed, 3, 'user 卡被裁前应先裁掉全部 auto 卡')
+  ok(userTrimmed > 0)
+  eq(autoTrimmed, 3, 'user 卡被裁前应先裁掉全部 auto 卡')
   // 被裁掉的卡不能还留在 prompt 里
   for (const c of cards) {
     const marker = paragraphs.find((p) => c.paragraphIds.includes(p.id)).text
@@ -900,11 +927,136 @@ test('context: 自动卡按「离目标越远越先裁」的顺序裁剪', () =>
   if (idxNear >= 0) ok(idxFar < idxNear, '更远的卡必须排在更近的卡前面被裁')
 })
 
+test('context: 续写和改写只取已启用的后文，遇到缺口不把远处段落当作紧邻后文', () => {
+  const paragraphs = [para('a', '起点'), para('b', '未选择段落'), para('c', '较远资料')]
+  const input = makePromptInput({
+    paragraphs, target: paragraphs[0], targetIndex: 0, actionId: 'continue',
+    contextCards: [
+      card({ id: 'off', paragraphIds: ['b'], enabled: false }),
+      card({ id: 'far', label: '较远卡片', paragraphIds: ['c'] }),
+    ],
+  })
+  for (const actionId of ['continue', 'rewrite']) {
+    const chat = buildPrompt({ ...input, actionId })
+    excludes(chat.promptPreview, '未选择段落')
+    excludes(chat.promptPreview, '【后文】')
+    includes(chat.promptPreview, '较远资料')
+  }
+  const fim = buildFimPrompt(input)
+  eq(fim.suffix, '')
+  includes(fim.trimmed.join(''), '较远卡片')
+  excludes(fim.promptPreview, '较远资料')
+})
+
+test('context: 多段引用与目标、后文和其他卡片部分重合时只发一次，保留独有内容', () => {
+  const paragraphs = [para('a', '原始材料'), para('b', '主题句'), para('c', '接缝句'), para('d', '附录句')]
+  const input = makePromptInput({
+    actionId: 'continue', paragraphs,
+    contextCards: [
+      card({ id: 'first', paragraphIds: ['b', 'c', 'a', 'a'] }),
+      card({ id: 'other', paragraphIds: ['a', 'd'] }),
+    ],
+  })
+  const chat = buildPrompt(input)
+  for (const p of paragraphs) eq(countOccurrences(chat.messages[1].content, p.text), 1)
+  includes(chat.messages[1].content, '【后文】')
+  eq(estimateBudget(input).used, chat.promptTokens)
+})
+
+test('context: 单个相邻长段超预算时保留靠近目标的一端，完整保留目标段和手动备注', () => {
+  const paragraphs = [
+    para('a', '遥远开头' + '甲'.repeat(800) + '临近上文'),
+    para('b', '完整目标'),
+    para('c', '临近下文' + '乙'.repeat(800) + '遥远结尾'),
+  ]
+  for (const id of ['a', 'c']) {
+    const input = makePromptInput({
+      paragraphs, settings: settings({ contextWindow: 600, maxTokens: 100 }),
+      contextCards: [
+        card({ id: 'near', source: 'auto', paragraphIds: [id] }),
+        card({ id: 'manual', source: 'user', kind: 'note', text: '请用第一人称写作' }),
+      ],
+    })
+    const built = buildPrompt(input)
+    includes(built.promptPreview, id === 'a' ? '临近上文' : '临近下文')
+    excludes(built.promptPreview, '遥远')
+    includes(built.promptPreview, '完整目标')
+    includes(built.promptPreview, '请用第一人称写作')
+    includes(built.trimmed.join(''), '仅保留')
+    ok(built.promptTokens <= 500)
+    eq(estimateBudget(input).used > 500, true)
+  }
+})
+
+test('context: 前后文同时过长时共享剩余预算，保留完整目标、备注和两侧原文', () => {
+  const paragraphs = [
+    para('a', '甲'.repeat(330)), para('b', '乙'.repeat(330)), para('c', '丙'.repeat(326) + '前文结尾'),
+    para('t', '她把信折起来。'), para('d', '后文开头' + '丁'.repeat(756)),
+  ]
+  const contextCards = ['a', 'b', 'c', 'd'].map((id) => card({ id, paragraphIds: [id] }))
+  contextCards.push(card({ id: 'note', kind: 'note', source: 'user', label: '写作要求', text: '保留信件的悬念。' }))
+  for (const maxTokens of [200, 400]) {
+    const input = makePromptInput({
+      paragraphs, target: paragraphs[3], targetIndex: 3, actionId: 'rewrite', contextCards,
+      settings: settings({ contextWindow: 1000, maxTokens }),
+    })
+    const result = buildPromptPlan(input)
+    const user = result.messages[1].content
+    for (const text of ['她把信折起来。', '保留信件的悬念。', '丙'.repeat(100) + '前文结尾', '后文开头' + '丁'.repeat(100)]) {
+      includes(user, text)
+    }
+    excludes(user, '甲')
+    const limit = 1000 - maxTokens
+    ok(result.promptTokens <= limit && result.promptTokens >= limit - 5)
+    eq(result.promptTokens, estimateTokens(result.messages[0].content) + estimateTokens(user) + 8)
+    eq(result.trimmed.length, 2)
+    includes(result.trimmed.join(''), '前文')
+    includes(result.trimmed.join(''), '后文')
+  }
+})
+
+test('context: 只剩一级大纲仍超预算时优先保留备注和相邻正文', () => {
+  const result = buildPrompt(makePromptInput({
+    contextCards: [
+      card({ id: 'outline', kind: 'outline', source: 'user' }),
+      card({ id: 'n', kind: 'note', source: 'user', text: '保留悬念' }),
+      card({ id: 'a', paragraphIds: ['p0', 'p2'] }),
+    ],
+    outlineNodes: Array.from({ length: 10 }, () => olNode('过长'.repeat(30), 1)),
+    settings: settings({ contextWindow: 600, maxTokens: 100 }),
+  }))
+  includes(result.promptPreview, '保留悬念')
+  includes(result.promptPreview, '第一段：前情提要。')
+  includes(result.promptPreview, '第三段：后文独有句子XYZ。')
+  excludes(result.promptPreview, '【大纲】')
+  includes(result.trimmed.join(''), '大纲较长，已整体省略')
+  ok(result.promptTokens <= 500)
+})
+
+test('context: 续写时长后文保留开头，不挤掉手动笔记', () => {
+  const paragraphs = [para('t', '目标'), para('n', '开头衔接' + '后'.repeat(700) + '尾部资料')]
+  const built = buildPrompt(makePromptInput({
+    actionId: 'continue', paragraphs, target: paragraphs[0], targetIndex: 0,
+    contextCards: [
+      card({ id: 'after', paragraphIds: ['n'] }),
+      card({ id: 'note', kind: 'note', source: 'user', text: '必须使用过去时' }),
+    ],
+    settings: settings({ contextWindow: 650, maxTokens: 100 }),
+  }))
+  includes(built.promptPreview, '必须使用过去时')
+  includes(built.promptPreview, '开头衔接')
+  excludes(built.promptPreview, '尾部资料')
+  ok(built.promptTokens <= 550)
+})
+
 test('context: 后文截断后不超过 FOLLOW_MAX_CHARS（800 字符）', () => {
   const long = '后'.repeat(2000)
   const paragraphs = [para('p0', '目标段落。'), para('p1', long), para('p2', long)]
   const built = buildPrompt(
-    makePromptInput({ actionId: 'rewrite', paragraphs, target: paragraphs[0], targetIndex: 0 }),
+    makePromptInput({
+      actionId: 'rewrite', paragraphs, target: paragraphs[0], targetIndex: 0,
+      contextCards: [card({ paragraphIds: ['p1'] })],
+    }),
   )
   const raw = built.messages[1].content
   includes(raw, '【后文】', 'prompt 里应该带后文分段')
@@ -913,6 +1065,7 @@ test('context: 后文截断后不超过 FOLLOW_MAX_CHARS（800 字符）', () =>
   const len = Array.from(body).length
   ok(len > 0, '应当带上后文')
   ok(len <= 800, `后文不应超过 800 字符，实际 ${len}`)
+  includes(built.trimmed.join(''), '后文过长')
 })
 
 // ============================================================
@@ -1833,6 +1986,39 @@ test('context: estimateBudget 对 FIM 动作按 FIM 预留口径估算', () => {
   eq(chatBudget.total, MIN_USABLE_TOKENS)
 })
 
+test('fim: 预览和预算只计连续正文，首段为空时一同回退到对话', () => {
+  const base = fimPromptInput({ settings: fimSettings({ contextWindow: 8000, maxTokens: 7000 }) })
+  base.contextCards.push(card({ id: 'note', kind: 'note', text: '长备注'.repeat(1000) }))
+  const fim = buildPromptPlan(base)
+  const budget = estimateBudget(base)
+  eq(fim.kind, 'fim')
+  eq(budget.kind, fim.kind)
+  eq(budget.used, estimateTokens(fim.prompt) + estimateTokens(fim.suffix))
+  eq(budget.segments.context + budget.segments.target, budget.used)
+  excludes(fim.promptPreview, '长备注')
+  const first = para('blank', '')
+  const empty = { ...base, paragraphs: [first], target: first, targetIndex: 0, contextCards: [] }
+  const chat = buildPromptPlan(empty)
+  eq(chat.kind, 'chat')
+  eq(estimateBudget(empty).kind, 'chat')
+  eq(estimateBudget(empty).total, 1000)
+  eq(estimateBudget(empty).used, chat.promptTokens)
+  includes(chat.trimmed.join(''), '普通对话')
+})
+
+test('fim: 后文能放入窗口但会挤掉目标段时保留完整目标', () => {
+  const paragraphs = [para('t', '目标'.repeat(100)), para('next', '后文'.repeat(100))]
+  const input = fimPromptInput({
+    paragraphs, target: paragraphs[0], targetIndex: 0,
+    contextCards: [card({ paragraphIds: ['next'] })],
+    settings: settings({ contextWindow: 400, maxTokens: 100 }),
+  })
+  const built = buildFimPrompt(input)
+  eq(built.prompt, paragraphs[0].text)
+  eq(built.suffix, '')
+  includes(built.trimmed.join(''), '已省略「后文」')
+})
+
 test('fim: 前文 = 紧邻段落 + 目标段，后文进 suffix，不拼【任务】', () => {
   const built = buildFimPrompt(fimPromptInput())
   eq(built.prompt, '第二段正文，紧挨目标。\n\n目标段落，接着这里写。')
@@ -1903,6 +2089,7 @@ test(`fim: 后文取紧邻的 ${FOLLOW_MAX_PARAS} 段一起进 suffix`, () => {
       paragraphs,
       contextCards: [
         card({ id: 'c-p2', label: '前文 · 第 2 段', paragraphIds: ['p2'] }),
+        card({ id: 'c-p4', paragraphIds: ['p4'] }),
         card({ id: 'c-p5', label: '后面的段落', paragraphIds: ['p5'] }),
       ],
     }),
@@ -1926,6 +2113,7 @@ test('fim: 后文窗口（2 段）之外的段落只提示、不塞进 suffix', 
       paragraphs,
       contextCards: [
         card({ id: 'c-p2', label: '前文 · 第 2 段', paragraphIds: ['p2'] }),
+        card({ id: 'adjacent', paragraphIds: ['p4', 'p5'] }),
         card({ id: 'c-p6', label: '第 6 段', paragraphIds: ['p6'] }),
       ],
     }),
@@ -1981,8 +2169,8 @@ test('fim: 后文因预算被丢掉后，前文按完整预算重裁（不会只
       paragraphs,
       target,
       targetIndex: paragraphs.length - following.length - 1,
-      contextCards: cards,
-      // usable = 256；后文很长（> usable），第一轮前文只能分到 1 token
+      contextCards: [...cards, card({ id: 'after', paragraphIds: ['f1', 'f2'] })],
+      // usable = 256，后文大于可用预算，必须给前文腾出空间
       settings: settings({ contextWindow: 400, maxTokens: 2000 }),
     }),
   )
@@ -2009,6 +2197,7 @@ test('fim: 窗口内但被 800 字上限挤掉的段落，要按「已省略」�
       paragraphs,
       contextCards: [
         card({ id: 'c-p2', label: '前文 · 第 2 段', paragraphIds: ['p2'] }),
+        card({ id: 'c-p4', paragraphIds: ['p4'] }),
         card({ id: 'c-p5', label: '第 5 段', paragraphIds: ['p5'] }),
       ],
     }),
@@ -2031,7 +2220,10 @@ test('fim: 后文挤爆预算、丢掉后前文恢复全长时，不应误报「
       paragraphs,
       target: paragraphs[1],
       targetIndex: 1,
-      contextCards: [card({ id: 'c-p1', label: '前文 · 第 1 段', paragraphIds: ['p1'] })],
+      contextCards: [
+        card({ id: 'c-p1', label: '前文 · 第 1 段', paragraphIds: ['p1'] }),
+        card({ id: 'c-p3', paragraphIds: ['p3'] }),
+      ],
       settings: settings({ contextWindow: 400, maxTokens: 2000 }),
     }),
   )
