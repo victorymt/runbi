@@ -24,6 +24,13 @@ const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  */
 const MUTATIONS = [
   {
+    name: '已配置接口的首次生成也显示中转探测状态',
+    file: 'src/components/ResultCard.tsx',
+    search: "{proxyHint || '正在生成…'}",
+    replace: "{'正在生成…'}",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ResultCard.test.tsx'] },
+  },
+  {
     name: '慢中转不能阻塞首屏',
     file: 'src/store.ts',
     search: 'set({ ready: true, checkingProxy: check })',

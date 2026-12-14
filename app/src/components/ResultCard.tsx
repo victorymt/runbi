@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import { useApp } from '../store'
+import { useProxyHint } from './useProxyHint'
 import { actionMeta } from '../lib/actions'
 import { copyText } from '../lib/clipboard'
 import { diffStats, diffText } from '../lib/diff'
@@ -28,6 +29,7 @@ function revealCard(el: HTMLElement | null) {
 
 export function ResultCard(): JSX.Element | null {
   const run = useApp((s) => s.run)
+  const proxyHint = useProxyHint()
   const setRunMode = useApp((s) => s.setRunMode)
   const acceptRun = useApp((s) => s.acceptRun)
   const discardRun = useApp((s) => s.discardRun)
@@ -155,7 +157,7 @@ export function ResultCard(): JSX.Element | null {
     )
   } else {
     let textContent: string | JSX.Element | null = run.text
-    if (!textContent && streaming) textContent = <span className="muted">正在生成…</span>
+    if (!textContent && streaming) textContent = <span className="muted">{proxyHint || '正在生成…'}</span>
     bodyContent = (
       <div className="result-text">
         {textContent}

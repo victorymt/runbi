@@ -3,10 +3,11 @@
 // 重点：动作被删除/改名后，标题不能露出内部 id，也不能随改名跳变。
 // ============================================================
 
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { ResultCard } from '../components/ResultCard'
+import { useApp } from '../store'
 import { DEFAULT_SETTINGS } from '../lib/storage'
 import type { ActionMeta, AiRun } from '../types'
 import { makeDoc, makeRun, seedState } from './helpers'
@@ -73,6 +74,20 @@ describe('ResultCard', () => {
     render(<ResultCard />)
     expect(screen.getByText('公文化中…')).toBeTruthy()
     expect(screen.getByRole('button', { name: /停止/ })).toBeTruthy()
+  })
+
+  it('首次生成等待中转时提示探测进度，探测结束后再提示生成', () => {
+    seedRun([], { status: 'streaming', text: '' })
+    const settings = { ...DEFAULT_SETTINGS, useProxy: undefined, baseUrl: 'https://model.test', model: 'm', apiKey: 'test' }
+    useApp.setState({ checkingProxy: true, settings })
+    render(<ResultCard />)
+    expect(screen.getByText(/正在检测本站中转/)).toBeTruthy()
+    expect(screen.queryByText('正在生成…')).toBeNull()
+    expect(screen.getByRole('button', { name: /停止/ })).toBeTruthy()
+
+    act(() => { useApp.setState({ checkingProxy: false }) })
+    expect(screen.queryByText(/正在检测本站中转/)).toBeNull()
+    expect(screen.getByText('正在生成…')).toBeTruthy()
   })
 
   it('替换模式下可切换「对比修订」视图并显示字数变化，切到插入新段后隐藏', async () => {

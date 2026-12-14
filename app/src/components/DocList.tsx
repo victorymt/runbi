@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useApp } from '../store'
+import { useProxyHint } from './useProxyHint'
 import type { DocMeta } from '../types'
 
 /** 文档数达到该阈值才显示搜索框：只有一两篇时不需要多占一行 */
@@ -25,9 +26,8 @@ export function DocList() {
   const docMetas = useApp((s) => s.docMetas)
   const openIds = useApp((s) => s.tabIds)
   const settings = useApp((s) => s.settings)
-  const checkingProxy = useApp((s) => s.checkingProxy && s.settings.useProxy === undefined)
-  let connectionHint = settings.useProxy ? '本站会中转 AI 请求，可在设置中关闭。' : '浏览器会直连你填写的接口。'
-  if (checkingProxy) connectionHint = '正在检测本站中转，检测完成后再发送 AI 请求。'
+  const proxyHint = useProxyHint()
+  const connectionHint = settings.useProxy ? '本站会中转 AI 请求，可在设置中关闭。' : '浏览器会直连你填写的接口。'
   const openDoc = useApp((s) => s.openDoc)
   const createDoc = useApp((s) => s.createDoc)
   const deleteDoc = useApp((s) => s.deleteDoc)
@@ -97,7 +97,7 @@ export function DocList() {
             <div className="note-block">
               <p className="kicker">接口未配置</p>
               <p className="note-block-text">
-                填上接口地址、API Key 和模型名，才能用润色、续写、改写。{connectionHint}
+                填上接口地址、API Key 和模型名，才能用润色、续写、改写。{proxyHint || connectionHint}
               </p>
               <button type="button" className="btn btn--sm btn--primary" onClick={() => openSheet('settings')}>
                 去配置
