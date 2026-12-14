@@ -24,6 +24,76 @@ const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  */
 const MUTATIONS = [
   {
+    name: '无 AbortSignal.timeout 时仍探测中转',
+    file: 'src/lib/ai-request.ts',
+    search: 'signal: controller.signal,',
+    replace: 'signal: AbortSignal.timeout(800),',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/SettingsSheet.test.tsx'] },
+  },
+  {
+    name: '成功探测在标签页内复用',
+    file: 'src/lib/ai-request.ts',
+    search: 'if (ready) cacheProxyReady(true)',
+    replace: '',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/SettingsSheet.test.tsx'] },
+  },
+  {
+    name: '错误响应流清理失败保留原始提示',
+    file: 'src/lib/ai-request.ts',
+    search: 'void res.body?.cancel().catch(() => {})',
+    replace: 'await res.body?.cancel()',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '大纲请求保留中转网络故障提示',
+    file: 'src/lib/chat-once.ts',
+    search: 'if (settings.useProxy) return { ok: false, error: proxyError(e) }',
+    replace: '',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '中转拒绝过大的声明长度',
+    file: 'scripts/ai-proxy.mjs',
+    search: "if (Number(req.headers['content-length']) > MAX_BODY_BYTES) return tooLarge()",
+    replace: '',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '分块上传累计字节数也有限制',
+    file: 'scripts/ai-proxy.mjs',
+    search: 'if (size > MAX_BODY_BYTES) return tooLarge()',
+    replace: '',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '解析结果不是有效 IP 时按拒绝处理',
+    file: 'scripts/ai-proxy.mjs',
+    search: 'if (!ipaddr.isValid(address)) return false',
+    replace: '',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '中转空闲超时可按环境设置',
+    file: 'scripts/ai-proxy.mjs',
+    search: 'Number(env.RUNBI_PROXY_IDLE_MS ?? 180_000)',
+    replace: '180_000',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '大纲提取温度必须传到模型',
+    file: 'src/lib/chat-once.ts',
+    search: '      temperature,',
+    replace: '',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '异常响应不能绕开中转',
+    file: 'src/lib/ai-request.ts',
+    search: 'const res = await fetch(AI_PROXY_PATH, {\n    ...init,',
+    replace: 'const res = await fetch(url, {\n    ...init,',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
     name: '开启中转后聊天、FIM 与大纲都走同源路径',
     file: 'src/lib/ai-request.ts',
     search: 'if (!settings.useProxy) return fetch(url, init)',
@@ -33,15 +103,15 @@ const MUTATIONS = [
   {
     name: '中转缺失时不能把静态首页误判为连接成功',
     file: 'src/lib/ai-request.ts',
-    search: "if (status === 'upstream') return res",
-    replace: "if (!status || status === 'upstream') return res",
+    search: "if (status === PROXY_STATUS.upstream) return res",
+    replace: "if (!status || status === PROXY_STATUS.upstream) return res",
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
     name: '公网 HTTPS 端点免配置',
     file: 'scripts/ai-proxy.mjs',
-    search: 'if (!allowed.has(url.href)) {',
-    replace: "if (!allowed.has(url.href)) return finish(403, 'denied')\n      {",
+    search: "if (url.protocol !== 'https:') return finish(403, PROXY_STATUS.denied)",
+    replace: 'return finish(403, PROXY_STATUS.denied)',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -61,8 +131,8 @@ const MUTATIONS = [
   {
     name: '纯静态站点的成功响应不能识别成中转',
     file: 'src/lib/ai-request.ts',
-    search: "return res.ok && res.headers.get('X-Runbi-Proxy') === 'ready'",
-    replace: 'return res.ok',
+    search: 'const ready = res.ok && res.headers.get(PROXY_HEADER) === PROXY_STATUS.ready',
+    replace: 'const ready = res.ok',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {

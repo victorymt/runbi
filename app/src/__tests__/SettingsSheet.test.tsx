@@ -31,7 +31,9 @@ describe('SettingsSheet · FIM', () => {
 
   it('新安装和旧版设置自动使用本站中转，保留手动直连的选择', async () => {
     const probe = vi.fn(async () => new Response(null, { status: 204, headers: { 'X-Runbi-Proxy': 'ready' } }))
+    sessionStorage.clear()
     vi.stubGlobal('fetch', probe)
+    vi.stubGlobal('AbortSignal', { timeout: undefined })
     try {
       await set('runbi:settings', undefined)
       expect((await loadSettings()).useProxy).toBe(true)
@@ -42,8 +44,9 @@ describe('SettingsSheet · FIM', () => {
       expect(probe).toHaveBeenCalledWith('/api/ai-proxy', expect.objectContaining({ method: 'HEAD', credentials: 'omit' }))
       await set('runbi:settings', { ...settings, useProxy: false })
       expect((await loadSettings()).useProxy).toBe(false)
-      expect(probe).toHaveBeenCalledTimes(2)
+      expect(probe).toHaveBeenCalledTimes(1)
     } finally {
+      sessionStorage.clear()
       vi.unstubAllGlobals()
     }
   })

@@ -7,10 +7,10 @@ export default defineConfig(({ mode }) => {
   const proxy: Plugin = {
     name: 'runbi-ai-proxy',
     configureServer(server) {
-      server.middlewares.use(createAiProxy(env.RUNBI_PROXY_ENDPOINTS))
+      server.middlewares.use(createAiProxy(env))
     },
     configurePreviewServer(server) {
-      server.middlewares.use(createAiProxy(env.RUNBI_PROXY_ENDPOINTS))
+      server.middlewares.use(createAiProxy(env))
     },
   }
   return {

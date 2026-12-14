@@ -41,7 +41,8 @@ import {
 } from '../src/lib/find.ts'
 import { DEFAULT_SETTINGS, sanitizeSettings } from '../src/lib/storage.ts'
 import { requestChatOnce } from '../src/lib/chat-once.ts'
-import { createAiProxy } from './ai-proxy.mjs'
+import { Readable } from 'node:stream'
+import { createAiProxy, MAX_BODY_BYTES } from './ai-proxy.mjs'
 import { hasAiProxy } from '../src/lib/ai-request.ts'
 import { classifyHttpError } from '../src/lib/ai.ts'
 import {
@@ -1029,7 +1030,8 @@ test('ai: 中转覆盖聊天、FIM、连接测试及大纲，保留查询串和�
     eq((await testFimConnection(config)).ok, true)
     eq((await runStream({ settings: config, signal })).deltas, ['写'])
     eq((await runFim({ settings: config, signal })).deltas, ['补'])
-    const once = await requestChatOnce({ settings: config, messages: [], label: '提取', timeoutMs: 1000 })
+    const once = await requestChatOnce({ settings: config, messages: [], temperature: 0.2, label: '提取', timeoutMs: 1000 })
+    eq(JSON.parse(calls[4].init.body).temperature, 0.2)
     eq(once.content, '通过')
     eq(calls.map(({ init }) => init.headers['X-Runbi-Endpoint']), [chat, fim, chat, fim, chat])
     ok(calls[2].init.signal === signal && calls[3].init.signal === signal)
@@ -1058,8 +1060,28 @@ test('ai: 中转缺失或拒绝时不误报成功、不回退直连，上游 401
     includes((await testConnection(config)).error.message, '中转不可用')
     includes((await runFim({ settings: config })).errors[0].message, 'RUNBI_PROXY_ENDPOINTS')
     eq((await testFimConnection(config)).error.kind, 'auth')
-    eq(calls.length, 3)
+    eq(calls.map(({ url }) => url), Array(3).fill('/api/ai-proxy'))
   } finally {
+    restoreFetch()
+  }
+})
+
+test('ai: 清理失败也保留中转错误，网络中断时大纲与聊天提示一致', async () => {
+  const config = settings({ useProxy: true })
+  const once = () => requestChatOnce({ settings: config, messages: [], temperature: 0.2, label: '提取', timeoutMs: 1000 })
+  const response = new Response('failed', { status: 403, headers: { 'X-Runbi-Proxy': 'denied' } })
+  const reader = response.body.getReader()
+  try {
+    stubFetch(() => response)
+    includes((await once()).error.message, 'RUNBI_PROXY_ENDPOINTS')
+    stubFetch(() => { throw new TypeError('offline') })
+    eq((await once()).error.message, (await testConnection(config)).error.message)
+    for (const [status, message] of [['timeout', '超时'], ['too-large', '缩短上下文']]) {
+      stubFetch(() => new Response(null, { headers: { 'X-Runbi-Proxy': status } }))
+      includes((await once()).error.message, message)
+    }
+  } finally {
+    reader.releaseLock()
     restoreFetch()
   }
 })
@@ -1086,28 +1108,36 @@ test('ai: 公网 HTTPS 自定义端点免配置，连接复用已验证的解析
   const publicIP = { address: '8.8.8.8', family: 4 }
   const resolve = async (host) => {
     if (host === 'unavailable.test') throw new Error('offline')
+    if (host === 'invalid.test') return [{ address: 'invalid', family: 4 }]
     if (host === 'mixed.test') return [publicIP, { address: '10.0.0.2', family: 4 }]
     if (host === 'local.test') return [{ address: '192.168.1.1', family: 4 }]
     if (host === '127.0.0.1') return [{ address: host, family: 4 }]
     if (host.includes(':')) return [{ address: host, family: 6 }]
     return [publicIP]
   }
-  const proxy = createAiProxy(custom, (url, options) => calls.push({ url: url.href, options }), resolve)
-  async function send(endpoint, origin = 'https://editor.test', method = 'POST') {
+  const env = { RUNBI_PROXY_ENDPOINTS: custom, RUNBI_PROXY_IDLE_MS: '40700' }
+  const proxy = createAiProxy(env, (url, options) => calls.push({ url: url.href, options }), resolve)
+  async function send(endpoint, origin = 'https://editor.test', method = 'POST', chunks = [Buffer.from('{}')], headers = {}) {
     let status
-    await proxy({
+    const req = Object.assign(Readable.from(chunks), {
       method, url: '/api/ai-proxy',
       headers: {
         origin, host: 'editor.test', cookie: 'site=value', 'content-type': 'application/json',
-        authorization: 'Bearer test', 'x-runbi-endpoint': endpoint,
+        authorization: 'Bearer test', 'x-runbi-endpoint': endpoint, ...headers,
       },
-    }, { setHeader() {}, writeHead(code) { status = code }, end() {} })
+    })
+    await proxy(req, { setHeader() {}, writeHead(code) { status = code }, end() {} })
     return status
   }
   eq(await send(undefined, undefined, 'HEAD'), 204)
   eq(await send(custom, 'https://different.test'), 403)
   eq(await send(custom, undefined, 'GET'), 405)
-  eq(await send(custom + '2'), 403)
+  // 仅查询串不同也不能沿用内网例外。
+  eq(await send('http://127.0.0.1:5301/v1/chat/completions?api-version=12'), 403)
+  eq(await send(custom, undefined, 'POST', [], { 'content-length': String(MAX_BODY_BYTES + 1) }), 413)
+  const half = Buffer.alloc(MAX_BODY_BYTES / 2)
+  eq(await send(custom, undefined, 'POST', [half, half, Buffer.from('!')]), 413)
+  eq(await send('https://invalid.test/completions'), 403)
   eq(await send('https://unavailable.test/completions'), 502)
   eq(await send('https://example.test/not-a-completion'), 400)
   eq(await send('https://user@example.test/completions'), 400)
@@ -1119,7 +1149,8 @@ test('ai: 公网 HTTPS 自定义端点免配置，连接复用已验证的解析
   for (const endpoint of endpoints) await send(endpoint)
   eq(calls.map(({ url }) => url), endpoints)
   for (const { options } of calls) {
-    eq(options.headers, { Authorization: 'Bearer test', 'Content-Type': 'application/json' })
+    eq(options.timeout, 40700)
+    eq(options.headers, { Authorization: 'Bearer test', 'Content-Type': 'application/json', 'Content-Length': '2' })
   }
   const { lookup } = calls[1].options
   let addresses

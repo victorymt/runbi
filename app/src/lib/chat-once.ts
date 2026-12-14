@@ -113,8 +113,7 @@ export async function requestChatOnce(opts: ChatOnceOptions): Promise<ChatOnceRe
       }
       return { ok: false, error: { kind: 'aborted', message: `${label}被取消了。` } }
     }
-    const error = proxyError(e)
-    if (error) return { ok: false, error }
+    if (settings.useProxy) return { ok: false, error: proxyError(e) }
     const raw = e instanceof Error ? e.message : String(e)
     return {
       ok: false,

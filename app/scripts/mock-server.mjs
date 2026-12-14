@@ -18,7 +18,9 @@ if (process.env.MOCK_CONTEXT_LIMIT && !CONTEXT_LIMIT) {
   console.warn(`[mock] MOCK_CONTEXT_LIMIT=${process.env.MOCK_CONTEXT_LIMIT} 不是正数，上下文超长模拟已关闭`)
 }
 
-const CORS = process.env.MOCK_NO_CORS === '1' ? {} : {
+const noCors = process.env.MOCK_NO_CORS === '1'
+if (noCors) console.warn('[mock] MOCK_NO_CORS=1，已关闭 CORS 响应头，浏览器跨域直连将失败')
+const CORS = noCors ? {} : {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization,content-type',
   'Access-Control-Allow-Methods': 'POST,OPTIONS',

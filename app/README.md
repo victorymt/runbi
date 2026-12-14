@@ -27,7 +27,7 @@ npm run dev          # → http://localhost:5199
 
 **个人自用时，直接在设置里填写公网 HTTPS 接口的 baseURL、Key 和模型名，点「测试连接」即可。** `npm run dev` 和 `npm run preview` 都内置同源中转，切换公网 HTTPS 端点无需修改 `.env.local` 或重启服务。
 
-新安装或从未保存过中转选项时，应用会发一次不带 Key 和正文的 `HEAD /api/ai-proxy`。检测到服务就默认开启「通过本站中转」，纯静态托管默认直连。已保存的选择会保留。如果之前关闭过中转，遇到 CORS 报错时可在接口地址下方重新勾选。开关同时控制聊天、流式生成、FIM 和大纲请求。请求失败时不会自动重发，避免重复计费。
+新安装或从未保存过中转选项时，应用会发一次不带 Key 和正文的 `HEAD /api/ai-proxy`，最多等待 800 毫秒。同一标签页刷新时复用成功的探测结果。检测到服务就默认开启「通过本站中转」，纯静态托管默认直连。已保存的选择会保留。如果之前关闭过中转，遇到 CORS 报错时可在接口地址下方重新勾选。开关同时控制聊天、流式生成、FIM 和大纲请求。请求失败时不会自动重发，避免重复计费。
 
 **只在可信站点使用中转。** 服务器会收到 API Key 和发给模型的内容。内置中转不保存这些数据。手机通过局域网 HTTP 打开编辑器时，发往中转的内容是明文的，使用真实 Key 请通过 HTTPS 或本机回环地址访问。恢复备份时保留本机的中转选择。
 
@@ -41,6 +41,8 @@ RUNBI_PROXY_ENDPOINTS="http://127.0.0.1:5301/v1/chat/completions http://127.0.0.
 
 设置页的 baseURL 仍填 `http://127.0.0.1:5301/v1`。例外配置按完整地址匹配，包括路径和查询串。`127.0.0.1` 指运行中转的机器。请只添加可信的模型接口，勿在地址中写入 Key。用 `MOCK_NO_CORS=1 node scripts/mock-server.mjs` 可以复现直连失败，再开启中转验证。
 
+中转单次请求体上限为 16 MiB（含 JSON 编码），超出时请减少上下文。模型接口连续 180 秒没有传输数据时，中转会关闭连接。长时间推理的模型可在 `app/.env.local` 中把 `RUNBI_PROXY_IDLE_MS` 调大，例如 `RUNBI_PROXY_IDLE_MS=300000`，然后重启中转。已经开始流式输出时，浏览器会提示连接中断，具体超时原因见服务端日志。
+
 #### 部署到静态站点
 
 `npm run build` 生成的 `dist/` 支持直连。要启用中转，在服务器上保留 `app/` 的 `scripts/`、`src/`、`package.json` 和 `package-lock.json`，用 Node 24 在 `app/` 下执行 `npm ci --omit=dev` 和 `npm run proxy`。它读取同一份 `.env.local`，默认监听 `127.0.0.1:5302`，端口可通过 `PORT` 修改。让站点把同源的 `HEAD /api/ai-proxy` 和 `POST /api/ai-proxy` 转发到该进程，保留原始 Host 和 Origin，关闭响应缓冲。使用 Nginx 时，可把下面的配置放进站点的 `server` 块。
@@ -50,7 +52,8 @@ location = /api/ai-proxy {
     proxy_pass http://127.0.0.1:5302;
     proxy_set_header Host $http_host;
     proxy_buffering off;
-    proxy_read_timeout 180s;
+    client_max_body_size 16m;
+    proxy_read_timeout 200s;
 }
 ```
 

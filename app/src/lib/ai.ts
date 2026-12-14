@@ -116,9 +116,7 @@ function testTimeoutError(e: unknown): AiErrorInfo {
 }
 
 function networkError(e: unknown, settings: AiSettings): AiErrorInfo {
-  if (settings.useProxy) {
-    return proxyError(e) ?? { kind: 'network', message: '与本站中转的连接失败，请检查网络和中转服务。' }
-  }
+  if (settings.useProxy) return proxyError(e)
   const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e)
   return {
     kind: 'cors',
