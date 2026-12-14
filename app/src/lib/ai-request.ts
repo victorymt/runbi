@@ -9,6 +9,7 @@ export const PROXY_STATUS = {
 
 // 只在本标签内复用成功的探测，临时断网不能让用户永久落在直连模式。
 const PROXY_CACHE_KEY = 'runbi:proxy-ready'
+const PROXY_PROBE_TIMEOUT_MS = 1500
 function cacheProxyReady(ready: boolean): void {
   try {
     if (ready) sessionStorage.setItem(PROXY_CACHE_KEY, '1')
@@ -27,7 +28,7 @@ export async function hasAiProxy(): Promise<boolean> {
   }
   // 部分旧浏览器支持 AbortController 但没有 AbortSignal.timeout。
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 800)
+  const timer = setTimeout(() => controller.abort(), PROXY_PROBE_TIMEOUT_MS)
   try {
     const res = await fetch(AI_PROXY_PATH, {
       method: 'HEAD',
@@ -50,8 +51,13 @@ export async function hasAiProxy(): Promise<boolean> {
 class ProxyError extends Error {}
 
 export function proxyError(e: unknown): AiErrorInfo {
-  if (!(e instanceof ProxyError)) return { kind: 'network', message: '与本站中转的连接失败，请检查网络和中转服务。' }
-  return { kind: 'proxy', message: e.message }
+  if (e instanceof ProxyError) return { kind: 'proxy', message: e.message }
+  const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e)
+  return {
+    kind: 'network',
+    message: '与本站中转的连接失败，请检查网络和中转服务。',
+    detail: detail.replace(/Bearer\s+\S+/gi, 'Bearer ***').slice(0, 400),
+  }
 }
 
 /** 仅按设置选择一次路径。直连报错时厂商可能已收到请求，自动重发会重复计费。 */

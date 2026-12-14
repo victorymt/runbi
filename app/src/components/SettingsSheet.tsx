@@ -279,7 +279,7 @@ export function SettingsSheet() {
               type="checkbox"
               aria-describedby="st-proxy-hint"
               disabled={testing || fimTesting}
-              checked={settings.useProxy}
+              checked={settings.useProxy === true}
               onChange={(e) => {
                 updateSettings({ useProxy: e.target.checked })
                 setResult(null)

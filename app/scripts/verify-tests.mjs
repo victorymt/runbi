@@ -24,10 +24,38 @@ const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  */
 const MUTATIONS = [
   {
+    name: '首次探测等待慢网响应',
+    file: 'src/lib/ai-request.ts',
+    search: 'const PROXY_PROBE_TIMEOUT_MS = 1500',
+    replace: 'const PROXY_PROBE_TIMEOUT_MS = 800',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/SettingsSheet.test.tsx'] },
+  },
+  {
+    name: '探测失败不持久化为手动直连',
+    file: 'src/lib/storage.ts',
+    search: 'settings.useProxy = (await hasAiProxy()) || undefined',
+    replace: 'settings.useProxy = await hasAiProxy()',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/SettingsSheet.test.tsx'] },
+  },
+  {
+    name: '空白中转超时配置回退到默认值',
+    file: 'scripts/ai-proxy.mjs',
+    search: 'env.RUNBI_PROXY_IDLE_MS?.trim() || 180_000',
+    replace: 'env.RUNBI_PROXY_IDLE_MS ?? 180_000',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '保留中转网络错误详情并隐藏令牌',
+    file: 'src/lib/ai-request.ts',
+    search: "detail: detail.replace(/Bearer\\s+\\S+/gi, 'Bearer ***').slice(0, 400),",
+    replace: 'detail,',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
     name: '无 AbortSignal.timeout 时仍探测中转',
     file: 'src/lib/ai-request.ts',
     search: 'signal: controller.signal,',
-    replace: 'signal: AbortSignal.timeout(800),',
+    replace: 'signal: AbortSignal.timeout(PROXY_PROBE_TIMEOUT_MS),',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/SettingsSheet.test.tsx'] },
   },
   {
@@ -75,7 +103,7 @@ const MUTATIONS = [
   {
     name: '中转空闲超时可按环境设置',
     file: 'scripts/ai-proxy.mjs',
-    search: 'Number(env.RUNBI_PROXY_IDLE_MS ?? 180_000)',
+    search: 'Number(env.RUNBI_PROXY_IDLE_MS?.trim() || 180_000)',
     replace: '180_000',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
@@ -124,8 +152,8 @@ const MUTATIONS = [
   {
     name: '站点有中转时默认启用，保留手动直连',
     file: 'src/lib/storage.ts',
-    search: 'if (raw?.useProxy === undefined) settings.useProxy = await hasAiProxy()',
-    replace: 'settings.useProxy = await hasAiProxy()',
+    search: 'if (raw?.useProxy === undefined) settings.useProxy = (await hasAiProxy()) || undefined',
+    replace: 'settings.useProxy = (await hasAiProxy()) || undefined',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/SettingsSheet.test.tsx'] },
   },
   {

@@ -163,8 +163,8 @@ export interface StoredContext {
 export interface AiSettings {
   /** OpenAI 兼容 baseURL，例如 https://api.deepseek.com/v1 */
   baseUrl: string
-  /** 是否由当前站点转发 AI 请求，首次加载时根据站点能力选择 */
-  useProxy: boolean
+  /** true 经本站中转，false 手动直连。未探测到中转时保持未设置，本次直连，下次再探测。 */
+  useProxy?: boolean
   apiKey: string
   model: string
   temperature: number

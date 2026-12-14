@@ -5,6 +5,7 @@
 // 运行：npm run test:lib  （= node scripts/test-lib.mjs）
 // ============================================================
 
+import { throws } from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -1070,12 +1071,15 @@ test('ai: 清理失败也保留中转错误，网络中断时大纲与聊天提�
   const config = settings({ useProxy: true })
   const once = () => requestChatOnce({ settings: config, messages: [], temperature: 0.2, label: '提取', timeoutMs: 1000 })
   const response = new Response('failed', { status: 403, headers: { 'X-Runbi-Proxy': 'denied' } })
+  // 持有 reader 锁，让 cancel() 拒绝，确认清理失败不会掩盖中转的拒绝原因。
   const reader = response.body.getReader()
   try {
     stubFetch(() => response)
     includes((await once()).error.message, 'RUNBI_PROXY_ENDPOINTS')
-    stubFetch(() => { throw new TypeError('offline') })
-    eq((await once()).error.message, (await testConnection(config)).error.message)
+    stubFetch(() => { throw new TypeError('offline Bearer test-token') })
+    const error = (await once()).error
+    eq(error.detail, 'TypeError: offline Bearer ***')
+    eq(error, (await testConnection(config)).error)
     for (const [status, message] of [['timeout', '超时'], ['too-large', '缩短上下文']]) {
       stubFetch(() => new Response(null, { headers: { 'X-Runbi-Proxy': status } }))
       includes((await once()).error.message, message)
@@ -1099,6 +1103,15 @@ test('ai: 探测中转不带用户信息，静态托管的首页及网络错误�
     eq(await hasAiProxy(), false)
   } finally {
     restoreFetch()
+  }
+})
+
+test('ai: 中转空闲超时允许空白配置，仍拒绝无效数值', () => {
+  for (const value of ['', '  ', ' 1000 ']) {
+    eq(typeof createAiProxy({ RUNBI_PROXY_IDLE_MS: value }), 'function')
+  }
+  for (const value of ['0', '-1', '1.5', 'no', '2147483648']) {
+    throws(() => createAiProxy({ RUNBI_PROXY_IDLE_MS: value }), /RUNBI_PROXY_IDLE_MS/)
   }
 })
 

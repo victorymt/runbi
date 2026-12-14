@@ -8,7 +8,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { set } from 'idb-keyval'
-import { loadSettings } from '../lib/storage'
+import { loadSettings, saveSettings } from '../lib/storage'
+import { hasAiProxy } from '../lib/ai-request'
 import { SettingsSheet } from '../components/SettingsSheet'
 import { testFimConnection } from '../lib/ai'
 import { useApp } from '../store'
@@ -45,6 +46,45 @@ describe('SettingsSheet · FIM', () => {
       await set('runbi:settings', { ...settings, useProxy: false })
       expect((await loadSettings()).useProxy).toBe(false)
       expect(probe).toHaveBeenCalledTimes(1)
+    } finally {
+      sessionStorage.clear()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('中转探测为慢网保留 1.5 秒，超过预算时结束等待', async () => {
+    sessionStorage.clear()
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', (_url: string, { signal }: RequestInit) => new Promise<Response>((_, reject) => {
+      signal?.addEventListener('abort', () => reject(new Error('timeout')))
+    }))
+    try {
+      const completed = vi.fn()
+      const pending = hasAiProxy().then(completed)
+      await vi.advanceTimersByTimeAsync(1499)
+      expect(completed).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(completed).toHaveBeenCalledWith(false)
+      await pending
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('探测失败后编辑模型名不会永久关闭中转', async () => {
+    sessionStorage.clear()
+    const probe = vi.fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(new Response(null, { status: 204, headers: { 'X-Runbi-Proxy': 'ready' } }))
+    vi.stubGlobal('fetch', probe)
+    try {
+      await set('runbi:settings', undefined)
+      const settings = await loadSettings()
+      expect(settings.useProxy).toBeUndefined()
+      await saveSettings({ ...settings, model: 'test-model' })
+      expect(await loadSettings()).toMatchObject({ model: 'test-model', useProxy: true })
+      expect(probe).toHaveBeenCalledTimes(2)
     } finally {
       sessionStorage.clear()
       vi.unstubAllGlobals()

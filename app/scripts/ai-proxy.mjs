@@ -37,7 +37,7 @@ async function publicLookup(url, resolve) {
 
 export function createAiProxy(env = {}, forward = forwardRequest, resolve = lookup) {
   const extraEndpoints = env.RUNBI_PROXY_ENDPOINTS ?? ''
-  const timeout = Number(env.RUNBI_PROXY_IDLE_MS ?? 180_000)
+  const timeout = Number(env.RUNBI_PROXY_IDLE_MS?.trim() || 180_000)
   if (!Number.isInteger(timeout) || timeout < 1 || timeout > 2147483647) {
     throw new Error('RUNBI_PROXY_IDLE_MS 需要 1 至 2147483647 之间的整数毫秒数')
   }

@@ -117,8 +117,8 @@ export async function loadSettings(): Promise<AiSettings> {
   try {
     const raw = await get<Partial<AiSettings>>(K_SETTINGS)
     const settings = sanitizeSettings(raw)
-    // 新安装和旧版设置跟随站点能力。用户选过直连时，刷新不能擅自改回中转。
-    if (raw?.useProxy === undefined) settings.useProxy = await hasAiProxy()
+    // 整份设置会在编辑模型名时一起保存，探测失败不能写成用户手动选择了直连。
+    if (raw?.useProxy === undefined) settings.useProxy = (await hasAiProxy()) || undefined
     return settings
   } catch {
     return defaultSettings()
