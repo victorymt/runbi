@@ -616,7 +616,7 @@ export function Editor(): JSX.Element {
                   inContext={ctxIds.has(p.id)}
                   outlineMark={outlineMarks.get(p.id)}
                   located={
-                    locatedRange !== null && i + 1 >= locatedRange.from && i + 1 <= locatedRange.to
+                    locatedRange !== null && (locatedRange.ids?.has(p.id) ?? (i + 1 >= locatedRange.from && i + 1 <= locatedRange.to))
                   }
                   inSection={sectionIds.has(p.id)}
                   findMatchCount={findOpen ? matchCountByPara.get(p.id) : undefined}

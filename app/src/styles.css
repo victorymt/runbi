@@ -879,6 +879,22 @@ body:has(.app--bar-collapsed) {
   color: var(--muted);
 }
 
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+  gap: 8px;
+  padding-top: 10px;
+}
+
+.badge.delivery {
+  color: var(--ink);
+  letter-spacing: 0;
+}
+
+.delivery:is([data-kind="head"], [data-kind="tail"], [data-kind="reduced"], [data-kind="omitted"]) {
+  border-color: currentColor;
+}
+
 /* ---------------- token 预算条 ---------------- */
 
 /* 预算主数字是元数据，不是文档标题：用 mono，别继承列表标题字号 */
@@ -2070,6 +2086,138 @@ body:has(.app--bar-collapsed) {
   margin-top: 6px;
 }
 
+.outline-collapse {
+  position: relative;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--ink-soft);
+  font: 500 10px/1.5 var(--font);
+  cursor: pointer;
+}
+
+.outline-collapse::after {
+  content: '';
+  position: absolute;
+  inset: -7px -5px;
+}
+
+.outline-coverage > p:not(.kicker),
+.outline-preview-list {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.outline-coverage {
+  display: grid;
+  gap: 4px;
+}
+
+.outline-extract {
+  flex: 1;
+}
+
+.outline-browse-actions .btn {
+  padding: 0 8px;
+}
+
+.outline-browse-actions .btn[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: transparent;
+}
+
+.outline-preview-list {
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.outline-preview-list li {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+
+.outline-preview-list strong {
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.outline-row[aria-current='location'] {
+  background: var(--accent-soft);
+}
+
+.outline-row {
+  position: relative;
+  scroll-margin-block: 12px;
+}
+
+.outline-note-details > summary {
+  width: fit-content;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.outline-actions {
+  flex: none;
+}
+
+.outline-actions > summary {
+  display: grid;
+  min-width: 32px;
+  min-height: 32px;
+  place-items: center;
+  list-style: none;
+  cursor: pointer;
+}
+
+.outline-actions > summary::-webkit-details-marker {
+  display: none;
+}
+
+.outline-list:not(.outline-list--compact) .outline-actions > summary {
+  display: none;
+}
+
+.outline-row:has(.outline-actions[open]) {
+  flex-wrap: wrap;
+}
+
+.outline-actions[open] {
+  flex-basis: 100%;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.outline-actions[open] > summary {
+  position: absolute;
+  right: 4px;
+  top: 12px;
+  color: var(--accent);
+}
+
+.outline-list--compact .outline-row:has(.outline-actions[open]) .outline-main {
+  padding-inline-end: 42px;
+}
+
+.outline-tools > button {
+  min-width: 40px;
+  min-height: 40px;
+}
+
+.outline-list--compact .outline-row {
+  padding-block: 9px;
+}
+
+.outline-list--compact .outline-note-details:not([open]) {
+  float: right;
+  margin-top: 2px;
+}
+
 .outline-count {
   font: 500 10px/1.5 var(--mono);
   letter-spacing: 0.04em;
@@ -2390,6 +2538,11 @@ body:has(.app--bar-collapsed) {
 }
 
 /* 二级条目更小更淡：同一行里靠字号区分层级，比缩进省地方 */
+.outline-chip-number {
+  margin-right: 0.4em;
+  font-family: var(--mono);
+}
+
 .outline-chip[data-level='2'] {
   font-size: 11px;
   color: var(--muted);

@@ -23,6 +23,7 @@ import {
   TEMPERATURE_MIN,
 } from './limits.ts'
 import { EMPTY_FIM, normalizeFim } from './fim.ts'
+import { normalizeSmartWindow } from './smart-window.ts'
 
 const K_SETTINGS = 'runbi:settings'
 const K_OPEN_TABS = 'runbi:open-tabs'
@@ -42,6 +43,7 @@ export const DEFAULT_SETTINGS: AiSettings = {
   contextWindow: CONTEXT_WINDOW_DEFAULT,
   autoPrev: AUTO_PREV_DEFAULT,
   autoNext: AUTO_NEXT_DEFAULT,
+  smartWindow: normalizeSmartWindow(undefined),
   systemPrompt: '',
   fim: EMPTY_FIM,
   actions: DEFAULT_ACTIONS,
@@ -105,6 +107,7 @@ export function sanitizeSettings(raw: unknown): AiSettings {
     // 自动上下文窗口允许 0（=不自动带），但不能是负数/小数；上限防止把整篇文档塞进预算
     autoPrev: pickRange(r.autoPrev, d.autoPrev, AUTO_PREV_MIN, AUTO_PREV_MAX),
     autoNext: pickRange(r.autoNext, d.autoNext, AUTO_NEXT_MIN, AUTO_NEXT_MAX),
+    smartWindow: normalizeSmartWindow(r.smartWindow),
     systemPrompt: typeof r.systemPrompt === 'string' ? r.systemPrompt : d.systemPrompt,
     // actions / fim 有各自的清洗函数（老版本没有这些字段时回退默认）
     actions: normalizeActions(r.actions),

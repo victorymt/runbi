@@ -1,5 +1,5 @@
 // ============================================================
-// 从正文提取结构化大纲（调一次非流式 chat 请求，解析 JSON）。
+// 从正文分批提取结构化大纲，每批返回完整 JSON。
 //
 // 为什么非流式：大纲是一棵小树，需要一次性拿到完整 JSON 才能校验结构。
 // 流式反而要自己做"半截 JSON"的容错，收益为零。
@@ -18,7 +18,7 @@ import { normalizeOutlineNodes, OUTLINE_MAX_NODES } from './outline.ts'
 
 /** 提取请求的超时：大纲请求比普通生成短，超时给 60s 足够 */
 export const OUTLINE_TIMEOUT_MS = 60_000
-/** 一次最多喂给模型多少字符的正文：超出时按段落截断，并在结果里如实告知 */
+/** 每批正文的字符上限，余下段落另起一批 */
 export const OUTLINE_INPUT_MAX_CHARS = 24_000
 /** 算不出窗口时的 token 兜底（约等于 24k 字中文） */
 export const OUTLINE_INPUT_MAX_TOKENS_FALLBACK = 21_600
@@ -29,15 +29,17 @@ export interface ExtractOutlineOptions {
   signal?: AbortSignal
   /** 超时时间，默认 OUTLINE_TIMEOUT_MS；测试里压小以便驱动超时分支 */
   timeoutMs?: number
+  onProgress?: (progress: { batch: number; total: number }) => void
 }
 
 export interface ExtractOutlineResult {
   ok: boolean
   nodes?: OutlineNode[]
-  /** 被截断时说明覆盖范围，UI 必须展示（禁止静默只取前一半） */
+  /** 是否有单段正文只能发送开头 */
   truncated?: boolean
-  /** 实际覆盖的段落数 / 总段落数 */
+  /** 实际送入模型的非空段落数 / 本次范围内的非空段落数 */
   covered?: { used: number; total: number }
+  clippedParagraphIds?: string[]
   error?: AiErrorInfo
 }
 
@@ -87,7 +89,9 @@ const PARA_WRAPPER_TOKENS = 10
  * 系统提示词 + 消息包装的固定开销，从可用预算里先扣掉。
  * 由提示词本身估算而不是写死数字：提示词加几条规则就会变长，写死的话预算会静默多算给正文。
  */
-export const OUTLINE_RESERVE_TOKENS = estimateTokens(buildOutlineMessages([])[0].content ?? '') + MESSAGE_OVERHEAD_TOKENS * 2
+export const OUTLINE_RESERVE_TOKENS = buildOutlineMessages([]).reduce(
+  (total, message) => total + estimateTokens(message.content) + MESSAGE_OVERHEAD_TOKENS, 0,
+)
 
 /**
  * 这次提取最多能送多少 token 正文：按设置里的上下文窗口折算，扣掉系统提示词与输出预留。
@@ -95,8 +99,9 @@ export const OUTLINE_RESERVE_TOKENS = estimateTokens(buildOutlineMessages([])[0]
  * 而用户看到的是「模型名不对」，跟真实原因完全对不上。
  */
 export function outlineTokenBudget(settings: AiSettings, reserveTokens?: number): number {
-  const { usable } = budgetOf(settings, effectiveMaxTokens(settings.maxTokens))
-  return Math.max(128, usable - (reserveTokens ?? OUTLINE_RESERVE_TOKENS))
+  const output = effectiveMaxTokens(settings.maxTokens)
+  const { total } = budgetOf(settings, output)
+  return Math.max(0, total - output - (reserveTokens ?? OUTLINE_RESERVE_TOKENS))
 }
 
 /**
@@ -109,14 +114,17 @@ export function fitParagraphs(
   paragraphs: Paragraph[],
   /** 可用 token 预算；缺省按默认窗口算，测试可直接注入小预算 */
   budgetTokens: number = OUTLINE_INPUT_MAX_TOKENS_FALLBACK,
+  start = 0,
 ): { used: Paragraph[]; truncated: boolean } {
   let totalChars = 0
   let totalTokens = 0
   let truncated = false
   const used: Paragraph[] = []
-  for (const p of paragraphs) {
+  for (let i = start; i < paragraphs.length; i++) {
+    const p = paragraphs[i]
     let text = p.text ?? ''
-    let chars = Array.from(text)
+    // 只取足够容纳上限个码点的 UTF-16 单元，避免对超长粘贴内容分配整段数组。
+    let chars = Array.from(text.slice(0, OUTLINE_PARA_MAX_CHARS * 2 + 1))
     // 单段超长：截断这一段（保留开头，结构信息通常在前面）
     if (chars.length > OUTLINE_PARA_MAX_CHARS) {
       text = chars.slice(0, OUTLINE_PARA_MAX_CHARS).join('') + '…'
@@ -127,11 +135,16 @@ export function fitParagraphs(
     const tokens = estimateTokens(text) + PARA_WRAPPER_TOKENS
     if (totalChars + cost > OUTLINE_INPUT_MAX_CHARS || totalTokens + tokens > budgetTokens) {
       truncated = true
-      // 一段都放不下（窗口配得极小）时仍带上第一段：空提示词只会换来空大纲，
-      // 「只覆盖第 1 段」至少给出一个能用的结果，UI 会如实说明覆盖范围
+      // 单段也可能超出小模型窗口，按 token 估算找能容纳省略号的最长前缀。
       if (!used.length) {
-        const head = Array.from(text).slice(0, Math.max(200, budgetTokens)).join('')
-        used.push({ ...p, text: `${head}…` })
+        let low = 0
+        let high = chars.length
+        while (low < high) {
+          const mid = Math.ceil((low + high) / 2)
+          if (estimateTokens(`${chars.slice(0, mid).join('')}…`) + PARA_WRAPPER_TOKENS <= budgetTokens) low = mid
+          else high = mid - 1
+        }
+        used.push({ ...p, text: `${chars.slice(0, low).join('')}…` })
       }
       break
     }
@@ -189,22 +202,11 @@ export function nodesFromModelJson(parsed: unknown, usedParagraphs: Paragraph[])
 /**
  * 从正文提取大纲。永不 throw，失败通过 result.error 返回。
  */
-export async function extractOutline(opts: ExtractOutlineOptions): Promise<ExtractOutlineResult> {
-  const { settings, paragraphs } = opts
-  if (!paragraphs.length || paragraphs.every((p) => !(p.text ?? '').trim())) {
-    return { ok: false, error: { kind: 'unknown', message: '正文还是空的，先写几段再提取。' } }
-  }
-  // 接口没配齐就别白跑截断与提示词拼装（24k 字），直接给同一句引导
-  if (!isAiConfigured(settings)) {
-    return { ok: false, error: { kind: 'unknown', message: '还没有配置 AI 接口，先去设置里填地址和 Key。' } }
-  }
-  const { used, truncated } = fitParagraphs(paragraphs, outlineTokenBudget(settings))
-  const covered = { used: used.length, total: paragraphs.length }
-  const messages = buildOutlineMessages(used)
-
+async function extractBatch(opts: ExtractOutlineOptions, paragraphs: Paragraph[]): Promise<ExtractOutlineResult> {
+  const { settings } = opts
   const res = await requestChatOnce({
     settings,
-    messages,
+    messages: buildOutlineMessages(paragraphs),
     temperature: 0.2,
     timeoutMs: opts.timeoutMs ?? OUTLINE_TIMEOUT_MS,
     label: '提取',
@@ -215,20 +217,74 @@ export async function extractOutline(opts: ExtractOutlineOptions): Promise<Extra
       '模型的输出被截断了（还没输出完就到了长度上限）。把设置里的「max_tokens」调大，或把文章分成几段分别提取大纲。',
     signal: opts.signal,
   })
-  if (!res.ok) return { ok: false, error: res.error, covered, truncated }
+  if (!res.ok) return { ok: false, error: res.error }
   const content = res.content ?? ''
   const parsed = parseModelJson(content)
   if (!parsed) {
     return {
       ok: false,
       error: { kind: 'parse', message: '模型没有返回可解析的大纲，重试一次或换一个模型。', detail: content.slice(0, 400) },
-      covered,
-      truncated,
     }
   }
-  const nodes = nodesFromModelJson(parsed, used)
+  const raw = Array.isArray(parsed) ? parsed : (parsed as { nodes?: unknown }).nodes
+  if (Array.isArray(raw) && raw.length > OUTLINE_MAX_NODES) return tooManyNodes()
+  const nodes = nodesFromModelJson(parsed, paragraphs)
   if (!nodes.length) {
-    return { ok: false, error: { kind: 'parse', message: '没能从这段正文里识别出结构，可以先手动加几条。' }, covered, truncated }
+    return { ok: false, error: { kind: 'parse', message: '没能从这段正文里识别出结构，可以先手动加几条。' } }
   }
-  return { ok: true, nodes, covered, truncated }
+  return { ok: true, nodes }
+}
+
+function tooManyNodes(): ExtractOutlineResult {
+  return { ok: false, error: { kind: 'context', message: `提取结果超过 ${OUTLINE_MAX_NODES} 个条目，可以分章提取。` } }
+}
+
+export async function extractOutline(opts: ExtractOutlineOptions): Promise<ExtractOutlineResult> {
+  const { settings, signal } = opts
+  const paragraphs = opts.paragraphs.filter((p) => p.text.trim())
+  if (!paragraphs.length) {
+    return { ok: false, error: { kind: 'unknown', message: '正文还是空的，先写几段再提取。' } }
+  }
+  if (!isAiConfigured(settings)) {
+    return { ok: false, error: { kind: 'unknown', message: '还没有配置 AI 接口，先去设置里填地址和 Key。' } }
+  }
+  const batches: Paragraph[][] = []
+  const clippedParagraphIds: string[] = []
+  const budget = outlineTokenBudget(settings)
+  if (budget < 128) {
+    return { ok: false, error: { kind: 'context', message: '提取大纲的上下文不足，请调小 max_tokens 或增大上下文窗口。' } }
+  }
+  for (let start = 0; start < paragraphs.length;) {
+    // 每个成功的批次至少有一个条目，超过上限的任务不应再产生请求费用。
+    if (batches.length >= OUTLINE_MAX_NODES) return tooManyNodes()
+    const { used } = fitParagraphs(paragraphs, budget, start)
+    used.forEach((p, i) => {
+      if (p !== paragraphs[start + i]) clippedParagraphIds.push(p.id)
+    })
+    batches.push(used)
+    start += used.length
+  }
+
+  const nodes: OutlineNode[] = []
+  for (const [index, batch] of batches.entries()) {
+    if (signal?.aborted) return { ok: false, error: { kind: 'aborted', message: '提取被取消了。' } }
+    opts.onProgress?.({ batch: index + 1, total: batches.length })
+    const result = await extractBatch(opts, batch)
+    if (!result.ok || !result.nodes) {
+      const error = result.error
+      if (error && batches.length > 1 && error.kind !== 'aborted') {
+        return { ok: false, error: { ...error, message: `第 ${index + 1}/${batches.length} 批提取失败。${error.message}` } }
+      }
+      return result
+    }
+    nodes.push(...result.nodes)
+    if (nodes.length + batches.length - index - 1 > OUTLINE_MAX_NODES) return tooManyNodes()
+  }
+  return {
+    ok: true,
+    nodes,
+    covered: { used: paragraphs.length, total: paragraphs.length },
+    truncated: clippedParagraphIds.length > 0,
+    clippedParagraphIds,
+  }
 }

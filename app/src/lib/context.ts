@@ -16,7 +16,7 @@ import type {
   Paragraph,
 } from '../types'
 import { CUSTOM_ACTION, actionMeta } from './actions.ts'
-import { defaultLabelOf } from './context-cards.ts'
+import { defaultLabelOf, NOTE_CATEGORIES, noteCategory } from './context-cards.ts'
 import { fimReserveOf, shouldUseFim } from './fim.ts'
 import {
   CONTEXT_WINDOW_DEFAULT,
@@ -49,6 +49,8 @@ export interface BuildPromptInput {
 }
 
 export interface BuiltPrompt {
+  delivery: Map<ID, Delivery>
+  targetDelivery: Delivery
   messages: ChatMessage[]
   promptPreview: string
   promptTokens: number
@@ -106,9 +108,19 @@ interface PreparedCard {
   card: ContextCard
   label: string
   content: string
+  ids: ID[]
 }
 
-interface Prepared {
+export type Delivery =
+  | { kind: 'disabled' | 'omitted' | 'merged' | 'full' | 'reduced' | 'target' | 'duplicate' }
+  | { kind: 'head' | 'tail'; chars: number }
+
+interface Neighbors {
+  beforeIds: ID[]
+  afterIds: ID[]
+}
+
+interface Prepared extends Neighbors {
   outline: string
   targetText: string
   notes: PreparedCard[]
@@ -129,7 +141,7 @@ function resolveTargetIndex(input: BuildPromptInput): number {
 }
 
 /** 把一张上下文卡解析成可读文本 */
-function cardText(card: ContextCard, byId: Map<ID, string>, included: Set<ID>): string {
+function cardText(card: ContextCard, byId: Map<ID, string>, included: Set<ID>, used: ID[]): string {
   if (card.kind === 'note') return (card.text ?? '').trim()
   const ids = card.paragraphIds ?? []
   if (!ids.length) return (card.text ?? '').trim()
@@ -139,10 +151,29 @@ function cardText(card: ContextCard, byId: Map<ID, string>, included: Set<ID>): 
     const t = byId.get(id)
     if (!t?.trim()) continue
     included.add(id)
+    used.push(id)
     parts.push(t.trim())
   }
   // 老数据的一张卡可以引用多处正文，不能把它们当成相邻段落。
   return parts.join('\n\n[…]\n\n')
+}
+
+// 自动摘录也可能落入不连续的参考资料，必须在区分前后文与资料之前统一截取。
+function windowInput(input: BuildPromptInput): BuildPromptInput {
+  const limits = new Map<ID, number>()
+  for (const card of input.contextCards ?? []) {
+    const id = card.paragraphIds?.[0]
+    if (id && card.enabled && card.source === 'auto' && card.excerptChars) limits.set(id, card.excerptChars)
+  }
+  if (!limits.size) return input
+  const target = resolveTargetIndex(input)
+  const paragraphs = input.paragraphs.map((p, i) => {
+    const limit = limits.get(p.id)
+    if (!limit || i === target) return p
+    const chars = Array.from(p.text.trim())
+    return { ...p, text: (i < target ? chars.slice(-limit) : chars.slice(0, limit)).join('').trim() }
+  })
+  return { ...input, paragraphs }
 }
 
 function truncateChars(text: string, max: number): string {
@@ -171,10 +202,11 @@ function preparePrevious(paragraphs: Paragraph[], targetIndex: number, covered: 
 // 普通对话原来就会发送选中的后文。未开启衔接选项时只调整位置，不额外截断。
 function prepareFollowing(input: BuildPromptInput, targetIndex: number, selected: ReadonlySet<ID>, mode: 'chat' | 'fim') {
   const paragraphs = input.paragraphs ?? []
-  const limited = metaOf(input).useFollowing === true
+  const follow = metaOf(input).useFollowing === true
+  const limited = follow && !input.settings.smartWindow?.enabled
   let end = paragraphs.length
   if (limited) end = Math.min(end, targetIndex + 1 + FOLLOW_MAX_PARAS)
-  else if (mode === 'fim') end = targetIndex + 1
+  else if (!follow && mode === 'fim') end = targetIndex + 1
   const followTexts: string[] = []
   const usedFollowingIds: ID[] = []
   let followingClipped = false
@@ -232,17 +264,21 @@ function prepare(input: BuildPromptInput): Prepared {
       outline = outlineToContextText(input.outlineNodes ?? []).text
       continue
     }
-    const content = cardText(card, byId, included)
+    const ids: ID[] = []
+    const content = cardText(card, byId, included, ids)
     if (!content) continue
     const label = (card.label ?? '').trim() || defaultLabelOf(card.kind)
     const group = card.kind === 'note' ? notes : references
-    group.push({ card, label, content })
+    group.push({ card, label, content, ids })
   }
 
   return {
+    beforeIds: [...previous.usedIds],
+    afterIds: following.followingIds,
     outline,
     targetText,
-    notes,
+    // 稳定分组，组内保留手动排序。反向裁剪时写作要求最后移除。
+    notes: Object.keys(NOTE_CATEGORIES).flatMap((key) => notes.filter((n) => noteCategory(n.card.category) === key)),
     references,
     previousText: previous.texts.join('\n\n'),
     followingText: following.followingText,
@@ -266,7 +302,15 @@ function cardBlocks(cards: PreparedCard[]): string {
 function buildUser(input: BuildPromptInput, prepared: Prepared): string {
   const { notes, outline, references, previousText, followingText } = prepared
   const parts = [`【任务】\n${taskCopy(input).instruction}`]
-  if (notes.length) parts.push(`【备注】\n${cardBlocks(notes)}`)
+  if (notes.length) {
+    const groups = Object.entries(NOTE_CATEGORIES).flatMap(([key, name]) => {
+      const entries = notes.filter((n) => noteCategory(n.card.category) === key)
+      if (!entries.length) return []
+      const hint = key === 'requirement' ? '（改写时请遵守）' : ''
+      return [`【${name}】${hint}\n${cardBlocks(entries)}`]
+    })
+    parts.push(`【备注】\n${groups.join('\n\n')}`)
+  }
   if (outline) parts.push(`【大纲】（用于把握全文结构，不要复述）\n${outline}`)
   if (references.length) parts.push(`【参考资料】（仅供参考，不要直接复述）\n${cardBlocks(references)}`)
   if (previousText) parts.push(`【前文】\n${previousText}`)
@@ -354,7 +398,9 @@ function fitNeighbors(previousText: string, followingText: string, available: nu
 export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
   const system = buildSystem(input)
   const { usable } = budgetOf(input.settings)
-  const prepared = prepare(input)
+  const windowed = windowInput(input)
+  const prepared = prepare(windowed)
+  const fullOutline = prepared.outline
   const { previousText, followingText } = prepared
   const trimmed: string[] = []
   const cost = (content: Prepared) => promptTokensOf(system, buildUser(input, content))
@@ -444,6 +490,10 @@ export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
     trimmed.push('目标段落本身较长或指令过长，可能仍然超出模型上下文窗口，建议先精简内容')
   }
   return {
+    ...deliveryOf(input, windowed, prepared, {
+      prefix: previousText, suffix: followingText, sentPrefix: prepared.previousText, sentSuffix: prepared.followingText,
+      chat: prepared, fullOutline,
+    }),
     messages: messagesOf(system, user),
     promptPreview: previewOf(system, user),
     promptTokens: tokens,
@@ -464,19 +514,20 @@ export function estimateBudget(input: BuildPromptInput): {
 } {
   const fim = shouldUseFim(metaOf(input), input.settings)
   if (fim) {
-    const fimPrepared = prepareFim(input)
+    const windowed = windowInput(input)
+    const fimPrepared = prepareFim(windowed)
     const { prefix, suffix } = fimPrepared
     const { usable: total } = budgetOf(input.settings, fimReserveOf(input.settings))
     const used = estimateTokens(prefix) + estimateTokens(suffix)
     // 极小窗口可能连最后一个字符都放不下。按裁剪后的前文判定接口，预算条仍展示裁剪前的需求。
-    const prompt = used > total ? fitFim(input, fimPrepared).prompt : prefix
+    const prompt = used > total ? fitFim(input, windowed, fimPrepared).prompt : prefix
     if (prompt.trim()) {
       const target = estimateTokens(input.target.text.trim())
       return { kind: 'fim', used, total, ratio: used / total, segments: { context: used - target, target } }
     }
   }
   const system = buildSystem(input)
-  const prepared = prepare(input)
+  const prepared = prepare(windowInput(input))
   const user = buildUser(input, prepared)
   const used = promptTokensOf(system, user)
   const { usable: total } = budgetOf(input.settings)
@@ -496,6 +547,8 @@ export function estimateBudget(input: BuildPromptInput): {
 
 /** FIM 请求没有 system/user 消息包装，token 估算里不加消息开销 */
 export interface BuiltFimPrompt {
+  delivery: Map<ID, Delivery>
+  targetDelivery: Delivery
   /** 前文：紧挨续写点的连续正文（目标段落之前的段落 + 目标段落本身），可能为空 */
   prompt: string
   /** 后文：续写点之后已有的文字，可能为空（文档末尾续写） */
@@ -527,7 +580,7 @@ function prepareFim(input: BuildPromptInput) {
   for (const card of input.contextCards ?? []) {
     if (card.enabled === false) continue
     const label = (card.label ?? '').trim() || defaultLabelOf(card.kind)
-    const ownIds = card.paragraphIds ?? []
+    const ownIds = card.kind === 'note' || card.kind === 'outline' ? [] : card.paragraphIds ?? []
     const ids = ownIds.filter((id) => id !== input.target?.id)
     // 只覆盖目标段落的卡片：目标段落本来就是前文尾部，已经发送，不能报「已省略」
     if (ownIds.length > 0 && ids.length === 0) continue
@@ -568,14 +621,16 @@ function prepareFim(input: BuildPromptInput) {
     trimmed.push(`FIM 只发送紧邻的连续前文/后文，已省略上下文「${looseLabels.join('、')}」`)
   }
 
-  return { prefix, suffix, trimmed, followingClipped: prepared.followingClipped }
+  return { prefix, suffix, trimmed, followingClipped: prepared.followingClipped,
+    beforeIds: [...usedIds], afterIds: prepared.followingIds }
 }
 
 export function buildFimPrompt(input: BuildPromptInput): BuiltFimPrompt {
-  return fitFim(input, prepareFim(input))
+  const windowed = windowInput(input)
+  return fitFim(input, windowed, prepareFim(windowed))
 }
 
-function fitFim(input: BuildPromptInput, prepared: ReturnType<typeof prepareFim>): BuiltFimPrompt {
+function fitFim(input: BuildPromptInput, windowed: BuildPromptInput, prepared: ReturnType<typeof prepareFim>): BuiltFimPrompt {
   const { prefix, suffix, trimmed, followingClipped } = prepared
   const { usable } = budgetOf(input.settings, fimReserveOf(input.settings))
   let promptText = prefix
@@ -617,7 +672,77 @@ function fitFim(input: BuildPromptInput, prepared: ReturnType<typeof prepareFim>
     suffixText || '（未发送后文）',
   ].join('\n')
 
-  return { prompt: promptText, suffix: suffixText, promptPreview, promptTokens: tokens, trimmed }
+  return { prompt: promptText, suffix: suffixText, promptPreview, promptTokens: tokens, trimmed,
+    ...deliveryOf(input, windowed, prepared, { prefix, suffix, sentPrefix: promptText, sentSuffix: suffixText }) }
+}
+
+// 裁剪只从两端发生。按保留下来的长度从接缝向外分配，重复句子也能归到正确的段落。
+function deliveryOf(input: BuildPromptInput, windowed: BuildPromptInput, neighbors: Neighbors & { followingClipped: boolean },
+  result: { prefix: string; suffix: string; sentPrefix: string; sentSuffix: string; chat?: Prepared; fullOutline?: string }) {
+  const { prefix, suffix, sentPrefix, sentSuffix, chat, fullOutline } = result
+  const original = new Map(input.paragraphs.map((p) => [p.id, p.text.trim()]))
+  const texts = input === windowed ? original : new Map(windowed.paragraphs.map((p) => [p.id, p.text.trim()]))
+  const sent = new Map<ID, Delivery>()
+  const delivery = new Map<ID, Delivery>()
+  const target = input.target.id
+  const targetText = input.target.text.trim()
+  const size = (text: string) => Array.from(text).length
+  const beforeIds = [...neighbors.beforeIds]
+  if (!chat && targetText) beforeIds.unshift(target)
+  function allocate(ids: ID[], remaining: number, side: 'tail' | 'head') {
+    for (const id of ids) {
+      if (remaining <= 0) break
+      const text = id === target ? targetText : texts.get(id) ?? ''
+      const count = Math.min(remaining, size(text))
+      const full = id === target ? targetText : original.get(id) ?? ''
+      if (count < size(full)) sent.set(id, { kind: side, chars: count })
+      else sent.set(id, { kind: id === target ? 'target' : 'merged' })
+      remaining -= count + 2
+    }
+  }
+  // 预算截断和固定后文上限各自可能加一个省略号，均不计入原文长度。
+  allocate(beforeIds, size(sentPrefix) - Number(sentPrefix !== prefix), 'tail')
+  allocate(neighbors.afterIds, size(sentSuffix) - Number(sentSuffix !== suffix || neighbors.followingClipped), 'head')
+  if (chat || !targetText) sent.set(target, { kind: 'target' })
+  for (const note of chat?.notes ?? []) delivery.set(note.card.id, { kind: 'full' })
+  for (const ref of chat?.references ?? []) {
+    if (!ref.ids.length) delivery.set(ref.card.id, { kind: 'full' })
+    for (const id of ref.ids) {
+      if (ref.card.excerptChars) {
+        const side = input.paragraphs.findIndex((p) => p.id === id) < resolveTargetIndex(input) ? 'tail' : 'head'
+        sent.set(id, { kind: side, chars: size(texts.get(id) ?? '') })
+      } else sent.set(id, { kind: 'full' })
+    }
+  }
+  const claimed = new Set<ID>()
+  let outlineSent = false
+  for (const card of input.contextCards ?? []) {
+    let status: Delivery = delivery.get(card.id) ?? { kind: 'omitted' }
+    if (!card.enabled) status = { kind: 'disabled' }
+    else if (card.kind === 'outline' && chat?.outline) {
+      status = { kind: chat.outline === fullOutline ? 'full' : 'reduced' }
+      if (outlineSent) status = { kind: 'duplicate' }
+      outlineSent = true
+    } else if (card.paragraphIds?.length && card.kind !== 'note' && card.kind !== 'outline') {
+      const ids = [...new Set(card.paragraphIds)].filter((id) => id !== target && original.get(id))
+      if (!ids.length && card.paragraphIds.includes(target)) status = sent.get(target) ?? { kind: 'omitted' }
+      const parts: Delivery[] = []
+      for (const id of ids) {
+        const part = sent.get(id)
+        if (!part) continue
+        parts.push(claimed.has(id) ? { kind: 'duplicate' } : part)
+        claimed.add(id)
+      }
+      if (parts.length) {
+        status = parts[0]
+        if (parts.length !== ids.length || parts.some((p) => p.kind === 'head' || p.kind === 'tail')) {
+          if (ids.length > 1) status = { kind: 'reduced' }
+        } else if (parts.some((p) => p.kind !== status.kind)) status = { kind: 'full' }
+      }
+    }
+    delivery.set(card.id, status)
+  }
+  return { delivery, targetDelivery: sent.get(target) ?? { kind: 'omitted' } as Delivery }
 }
 
 /** 发送前预览与实际请求必须使用同一份动作配置、回退规则和裁剪结果。 */

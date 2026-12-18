@@ -60,6 +60,21 @@ describe('大纲面板（阶段二）', () => {
     expect(screen.getByRole('button', { name: '从当前正文提取大纲' })).toBeTruthy()
   })
 
+  it('折叠章节不影响兄弟章，展开后恢复层级编号，方向键带子树排序', async () => {
+    const user = userEvent.setup()
+    openPanel([node('甲'), node('甲节', 2), node('乙'), node('乙节', 2)])
+    render(<OutlineSheet />)
+    await user.click(screen.getByRole('button', { name: '收起「甲」' }))
+    expect(screen.queryByText('甲节')).toBeNull()
+    expect(screen.getByText('乙节')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: '展开全部' }))
+    expect(screen.getByText('甲节')).toBeTruthy()
+    expect(screen.getByText('1.1')).toBeTruthy()
+    screen.getByRole('button', { name: '拖动「甲」调整同级顺序' }).focus()
+    await user.keyboard('{ArrowDown}')
+    expect(labels()).toEqual(['乙', '乙节', '甲', '甲节'])
+  })
+
   it('空正文时提取按钮禁用并说明原因', () => {
     seedState({ doc: docWith(['   ']), sheet: 'outline' })
     render(<OutlineSheet />)
@@ -338,14 +353,66 @@ describe('大纲面板（阶段二）', () => {
     expect((screen.getByRole('button', { name: '清空' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('当前条目定位展开子树，重提预览可放弃也可应用', async () => {
+    const user = userEvent.setup()
+    const doc = openPanel([])
+    const id = doc.paragraphs[0].id
+    const base = { ...state().outline, nodes: [node('原章', 1, [id]), node('一节', 2, [id])] }
+    useApp.setState({ outline: base, settings: { ...state().settings, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' } })
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ choices: [{ message: { content: '{"nodes":[{"title":"新章","paragraphs":[1]}]}' } }] }),
+    )
+    try {
+      render(<OutlineSheet />)
+      await user.click(screen.getByRole('button', { name: '收起全部' }))
+      await user.click(screen.getByRole('button', { name: '当前条目' }))
+      expect(screen.getByText('一节').closest('li')?.getAttribute('aria-current')).toBe('location')
+      await user.click(screen.getByRole('button', { name: '仅重提当前章' }))
+      expect(await screen.findByText(/仅替换「原章」/)).toBeTruthy()
+      expect(screen.getByText('原名「原章」')).toBeTruthy()
+      expect(screen.getByText('将删除「一节」')).toBeTruthy()
+      await user.click(screen.getByRole('button', { name: '放弃预览' }))
+      expect(state().outline).toBe(base)
+      await user.click(screen.getByRole('button', { name: '按正文重新提取' }))
+      await user.click(await screen.findByRole('button', { name: '应用提取结果' }))
+      expect(labels()).toEqual(['新章'])
+      expect(state().outline.adopted).toBe(false)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('取消提取会中止在途请求并清除进度', async () => {
+    const user = userEvent.setup()
+    openPanel([node('旧章')])
+    useApp.setState({ settings: { ...state().settings, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' } })
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
+    }))
+    try {
+      render(<OutlineSheet />)
+      await user.click(screen.getByRole('button', { name: '按正文重新提取' }))
+      expect(screen.getByText('提取中 1/1')).toBeTruthy()
+      await user.click(screen.getByRole('button', { name: '取消提取' }))
+      expect(spy.mock.calls[0][1]?.signal?.aborted).toBe(true)
+      expect(state().outlineProgress).toBeNull()
+      expect(state().toasts).toEqual([])
+      expect(labels()).toEqual(['旧章'])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('点提取按钮会调用 store 的提取动作', async () => {
     const user = userEvent.setup()
     seedState({ doc: docWith(['第一段']), sheet: 'outline' })
     const extractSpy = vi.fn().mockResolvedValue(false)
+    const original = state().extractDocOutline
     useApp.setState({ extractDocOutline: extractSpy })
     render(<OutlineSheet />)
 
     await user.click(screen.getByRole('button', { name: '从当前正文提取大纲' }))
+    act(() => useApp.setState({ extractDocOutline: original }))
     expect(extractSpy).toHaveBeenCalledTimes(1)
   })
 
@@ -497,9 +564,9 @@ describe('大纲面板（阶段二）', () => {
   })
 
   it('未写正文的条目显示「尚无正文」标记', () => {
-    openPanel([node('有正文', 1, ['p1']), node('还没写', 1, [])])
+    openPanel([node('正文已删', 1, ['gone']), node('还没写', 1, [])])
     render(<OutlineSheet />)
-    expect(screen.getByText('尚无正文')).toBeTruthy()
+    expect(screen.getAllByText('尚无正文')).toHaveLength(2)
   })
 
   it('面板收起时清掉行内编辑态（下次打开是干净的面板）', async () => {

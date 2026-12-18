@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useApp } from '../store'
 import { FOLLOW_MAX_CHARS, FOLLOW_MAX_PARAS } from '../lib/context'
-import { HINT_MAX, INSTRUCTION_MAX, LABEL_MAX, SYSTEM_EXTRA_MAX, isDefaultActionOrder } from '../lib/actions'
+import { HINT_MAX, INSTRUCTION_MAX, LABEL_MAX, NOVEL_PRESETS, SYSTEM_EXTRA_MAX, isDefaultActionOrder } from '../lib/actions'
 import type { ActionMeta } from '../types'
 import { Sheet } from './Sheet'
 import { useDragSort } from './useDragSort'
@@ -247,7 +247,7 @@ export function ActionEditorSheet() {
             </div>
             <div className="field-hint">
               普通对话会把已选的连续后文放在目标段之后。开启「衔接紧邻后文」会提醒模型注意衔接，
-              后文最多取 {FOLLOW_MAX_PARAS} 段、{FOLLOW_MAX_CHARS} 个字符，其余已选段落列为参考资料。
+              固定段数模式下，后文最多取 {FOLLOW_MAX_PARAS} 段、{FOLLOW_MAX_CHARS} 个字符。智能模式按所选连续后文衔接。
               FIM 仅适用于「插入新段」，只发送连续前文和目标段，开启衔接时才发送紧邻后文。
               FIM 不发送动作提示词、备注和大纲。
             </div>
@@ -288,6 +288,22 @@ export function ActionEditorSheet() {
             </button>
           </div>
 
+          {!sorting && (
+            <details className="prompt-details">
+              <summary className="field-label">小说改写预设</summary>
+              <div className="preset-grid">
+                {NOVEL_PRESETS.map((preset) => {
+                  const added = actions.some((a) => a.id === preset.id || a.label.trim() === preset.label)
+                  return (
+                    <button key={preset.id} type="button" className="btn btn--sm" disabled={added}
+                      title={preset.hint} onClick={() => setDraft({ ...preset })}>
+                      {preset.label}{added && ' · 已添加'}
+                    </button>
+                  )
+                })}
+              </div>
+            </details>
+          )}
           <ul className="action-sort-list">
             {actions.map((action, index) => {
               const placeholder = drag.placeholderAt(index)

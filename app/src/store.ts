@@ -12,6 +12,7 @@ import type {
   DocSnapshot,
   EditHistory,
   ID,
+  NoteCategory,
   Paragraph,
   ParkedTab,
   OutlineCheckResult,
@@ -38,6 +39,7 @@ import {
   paragraphsFromText,
 } from './lib/paragraphs'
 import { buildPromptPlan } from './lib/context'
+import { normalizeSmartWindow, smartNeighbors } from './lib/smart-window'
 import { chatConfigError, fimConfigError, streamChat, streamFim } from './lib/ai'
 import { startProxyProbe } from './lib/ai-request'
 import {
@@ -46,7 +48,9 @@ import {
   insertNode,
   isOutlineStale,
   OUTLINE_NOTE_MAX,
+  OUTLINE_MAX_NODES,
   outlineSignature,
+  outlineChapterScope,
   paragraphRangeOf,
   markNodeSynced,
   moveNode,
@@ -62,6 +66,7 @@ import {
   CARD_TEXT_MAX,
   defaultLabelOf,
   moveUserCard,
+  noteCategory,
   pruneStoredContext,
   userCardsOf,
 } from './lib/context-cards'
@@ -118,6 +123,13 @@ import {
   type FindOptions,
 } from './lib/find'
 
+interface OutlinePreview {
+  paragraphs: Paragraph[]
+  base: StoredOutline
+  next: StoredOutline
+  chapterTitle?: string
+}
+
 interface AppState {
   // ---- data ----
   ready: boolean
@@ -135,6 +147,8 @@ interface AppState {
   outline: StoredOutline
   /** 正在提取大纲（用于面板按钮的 loading 态） */
   outlineLoading: boolean
+  outlineProgress: { batch: number; total: number } | null
+  outlinePreview: OutlinePreview | null
   /** 最近一次语义偏离检查的结果（只在内存：与当次大纲+正文强绑定） */
   outlineCheck: OutlineCheckResult | null
   /** 正在做语义偏离检查 */
@@ -142,7 +156,7 @@ interface AppState {
   /** 本轮被用户忽略的问题 id */
   outlineCheckDismissed: ID[]
   /** 「看这几段」：从大纲条目定位到正文时的高亮范围（1-based 闭区间，临时，不落盘） */
-  locatedRange: { from: number; to: number } | null
+  locatedRange: { from: number; to: number; ids?: Set<ID> } | null
   /**
    * 正文下方那条大纲条是否展开。
    * 只放内存不落盘：这是「当前这次编辑想不想看结构」的临时选择，
@@ -230,9 +244,9 @@ interface AppState {
   // ---- context ----
   rebuildAutoContext: (targetIndex: number) => void
   addParagraphsToContext: (ids: ID[]) => void
-  addNoteToContext: (text: string, label?: string) => void
+  addNoteToContext: (text: string, label?: string, category?: NoteCategory) => void
   /** 编辑手动卡片：备注可改正文与标题，段落卡只改标题（正文跟着文档走） */
-  updateContextCard: (id: ID, patch: { label?: string; text?: string }) => void
+  updateContextCard: (id: ID, patch: { label?: string; text?: string; category?: NoteCategory }) => void
   /** 手动卡片上移 / 下移（自动卡片顺序由文档位置决定，不参与排序） */
   moveContextCard: (id: ID, dir: -1 | 1) => void
   removeContextCard: (id: ID) => void
@@ -241,7 +255,10 @@ interface AppState {
 
   // ---- outline（大纲：正文的结构契约）----
   /** 从当前正文提取大纲；返回是否成功（失败时 toast 说明原因） */
-  extractDocOutline: () => Promise<boolean>
+  extractDocOutline: (scope?: 'document' | 'chapter') => Promise<boolean>
+  cancelOutlineExtraction: () => void
+  applyOutlinePreview: () => boolean
+  discardOutlinePreview: () => void
   /** 改节点标题 / 要点 */
   updateOutlineNode: (id: ID, patch: { title?: string; note?: string }) => void
   /** 新增节点：afterIndex 指定插在谁后面，省略则追加到末尾 */
@@ -479,8 +496,9 @@ function persistUserContext(): void {
  * 用集合而不是两个变量：以后再加请求类型不用改取消链路。
  */
 const outlineRequests = new Set<AbortController>()
-
+let extractionRequest: AbortController | null = null
 function persistOutline(): void {
+  refreshSmartWindow()
   const { doc, outline } = useApp.getState()
   if (!doc) return
   void enqueueWrite(() => saveDocOutline(doc.id, outline)).catch(() => {
@@ -492,7 +510,12 @@ function persistOutline(): void {
 function abortOutlineRequests(): void {
   for (const controller of outlineRequests) controller.abort()
   outlineRequests.clear()
-  useApp.setState({ outlineLoading: false, outlineCheckLoading: false })
+  extractionRequest = null
+  useApp.setState({ outlineLoading: false, outlineProgress: null, outlineCheckLoading: false, outlinePreview: null })
+}
+
+function outlineSnapshot({ nodes, sourceSig, extractedAt, adopted, clippedParagraphIds }: StoredOutline): NonNullable<StoredOutline['previous']> {
+  return { nodes, sourceSig, extractedAt, adopted, clippedParagraphIds }
 }
 
 /** 登记一个可取消的请求，返回它的 controller */
@@ -715,6 +738,7 @@ function tabRestorePatch(tab: ParkedTab) {
     // 旧结构 / 外部构造的 ParkedTab 可能没有 outline / history：补默认值，别让切过去后一操作就抛错
     outline: tab.outline ?? emptyOutline(),
     outlineLoading: false,
+    outlinePreview: null,
     // 检查结果是「当次大纲 + 当次正文」的结论，跨标签切换一律丢弃，不随 parked 带走
     outlineCheck: null,
     outlineCheckLoading: false,
@@ -743,11 +767,19 @@ function activateTab(id: ID): void {
   // 自动卡片是「按当前段落算出来的」派生数据，切过去时统一重建一次：
   // 既补上刷新恢复后缺失的自动卡，也保证后台期间删/改过的段落不会留下过期自动卡。
   // rebuildAutoContext 会保留所有手动卡，所以不会冲掉用户自己配的上下文。
-  if (target.activeParagraphId) {
-    const idx = target.doc.paragraphs.findIndex((p) => p.id === target.activeParagraphId)
-    if (idx >= 0) useApp.getState().rebuildAutoContext(idx)
-  }
+  refreshActiveWindow()
   persistTabsSnapshot()
+}
+
+function refreshActiveWindow() {
+  const { doc, activeParagraphId, rebuildAutoContext } = useApp.getState()
+  if (!doc || !activeParagraphId) return
+  const index = doc.paragraphs.findIndex((p) => p.id === activeParagraphId)
+  if (index >= 0) rebuildAutoContext(index)
+}
+
+function refreshSmartWindow() {
+  if (useApp.getState().settings.smartWindow?.enabled) refreshActiveWindow()
 }
 
 export const useApp = create<AppState>((set, get) => ({
@@ -761,6 +793,8 @@ export const useApp = create<AppState>((set, get) => ({
   autoExcluded: [],
   outline: emptyOutline(),
   outlineLoading: false,
+  outlineProgress: null,
+  outlinePreview: null,
   outlineCheck: null,
   outlineCheckLoading: false,
   outlineCheckDismissed: [],
@@ -887,6 +921,7 @@ export const useApp = create<AppState>((set, get) => ({
         tabIds,
         parkedTabs,
       })
+      refreshActiveWindow()
       persistTabsSnapshot()
       return
     }
@@ -1128,6 +1163,8 @@ export const useApp = create<AppState>((set, get) => ({
         autoExcluded: [],
         outline: emptyOutline(),
         outlineLoading: false,
+        outlineProgress: null,
+        outlinePreview: null,
         outlineCheck: null,
         outlineCheckLoading: false,
         outlineCheckDismissed: [],
@@ -1149,7 +1186,8 @@ export const useApp = create<AppState>((set, get) => ({
       if (
         result.nextSettings &&
         (result.nextSettings.autoPrev !== prevSettings.autoPrev ||
-          result.nextSettings.autoNext !== prevSettings.autoNext)
+          result.nextSettings.autoNext !== prevSettings.autoNext ||
+          result.nextSettings.smartWindow !== prevSettings.smartWindow)
       ) {
         const { doc, activeParagraphId } = get()
         if (doc && activeParagraphId) {
@@ -1176,6 +1214,7 @@ export const useApp = create<AppState>((set, get) => ({
     captureHistory('structural', 'find-replace')
     const next = touch({ ...doc, paragraphs: res.paragraphs })
     set({ doc: next })
+    refreshSmartWindow()
     scheduleSave(next)
     return true
   },
@@ -1188,6 +1227,7 @@ export const useApp = create<AppState>((set, get) => ({
     captureHistory('structural', 'find-replace-all')
     const next = touch({ ...doc, paragraphs: res.paragraphs })
     set({ doc: next })
+    refreshSmartWindow()
     scheduleSave(next)
     return res.count
   },
@@ -1232,6 +1272,7 @@ export const useApp = create<AppState>((set, get) => ({
     paragraphs[idx] = { ...paragraphs[idx], text }
     const next = touch({ ...doc, paragraphs })
     set({ doc: next })
+    refreshSmartWindow()
     scheduleSave(next)
   },
 
@@ -1371,7 +1412,7 @@ export const useApp = create<AppState>((set, get) => ({
       ? Math.min(AUTO_NEXT_MAX, Math.max(AUTO_NEXT_MIN, settings.autoNext))
       : AUTO_NEXT_DEFAULT
     const auto: ContextCard[] = []
-    const push = (i: number, role: string) => {
+    const push = (i: number, role: string, excerptChars?: number) => {
       const p = doc.paragraphs[i]
       if (!p || !p.text.trim()) return
       if (excluded.has(p.id)) return
@@ -1380,13 +1421,21 @@ export const useApp = create<AppState>((set, get) => ({
         kind: 'paragraphs',
         label: `${role} · 第 ${i + 1} 段`,
         paragraphIds: [p.id],
+          ...(excerptChars ? { excerptChars } : {}),
         source: 'auto',
         enabled: true,
       })
     }
-    for (let i = Math.max(0, targetIndex - prevCount); i < targetIndex; i++) push(i, '前文')
-    for (let i = targetIndex + 1; i <= Math.min(doc.paragraphs.length - 1, targetIndex + nextCount); i++)
-      push(i, '后文')
+    const smart = normalizeSmartWindow(settings.smartWindow)
+    if (smart.enabled && doc.paragraphs[targetIndex]) {
+      for (const { index, excerptChars } of smartNeighbors(doc.paragraphs, targetIndex, get().outline, excluded, smart)) {
+        push(index, index < targetIndex ? '前文' : '后文', excerptChars)
+      }
+    } else {
+      for (let i = Math.max(0, targetIndex - prevCount); i < targetIndex; i++) push(i, '前文')
+      for (let i = targetIndex + 1; i <= Math.min(doc.paragraphs.length - 1, targetIndex + nextCount); i++)
+        push(i, '后文')
+    }
     set({ contextCards: [...auto, ...kept] })
   },
 
@@ -1419,7 +1468,7 @@ export const useApp = create<AppState>((set, get) => ({
     get().toast('已加入上下文', 'success')
   },
 
-  addNoteToContext: (text, label) => {
+  addNoteToContext: (text, label, category) => {
     // 入口就按卡片上限截断：读回时 normalizeStoredContext 也会截断，
     // 写入口不截会让「超长内容刷新后变短」看起来像丢数据；截断了要说一声
     const raw = text.trim()
@@ -1432,6 +1481,7 @@ export const useApp = create<AppState>((set, get) => ({
         {
           id: newId(),
           kind: 'note',
+          category: noteCategory(category),
           label: label?.trim().slice(0, CARD_LABEL_MAX) || t.slice(0, 12),
           text: t,
           source: 'user',
@@ -1580,7 +1630,9 @@ export const useApp = create<AppState>((set, get) => ({
     const range = paragraphRangeOf(node, doc.paragraphs)
     if (!range) return false
     // 收起面板再定位：手机上大纲面板占满屏，不收起根本看不到正文
-    set({ locatedRange: { from: range.from, to: range.to }, sheet: null })
+    const { from, to, count } = range
+    const locatedRange = count < to - from + 1 ? { from, to, ids: new Set(node.paragraphIds) } : { from, to }
+    set({ locatedRange, sheet: null })
     return true
   },
 
@@ -1632,8 +1684,9 @@ export const useApp = create<AppState>((set, get) => ({
       }
       text = trimmed
     }
-    if (label === card.label && text === card.text) return
-    set({ contextCards: get().contextCards.map((c) => (c.id === id ? { ...c, label, text } : c)) })
+    const category = card.kind === 'note' ? noteCategory(patch.category ?? card.category) : undefined
+    if (label === card.label && text === card.text && category === card.category) return
+    set({ contextCards: get().contextCards.map((c) => (c.id === id ? { ...c, label, text, category } : c)) })
     persistUserContext()
   },
 
@@ -1653,10 +1706,12 @@ export const useApp = create<AppState>((set, get) => ({
       // 自动卡被删掉 = 用户明确不要这段，记下来，切段落重建时不要再塞回来
       const merged = new Set([...get().autoExcluded, ...card.paragraphIds])
       set({ contextCards: cards, autoExcluded: [...merged] })
+      refreshSmartWindow()
       persistUserContext()
       return
     }
     set({ contextCards: cards })
+    if (card?.paragraphIds?.length) refreshSmartWindow()
     persistUserContext()
   },
 
@@ -1686,66 +1741,98 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   // ---------------- outline ----------------
-  extractDocOutline: async () => {
-    const { doc, settings, run } = get()
-    if (!doc) return false
+  extractDocOutline: async (scope = 'document') => {
+    const { doc, settings, run, readOnly, outline, activeParagraphId } = get()
+    if (!doc || readOnly) return false
     // 正在流式生成时不允许并发提取：一次请求还没结束就去打第二次，容易两个都超时
     if (run?.status === 'streaming') {
       get().toast('等当前生成结束再提取大纲', 'error')
       return false
     }
-    // 并发守卫：一次提取最长 60s，快速连点会打出多个请求且后到的覆盖先到的。
+    // 并发守卫：一批提取最长 60s，快速连点会打出多个请求且后到的覆盖先到的。
     // 检查在途时也不允许提取：检查结果基于旧大纲，新大纲落地后结论就对不上了
     if (get().outlineLoading || get().outlineCheckLoading) return false
-    set({ outlineLoading: true })
-    // 记下发起时的文档：await 期间用户可能切标签，A 的结果不能写进 B
+    const chapter = scope === 'chapter' ? outlineChapterScope(outline.nodes, doc.paragraphs, activeParagraphId) : null
+    if (scope === 'chapter' && !chapter) {
+      get().toast('当前段落没有可单独提取的章节。', 'info')
+      return false
+    }
     const startedDocId = doc.id
-    // 切标签 / 关面板时用这个 signal 取消请求，别白烧 token
     const controller = trackOutlineRequest()
+    extractionRequest = controller
+    set({ outlineLoading: true, outlineProgress: null, outlinePreview: null })
     let result: Awaited<ReturnType<typeof extractOutline>>
     try {
-      result = await extractOutline({ settings, paragraphs: doc.paragraphs, signal: controller.signal })
+      result = await extractOutline({
+        settings,
+        paragraphs: chapter?.paragraphs ?? doc.paragraphs,
+        signal: controller.signal,
+        onProgress: (progress) => {
+          if (extractionRequest === controller) set({ outlineProgress: progress })
+        },
+      })
     } finally {
-      set({ outlineLoading: false })
+      if (extractionRequest === controller) {
+        extractionRequest = null
+        set({ outlineLoading: false, outlineProgress: null })
+      }
       untrackOutlineRequest(controller)
     }
-    // await 期间用户可能切了文档：这时结果属于上一篇，必须整体丢弃 ——
-    // 既不能弹 toast（不是失败），也不能 set({outline})（persistOutline 会按当前 doc.id 写盘，
-    // 直接把 A 的大纲写进 runbi:doc-outline:B）。判定只做一次，两个分支共用。
     const switchedAway = get().doc?.id !== startedDocId
+    if (switchedAway || controller.signal.aborted || get().readOnly) return false
     if (!result.ok || !result.nodes) {
-      if (switchedAway) return false
       get().toast(result.error?.message ?? '提取失败', 'error')
       return false
     }
-    if (switchedAway) return false
-    const prev = get().outline
-    // 旧大纲存进 previous 供「恢复上一版」；空大纲不值得存
-    const previous = prev.nodes.length
-      ? { nodes: prev.nodes, sourceSig: prev.sourceSig, extractedAt: prev.extractedAt, adopted: prev.adopted }
-      : prev.previous
-    set({
-      outline: {
-        version: 1,
-        nodes: result.nodes,
-        sourceSig: sourceSignature(get().doc?.paragraphs ?? doc.paragraphs),
-        extractedAt: Date.now(),
-        // 提取结果是草稿：不标注正文，等用户编辑/采纳
-        adopted: false,
-        previous,
-      },
-      // 大纲整体换掉了：上一轮的检查结论已无对应关系，直接作废
-      outlineCheck: null,
-      outlineCheckDismissed: [],
-    })
-    persistOutline()
-    if (result.truncated && result.covered) {
-      get().toast(`正文较长，大纲只覆盖了前 ${result.covered.used}/${result.covered.total} 段`, 'info')
-    } else {
-      get().toast(`已提取 ${result.nodes.length} 个条目（草稿）`, 'success')
+    if (get().doc?.paragraphs !== doc.paragraphs || get().outline !== outline) {
+      get().toast('提取期间正文或大纲有改动，请重新提取。', 'info')
+      return false
     }
+    let nodes = result.nodes
+    const clippedParagraphIds = result.clippedParagraphIds ?? []
+    if (chapter) {
+      nodes = [...outline.nodes.slice(0, chapter.start), ...nodes, ...outline.nodes.slice(chapter.end)]
+      const chapterIds = new Set(chapter.paragraphs.map((p) => p.id))
+      clippedParagraphIds.push(...(outline.clippedParagraphIds ?? []).filter((id) => !chapterIds.has(id)))
+    }
+    if (nodes.length > OUTLINE_MAX_NODES) {
+      get().toast(`合并后超过 ${OUTLINE_MAX_NODES} 个条目。`, 'error')
+      return false
+    }
+    const next: StoredOutline = {
+      version: 1,
+      nodes,
+      sourceSig: chapter ? outline.sourceSig : sourceSignature(doc.paragraphs),
+      extractedAt: chapter ? outline.extractedAt : Date.now(),
+      adopted: Boolean(chapter && outline.adopted),
+      clippedParagraphIds,
+      previous: outline.nodes.length ? outlineSnapshot(outline) : outline.previous,
+    }
+    set({ outlinePreview: { base: outline, paragraphs: doc.paragraphs, next, chapterTitle: chapter?.title } })
+    return outline.nodes.length > 0 || get().applyOutlinePreview()
+  },
+
+  cancelOutlineExtraction: () => {
+    extractionRequest?.abort()
+    extractionRequest = null
+    set({ outlineLoading: false, outlineProgress: null })
+  },
+
+  applyOutlinePreview: () => {
+    const { outlinePreview: preview, doc, outline, readOnly } = get()
+    if (!preview || readOnly) return false
+    if (doc?.paragraphs !== preview.paragraphs || outline !== preview.base) {
+      set({ outlinePreview: null })
+      get().toast('预览生成后正文或大纲有改动，请重新提取。', 'info')
+      return false
+    }
+    set({ outline: preview.next, outlinePreview: null, outlineCheck: null, outlineCheckDismissed: [] })
+    persistOutline()
+    get().toast(`已更新大纲，共 ${preview.next.nodes.length} 个条目`, 'success')
     return true
   },
+
+  discardOutlinePreview: () => set({ outlinePreview: null }),
 
   updateOutlineNode: (id, patch) => {
     const { outline, readOnly } = get()
@@ -1836,6 +1923,7 @@ export const useApp = create<AppState>((set, get) => ({
         sourceSig: prev.sourceSig,
         extractedAt: prev.extractedAt,
         adopted: prev.adopted,
+        clippedParagraphIds: prev.clippedParagraphIds,
         // 单层回溯：恢复后不再保留更早的一版
         previous: undefined,
       },
@@ -1848,7 +1936,7 @@ export const useApp = create<AppState>((set, get) => ({
     const { outline, readOnly } = get()
     if (readOnly) return
     const previous = outline.nodes.length
-      ? { nodes: outline.nodes, sourceSig: outline.sourceSig, extractedAt: outline.extractedAt, adopted: outline.adopted }
+      ? outlineSnapshot(outline)
       : outline.previous
     set({ outline: { ...emptyOutline(), previous }, outlineCheck: null, outlineCheckDismissed: [] })
     persistOutline()
@@ -1864,10 +1952,11 @@ export const useApp = create<AppState>((set, get) => ({
   // ---------------- settings ----------------
   updateSettings: (patch) => {
     const next = { ...get().settings, ...patch }
+    if (patch.smartWindow) next.smartWindow = normalizeSmartWindow(patch.smartWindow)
     set({ settings: next })
     // 自动上下文窗口是「当前请求」的一部分：改完立刻按新窗口重建当前段落的自动卡，
     // 否则用户关掉设置面板看不到任何变化，会以为没生效。
-    if (patch.autoPrev !== undefined || patch.autoNext !== undefined) {
+    if (patch.autoPrev !== undefined || patch.autoNext !== undefined || patch.smartWindow !== undefined) {
       const { doc, activeParagraphId } = get()
       if (doc && activeParagraphId) {
         const idx = doc.paragraphs.findIndex((p) => p.id === activeParagraphId)
@@ -2088,7 +2177,8 @@ export const useApp = create<AppState>((set, get) => ({
     if (v) {
       // 进入只读：正在生成的请求没有意义了，直接停掉
       stopStream()
-      set({ readOnly: true, run: null, sheet: null })
+      get().cancelOutlineExtraction()
+      set({ readOnly: true, run: null, sheet: null, outlinePreview: null })
       get().toast('已进入只读模式', 'info')
     } else {
       set({ readOnly: false })
@@ -2098,7 +2188,10 @@ export const useApp = create<AppState>((set, get) => ({
   toggleReadOnly: () => get().setReadOnly(!get().readOnly),
 
   openSheet: (kind) => set({ sheet: kind }),
-  closeSheet: () => set({ sheet: null }),
+  closeSheet: () => {
+    if (get().sheet === 'outline' && get().outlineLoading) get().cancelOutlineExtraction()
+    set({ sheet: null })
+  },
   toast: (text, kind = 'info') => {
     const t: Toast = { id: newId(), text, kind }
     set({ toasts: [...get().toasts, t] })

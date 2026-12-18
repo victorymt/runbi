@@ -10,7 +10,7 @@
 import { useCallback, useMemo } from 'react'
 import type { JSX } from 'react'
 import { useApp } from '../store'
-import { nodeForParagraph } from '../lib/outline'
+import { nodeForParagraph, outlineNumbers } from '../lib/outline'
 
 /**
  * 大纲条该不该出现、是否展开。
@@ -38,6 +38,7 @@ export function OutlineBar(): JSX.Element | null {
   // 但以后在 hook 里改 open 的语义时会静默不同步
   const { visible, open } = useOutlineBar()
   const nodes = outline.nodes
+  const numbers = useMemo(() => outlineNumbers(nodes), [nodes])
   const currentId = useMemo(
     () => nodeForParagraph(nodes, activeId)?.id ?? null,
     [nodes, activeId],
@@ -73,7 +74,7 @@ export function OutlineBar(): JSX.Element | null {
       {/* 条目区单独一层可横向滚动：把「编辑 / 收起」也放进去的话，
           它们要么被一起滚走、要么用 sticky 压在条目上（实测会盖住当前条目） */}
       <div className="outline-bar-scroll">
-        {nodes.map((node) => {
+        {nodes.map((node, index) => {
           const isCurrent = node.id === currentId
           return (
             <button
@@ -86,6 +87,7 @@ export function OutlineBar(): JSX.Element | null {
               title={node.note ? `${node.title} · ${node.note}` : node.title}
               onClick={() => locateNode(node.id)}
             >
+              <span aria-hidden="true" className="outline-chip-number">{numbers[index]}</span>
               {node.title}
             </button>
           )

@@ -3,13 +3,32 @@ import { useApp } from '../store'
 import { buildPromptPlan, estimateBudget } from '../lib/context'
 import { copyText } from '../lib/clipboard'
 import { shouldUseFim } from '../lib/fim'
-import type { BuildPromptInput } from '../lib/context'
+import type { BuildPromptInput, Delivery } from '../lib/context'
+import { NOTE_CATEGORIES, noteCategory } from '../lib/context-cards'
+import { normalizeSmartWindow } from '../lib/smart-window'
 import { estimateTokens } from '../lib/token'
-import type { ContextCard, OutlineNode, Paragraph } from '../types'
+import type { ContextCard, NoteCategory, OutlineNode, Paragraph } from '../types'
 import { outlineToContextText } from '../lib/outline'
 import { Sheet } from './Sheet'
 
 const PREVIEW_MAX = 60
+
+function deliveryLabel(status: Delivery) {
+  if (status.kind === 'tail') return `保留末尾 ${status.chars} 字`
+  if (status.kind === 'head') return `保留开头 ${status.chars} 字`
+  return { disabled: '已停用', omitted: '已省略', full: '完整发送', merged: '已合并', reduced: '已精简',
+    target: '已作为目标段', duplicate: '已去重' }[status.kind]
+}
+
+function CategorySelect({ label, value, onChange }: {
+  label: string; value: NoteCategory; onChange: (category: NoteCategory) => void
+}) {
+  return (
+    <select className="input" aria-label={label} value={value} onChange={(e) => onChange(noteCategory(e.target.value))}>
+      {Object.entries(NOTE_CATEGORIES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+    </select>
+  )
+}
 
 function oneLine(text: string, max = PREVIEW_MAX): string {
   const t = text.replace(/\s+/g, ' ').trim()
@@ -36,6 +55,8 @@ export function ContextSheet() {
   const activeParagraphId = useApp((s) => s.activeParagraphId)
   const cards = useApp((s) => s.contextCards)
   const settings = useApp((s) => s.settings)
+  const smart = normalizeSmartWindow(settings.smartWindow)
+  const chapterHint = smart.stopAtChapter ? ' · 限本章' : ''
   const closeSheet = useApp((s) => s.closeSheet)
   const addParagraphsToContext = useApp((s) => s.addParagraphsToContext)
   const addNoteToContext = useApp((s) => s.addNoteToContext)
@@ -57,7 +78,8 @@ export function ContextSheet() {
   const [picked, setPicked] = useState<string[]>([])
   const [note, setNote] = useState('')
   const [noteLabel, setNoteLabel] = useState('')
-  // 发送前预览默认收起，只在用户展开时才实时组装完整 prompt，避免平时多算一份大字符串
+  const [category, setCategory] = useState<NoteCategory>('reference')
+  const [editCategory, setEditCategory] = useState<NoteCategory>('reference')
   const [previewOpen, setPreviewOpen] = useState(false)
   // 面板关闭时收起预览，避免以后再打开时或关闭期间在后台持续组装
   useEffect(() => {
@@ -86,7 +108,7 @@ export function ContextSheet() {
       target,
       targetIndex,
       paragraphs: doc.paragraphs,
-      contextCards: cards.filter((c) => c.enabled),
+      contextCards: cards,
       // 必须带大纲：预算条按真正会注入的内容估算，否则加了卡片后显示的 token 仍然偏低
       outlineNodes,
       settings,
@@ -103,13 +125,13 @@ export function ContextSheet() {
   }, [promptInput])
 
   const builtPreview = useMemo(() => {
-    if (!previewOpen || !promptInput) return null
+    if (!promptInput) return null
     try {
       return buildPromptPlan(promptInput)
     } catch {
       return null
     }
-  }, [previewOpen, promptInput])
+  }, [promptInput])
 
   async function copyPromptPreview() {
     if (!builtPreview) return
@@ -143,7 +165,8 @@ export function ContextSheet() {
   function addNote() {
     const text = note.trim()
     if (!text) return
-    addNoteToContext(text, noteLabel.trim() || undefined)
+    addNoteToContext(text, noteLabel.trim() || undefined, category)
+    setCategory('reference')
     setNote('')
     setNoteLabel('')
     toast('笔记已加入上下文', 'success')
@@ -158,6 +181,7 @@ export function ContextSheet() {
     setEditingId(card.id)
     setEditText(card.text ?? '')
     setEditLabel(card.label)
+    setEditCategory(noteCategory(card.category))
   }
 
   function saveEdit(card: ContextCard) {
@@ -165,7 +189,7 @@ export function ContextSheet() {
       toast('备注内容不能为空', 'error')
       return
     }
-    updateContextCard(card.id, { label: editLabel, text: editText })
+    updateContextCard(card.id, { label: editLabel, text: editText, category: editCategory })
     setEditingId(null)
   }
 
@@ -222,6 +246,9 @@ export function ContextSheet() {
                 <span>上下文 {budget.segments.context.toLocaleString()}</span>
                 <span>{budget.kind === 'fim' ? '目标段' : '目标段及指令'} {budget.segments.target.toLocaleString()}</span>
               </div>
+              {builtPreview?.targetDelivery.kind === 'tail' && (
+                <div className="field-hint">目标段仅{deliveryLabel(builtPreview.targetDelivery)}</div>
+              )}
               {budget.kind === 'fim' && (
                 <div className="field-hint">仅发送连续的相邻正文和目标段，跳过备注、大纲和动作提示词。</div>
               )}
@@ -239,7 +266,7 @@ export function ContextSheet() {
                 onToggle={(e) => setPreviewOpen(e.currentTarget.open)}
               >
                 <summary className="small muted">预览本次将发送的提示词（{action.label}）</summary>
-                {builtPreview && (
+                {previewOpen && builtPreview && (
                   <div className="prompt-preview-wrap">
                     <div className="row row--between">
                       <span className="field-hint">
@@ -274,7 +301,9 @@ export function ContextSheet() {
         <div className="card card--muted">
           <div className="card-list">
             <div className="small">
-              相邻段落会自动加入：前 {settings.autoPrev} 段、后 {settings.autoNext} 段（设置里可改）。
+              {smart.enabled
+                ? `智能窗口 · 前 ${smart.before} 字、后 ${smart.after} 字${chapterHint}。`
+                : `相邻段落会自动加入：前 ${settings.autoPrev} 段、后 ${settings.autoNext} 段（设置里可改）。`}
               切换段落时按新位置重新生成。重复引用的段落只发送一次。
             </div>
             <div className="field-hint">
@@ -311,6 +340,7 @@ export function ContextSheet() {
               const text = cardText(card, paragraphs, outlineNodes, target?.id)
               const preview = oneLine(text)
               const includesTarget = target && card.paragraphIds?.includes(target.id)
+              const status = builtPreview?.delivery.get(card.id)
               const isUser = card.source === 'user'
               const editing = editingId === card.id
               const indexInUser = userIndexOf(card)
@@ -349,6 +379,7 @@ export function ContextSheet() {
                       <div className="row row--wrap">
                         <span className="chip chip--auto">编辑备注</span>
                       </div>
+                      <CategorySelect label="编辑笔记分类" value={editCategory} onChange={setEditCategory} />
                       <textarea
                         className="textarea"
                         rows={3}
@@ -382,14 +413,11 @@ export function ContextSheet() {
                         <span className={card.source === 'auto' ? 'chip chip--auto' : 'chip'}>{card.label}</span>
                         <span className="badge">{card.source === 'auto' ? '自动' : '手动'}</span>
                         <span className="badge">≈ {estimateTokens(text).toLocaleString()} tok</span>
-                        <span className="badge">{text.trim().length} 字</span>
-                        {!card.enabled && <span className="badge">已停用</span>}
-                        {card.enabled && budget?.kind === 'fim' && (card.kind === 'note' || card.kind === 'outline') && (
-                          <span className="badge">FIM 不发送</span>
-                        )}
-                        {card.enabled && includesTarget && (
-                          <span className="badge">{preview ? '已扣除目标段' : '已作为目标段'}</span>
-                        )}
+                        <span className="badge">{Array.from(text.trim()).length} 字</span>
+                        {card.kind === 'note' && <span className="badge">{NOTE_CATEGORIES[noteCategory(card.category)]}</span>}
+                        {status && <span className="badge delivery" data-kind={status.kind}>{deliveryLabel(status)}</span>}
+                        {!status && !card.enabled && <span className="badge">已停用</span>}
+                        {card.enabled && includesTarget && preview && <span className="badge">已扣除目标段</span>}
                       </div>
                       <div className="row row--between">
                         <span className={card.enabled ? 'small muted' : 'small muted chip--off'}>
@@ -512,6 +540,7 @@ export function ContextSheet() {
         {/* ④ 添加：笔记 */}
         <div className="field">
           <div className="field-label">加一条笔记</div>
+          <CategorySelect label="笔记分类" value={category} onChange={setCategory} />
           <textarea
             className="textarea"
             rows={3}

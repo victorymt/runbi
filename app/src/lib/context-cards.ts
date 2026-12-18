@@ -6,7 +6,15 @@
 // 否则只能在浏览器里碰运气发现脏数据把候选卡变成空卡。
 // ============================================================
 
-import type { ContextCard, ContextKind, ID, StoredContext } from '../types.ts'
+import type { ContextCard, ContextKind, ID, NoteCategory, StoredContext } from '../types.ts'
+
+export const NOTE_CATEGORIES: Record<NoteCategory, string> = {
+  requirement: '写作要求', character: '人物设定', background: '背景资料', reference: '普通参考',
+}
+
+export function noteCategory(raw: unknown): NoteCategory {
+  return typeof raw === 'string' && Object.hasOwn(NOTE_CATEGORIES, raw) ? raw as NoteCategory : 'reference'
+}
 
 /** 卡片标题的长度上限：上下文标题只是 prompt 里的一行标记，超长会让卡片列表和 prompt 一起变难读 */
 export const CARD_LABEL_MAX = 60
@@ -71,7 +79,7 @@ function normalizeCard(raw: unknown): ContextCard | null {
   const paragraphIds = cleanIds(r.paragraphIds, CARD_PARAGRAPHS_MAX)
   if (kind === 'note') {
     if (!text.trim()) return null
-    return { id, kind, label: label || defaultLabelOf(kind), text, source: 'user', enabled: r.enabled !== false }
+    return { id, kind, label: label || defaultLabelOf(kind), text, category: noteCategory(r.category), source: 'user', enabled: r.enabled !== false }
   }
   // 大纲卡片只做引用、不带内容：注入时从当前文档实时读大纲，所以不需要段落引用
   if (kind === 'outline') {

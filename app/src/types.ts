@@ -57,8 +57,10 @@ export interface StoredOutline {
   extractedAt: number
   /** 是否已被用户编辑 / 采纳：草稿态不标正文 */
   adopted: boolean
+  /** 提取时只发送了开头的段落，用于解释覆盖情况。 */
+  clippedParagraphIds?: ID[]
   /** 「恢复上一版」用的单层快照 */
-  previous?: { nodes: OutlineNode[]; sourceSig: string; extractedAt: number; adopted: boolean }
+  previous?: Omit<StoredOutline, 'version' | 'previous'>
 }
 
 /**
@@ -160,6 +162,13 @@ export interface StoredContext {
   autoExcluded: ID[]
 }
 
+export interface SmartWindow {
+  enabled: boolean
+  before: number
+  after: number
+  stopAtChapter: boolean
+}
+
 export interface AiSettings {
   /** OpenAI 兼容 baseURL，例如 https://api.deepseek.com/v1 */
   baseUrl: string
@@ -175,6 +184,7 @@ export interface AiSettings {
   autoPrev: number
   /** 自动上下文：目标段落之后自动带几段（0–5，默认 1） */
   autoNext: number
+  smartWindow?: SmartWindow
   /** 自定义系统提示词；留空则用内置默认 */
   systemPrompt?: string
   /** 可选：FIM 补全接口（默认关闭） */
@@ -187,6 +197,7 @@ export interface AiSettings {
 
 /** outline = 引用当前文档的大纲（只存引用，注入时实时读，避免「看到新的、发出去旧的」） */
 export type ContextKind = 'paragraphs' | 'document' | 'note' | 'outline'
+export type NoteCategory = 'requirement' | 'character' | 'background' | 'reference'
 
 /**
  * 上下文卡片：用户可以看见、删除、启用/禁用的「本次送给模型的内容」。
@@ -200,6 +211,9 @@ export interface ContextCard {
   paragraphIds?: ID[]
   /** kind === 'note' 时有效 */
   text?: string
+  category?: NoteCategory
+  /** 智能窗口的最近一段单独超长时，仅截取靠近目标的一端。自动卡不落盘。 */
+  excerptChars?: number
   /** auto = 系统自动加入（相邻段落），user = 用户手动加入 */
   source: 'auto' | 'user'
   enabled: boolean

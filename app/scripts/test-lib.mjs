@@ -41,6 +41,7 @@ import {
   stepMatchIndex,
 } from '../src/lib/find.ts'
 import { DEFAULT_SETTINGS, sanitizeSettings } from '../src/lib/storage.ts'
+import { normalizeSmartWindow, smartNeighbors } from '../src/lib/smart-window.ts'
 import { requestChatOnce } from '../src/lib/chat-once.ts'
 import { Readable } from 'node:stream'
 import { createAiProxy, MAX_BODY_BYTES } from './ai-proxy.mjs'
@@ -141,6 +142,8 @@ import {
   rangeLabel,
   markNodeSynced,
   paragraphOutlineMarks,
+  outlineCoverage,
+  outlineChapterScope,
 } from '../src/lib/outline.ts'
 import {
   CONTEXT_WINDOW_DEFAULT,
@@ -564,6 +567,7 @@ test('context: 超预算时从最深层砍大纲，并说明省略了第几层',
   const built = buildPrompt(input)
   const user = built.messages[1].content
   // 砍掉的是最深那层，不是随机丢条目
+  eq(built.delivery.get('o1').kind, 'reduced')
   includes(user, '第 1 章')
   ok(built.trimmed.some((t) => t.includes('第 3 层')), '应说明省略了第 3 层')
   // 第 3、2 层的条目必须从注入文本里消失，否则「按层裁剪」等于没做
@@ -981,6 +985,8 @@ test('context: 单个相邻长段超预算时保留靠近目标的一端，完�
     })
     const built = buildPrompt(input)
     includes(built.promptPreview, id === 'a' ? '临近上文' : '临近下文')
+    const retained = built.messages[1].content.match(/[甲乙]+/u)[0].length + 4
+    eq(built.delivery.get('near'), { kind: id === 'a' ? 'tail' : 'head', chars: retained })
     excludes(built.promptPreview, '遥远')
     includes(built.promptPreview, '完整目标')
     includes(built.promptPreview, '请用第一人称写作')
@@ -2756,6 +2762,101 @@ const noteCard = (over = {}) => ({
   ...over,
 })
 
+test('智能窗口按整段取舍，跳过空段和排除项，限制短对话数量', () => {
+  const smart = normalizeSmartWindow({ enabled: true })
+  eq(smart, { enabled: true, before: 1200, after: 500, stopAtChapter: true })
+  const ps = Array.from({ length: 32 }, (_, i) => para(String(i), '甲乙'))
+  ps[19].text = '   '
+  const pick = (over) => smartNeighbors(ps, 20, { nodes: [] }, new Set(['21']), { ...smart, ...over })
+  eq(pick({}).map((p) => p.index), [...Array.from({ length: 15 }, (_, i) => i + 4), 22, 23, 24, 25, 26, 27])
+  eq(pick({ before: 3, after: 1 }), [{ index: 18 }, { index: 22, excerptChars: 1 }])
+  eq(pick({ before: 0, after: 0 }), [])
+  eq(sanitizeSettings({ smartWindow: { enabled: 'yes', before: -5, after: 99999 } }).smartWindow,
+    { enabled: false, before: 0, after: 20000, stopAtChapter: true })
+})
+
+test('智能窗口识别当前章首、下一章和已采纳大纲，不受大纲草稿干扰', () => {
+  const ps = ['旧章', '第十二章 雨', '现在', '第三章里写道', 'Chapter 13', '后记'].map((t, i) => para(String(i), t))
+  const nodes = [{ level: 1, paragraphIds: ['3'] }]
+  const pick = (target, adopted, stopAtChapter = true) => smartNeighbors(ps, target, { adopted, nodes }, new Set(),
+    normalizeSmartWindow({ enabled: true, stopAtChapter })).map((p) => p.index)
+  eq(pick(2, false), [1, 3])
+  eq(pick(2, true), [1])
+  eq(pick(1, false), [2, 3])
+  eq(pick(2, true, false), [0, 1, 3, 4, 5])
+})
+
+test('智能窗口在对话与 FIM 中保留六段后文，超长段按码位截取，估算与实际一致', () => {
+  const paragraphs = ['前文甲🌙', '目标', '后文乙🌙', '三', '四', '五', '六', '七'].map((t, i) => para(String(i), t))
+  const cards = paragraphs.map(({ id }) => ({ id, kind: 'paragraphs', paragraphIds: [id], source: 'auto', enabled: true }))
+  const smartWindow = normalizeSmartWindow({ enabled: true })
+  for (const actionId of ['rewrite', 'continue']) {
+    const input = makePromptInput({ actionId, paragraphs, contextCards: cards, settings: fimSettings({ smartWindow }) })
+    const plan = buildPromptPlan(input)
+    eq(plan.kind, actionId === 'continue' ? 'fim' : 'chat')
+    includes(plan.promptPreview, '后文乙🌙\n\n三\n\n四\n\n五\n\n六\n\n七')
+    eq(plan.delivery.get('7'), { kind: 'merged' })
+    const limited = { ...input, contextCards: cards.slice(0, 3).map((card) => ({ ...card, excerptChars: 2 })) }
+    const result = buildPromptPlan(limited)
+    includes(result.promptPreview, '甲🌙')
+    excludes(result.promptPreview, '文甲🌙')
+    excludes(result.promptPreview, '后文乙')
+    eq(result.delivery.get('0'), { kind: 'tail', chars: 2 })
+    eq(result.delivery.get('2'), { kind: 'head', chars: 2 })
+    eq(result.promptTokens, estimateBudget(limited).used)
+  }
+})
+
+test('发送状态按段落身份区分重复文本、缺口、去重、停用和 FIM 省略', () => {
+  const paragraphs = ['同句', '间隔', '同句', '目标', '后'.repeat(1000)].map((t, i) => para(String(i), t))
+  const cards = paragraphs.map(({ id }) => ({ id, kind: 'paragraphs', paragraphIds: [id], source: 'user', enabled: id !== '1' }))
+  const input = makePromptInput({ actionId: 'rewrite', paragraphs, target: paragraphs[3], targetIndex: 3,
+    contextCards: [...cards, { ...cards[2], id: 'duplicate' }, noteCard()] })
+  const chat = buildPromptPlan(input)
+  eq(cards.map((c) => chat.delivery.get(c.id).kind), ['full', 'disabled', 'merged', 'target', 'head'])
+  eq(chat.delivery.get('4').chars, 799)
+  eq(chat.delivery.get('duplicate').kind, 'duplicate')
+  const fim = buildPromptPlan({ ...input, settings: fimSettings(), actionId: 'continue' })
+  eq(fim.delivery.get('0').kind, 'omitted')
+  eq(fim.delivery.get('n1').kind, 'omitted')
+  eq(fim.delivery.get('2').kind, 'merged')
+  eq(fim.delivery.get('4').chars, 799)
+})
+
+test('FIM 重分配预算后标记目标保留字数，前后文状态与最终文本一致', () => {
+  const paragraphs = [para('a', '前'.repeat(600)), para('b', '目'.repeat(800)), para('c', '后'.repeat(200))]
+  const input = makePromptInput({ actionId: 'continue', paragraphs, settings: fimSettings({ contextWindow: 300 }),
+    contextCards: paragraphs.map(({ id }) => card({ id, paragraphIds: [id] })) })
+  const result = buildPromptPlan(input)
+  eq(result.kind, 'fim')
+  eq(result.suffix, '')
+  eq(result.targetDelivery, { kind: 'tail', chars: result.prompt.match(/目/g).length })
+  eq(result.delivery.get('b'), result.targetDelivery)
+  eq(result.delivery.get('a').kind, 'omitted')
+  eq(result.delivery.get('c').kind, 'omitted')
+})
+
+test('笔记分类保持组内次序，优先保留写作要求，旧数据与非法分类按普通参考处理', () => {
+  const contextCards = ['background', 'reference', 'character', 'requirement', 'requirement'].map((category, i) =>
+    noteCard({ category, id: String(i), label: '笔记', text: `内容${i}` }))
+  const full = buildPrompt(makePromptInput({ contextCards }))
+  const order = ['【写作要求】', '内容3', '内容4', '【人物设定】', '内容2', '【背景资料】', '内容0', '【普通参考】', '内容1']
+  let last = -1
+  for (const text of order) {
+    const index = full.promptPreview.indexOf(text)
+    eq(index > last, true, text)
+    last = index
+  }
+  const clipped = buildPrompt(makePromptInput({ contextCards: [{ ...contextCards[1], text: '冗长'.repeat(2000) }, contextCards[3]],
+    settings: settings({ contextWindow: 700, maxTokens: 150 }) }))
+  eq(clipped.delivery.get('3').kind, 'full')
+  eq(clipped.delivery.get('1').kind, 'omitted')
+  includes(clipped.promptPreview, '内容3')
+  excludes(clipped.promptPreview, '冗长')
+  eq(normalizeStoredContext({ cards: [noteCard(), noteCard({ id: 'x', category: 'constructor' })] }).cards.map((c) => c.category),
+    ['reference', 'reference'])
+})
+
 test('context-cards: 读回无效数据时返回空配置，不抛错', () => {
   eq(normalizeStoredContext(undefined), emptyStoredContext())
   eq(normalizeStoredContext('nope'), emptyStoredContext())
@@ -3337,11 +3438,72 @@ test('outline: 注入文本只含标题与层级（可选要点），不含正�
   eq(indentOf(OUTLINE_MAX_LEVEL), OUTLINE_MAX_LEVEL - 1)
 })
 
+test('outline: 覆盖检查能发现游离段落与同级重复映射', () => {
+  const paragraphs = [olPara('p1', '甲'), olPara('p2', '乙'), olPara('p3', '丙')]
+  const nodes = [
+    olNode('章', 1, ['p1', 'p2']),
+    olNode('节一', 2, ['p1']),
+    olNode('节二', 2, ['p1']),
+  ]
+  const coverage = outlineCoverage(nodes, paragraphs)
+  eq(coverage.missing, [3])
+  eq(coverage.overlaps, 1)
+  eq(coverage.mapped, 2)
+})
+
 // ============================================================
 // outline-extract.ts —— 提示词 / 截断 / JSON 解析与映射
 // ============================================================
 
 const olPara = (id, text) => ({ id, text })
+
+test('outline: 检查层级范围、顺序和空段，拒绝跨章重提', () => {
+  const paras = [olPara('a', '甲'), olPara('blank', '  '), olPara('b', '乙'), olPara('c', '丙')]
+  const nodes = [olNode('甲章', 1, ['a', 'c']), olNode('甲节', 2, ['b', 'a']), olNode('乙章', 1, ['b'])]
+  const coverage = outlineCoverage(nodes, paras)
+  eq(coverage.total, 3)
+  eq(coverage.missingParents, 1)
+  eq(coverage.gaps, 1)
+  eq(coverage.outOfOrder, 1)
+  eq(outlineChapterScope(nodes, paras, 'a'), null)
+})
+
+test('outline-extract: 分批段号映射回原文，空段不发送，单段截断有记录', async () => {
+  const calls = stubFetch(() => jsonResponse({ choices: [{ message: { content: '{"nodes":[{"title":"章","paragraphs":[1]}]}' } }] }))
+  try {
+    const progress = []
+    const result = await extractOutline({
+      settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm', contextWindow: 64000 }),
+      paragraphs: [olPara('a', '甲'.repeat(13000)), olPara('empty', '  '), olPara('b', '乙'.repeat(12000))],
+      onProgress: (step) => progress.push(step),
+    })
+    eq(result.nodes?.map((node) => node.paragraphIds), [['a'], ['b']])
+    eq(result.clippedParagraphIds, ['a'])
+    eq(result.covered, { used: 2, total: 2 })
+    eq(progress, [{ batch: 1, total: 2 }, { batch: 2, total: 2 }])
+    eq(calls.length, 2)
+    includes(JSON.parse(calls[1].init.body).messages[1].content, '【第 1 段】乙')
+  } finally {
+    restoreFetch()
+  }
+})
+
+test('outline-extract: 窗口不足或批次过多不发请求，单批条目超限不静默截断', async () => {
+  const nodes = Array.from({ length: OUTLINE_MAX_NODES + 1 }, () => ({ title: '章', paragraphs: [1] }))
+  const calls = stubFetch(() => jsonResponse({ choices: [{ message: { content: JSON.stringify({ nodes }) } }] }))
+  const config = settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm', contextWindow: 4000, maxTokens: 2000 })
+  try {
+    const paragraphs = [olPara('p', '正文')]
+    eq((await extractOutline({ settings: { ...config, maxTokens: 4000 }, paragraphs })).error?.kind, 'context')
+    const many = nodes.map((_, i) => olPara(String(i), '字'.repeat(2000)))
+    eq((await extractOutline({ settings: config, paragraphs: many })).error?.kind, 'context')
+    eq(calls.length, 0)
+    eq((await extractOutline({ settings: config, paragraphs })).error?.kind, 'context')
+    eq(calls.length, 1)
+  } finally {
+    restoreFetch()
+  }
+})
 
 test('outline-extract: 提示词要求 JSON + 层级 + 段落映射', () => {
   const messages = buildOutlineMessages([olPara('p1', '第一段'), olPara('p2', '第二段')])
@@ -3538,9 +3700,10 @@ test('大文章：extractOutline 真的按窗口预算裁剪（端到端，不�
       paragraphs: paras,
     })
     eq(result.ok, true)
-    // 阈值收到真正体现预算生效的量级（只靠字符闸门会送 ~310 段）；covered 缺失时用 NaN 让断言必红
-    eq(result.truncated, true)
-    ok((result.covered?.used ?? Number.NaN) < 120, `8000 窗口不该送 ${result.covered?.used} 段`)
+    // 分批提取后，covered 表示完整覆盖，调用次数证明预算确实生效
+    eq(result.truncated, false)
+    eq(result.covered?.used, paras.length)
+    ok(calls.length > 1, `8000 窗口应拆成多批，实际 ${calls.length} 批`)
     // 整体 prompt + max_tokens 不能超过窗口，否则这次修复等于没接上
     const body = JSON.parse(calls[0].init.body)
     const promptTokens = body.messages.reduce((n, m) => n + estimateTokens(m.content), 0)

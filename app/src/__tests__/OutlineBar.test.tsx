@@ -84,7 +84,7 @@ describe('大纲条（正文下方常驻结构）', () => {
     render(<OutlineBar />)
     const current = document.querySelector('.outline-chip--current')
     // 用户想知道的是「我在第一节」，不是「我在第一章」
-    expect(current?.textContent).toBe('第一节')
+    expect(current?.textContent).toBe('1.1第一节')
   })
 
   it('点条目会定位到它覆盖的正文', async () => {
@@ -146,7 +146,7 @@ describe('大纲条（正文下方常驻结构）', () => {
       },
     })
     render(<OutlineBar />)
-    expect(document.querySelector('.outline-chip--current')?.textContent).toBe('第二章')
+    expect(document.querySelector('.outline-chip--current')?.textContent).toBe('2第二章')
 
     await user.click(screen.getByRole('button', { name: '收起大纲条' }))
     expect(document.querySelector('.outline-chip--current')).toBeNull()
@@ -155,7 +155,7 @@ describe('大纲条（正文下方常驻结构）', () => {
     await user.click(screen.getByRole('button', { name: '展开大纲条' }))
     // 条目区重新挂载：当前条目必须重新成为高亮那个，而且要被滚进可视区
     const current = document.querySelector('.outline-chip--current')
-    expect(current?.textContent).toBe('第二章')
+    expect(current?.textContent).toBe('2第二章')
     expect(scrollIntoView).toHaveBeenCalled()
     expect(scrollIntoView.mock.contexts).toContain(current)
     Element.prototype.scrollIntoView = original

@@ -94,6 +94,13 @@ describe('正文的大纲标注', () => {
     expect(screen.getByLabelText('第 2 段正文').closest('.para')?.querySelector('.para-dot')).toBeNull()
   })
 
+  it('跳转到不连续的映射时跳过中间未关联的段落', () => {
+    seed(['甲', '乙', '丙'], (ids) => [node('o1', '第一章', [ids[0], ids[2]])])
+    render(<Editor />)
+    act(() => { state().locateOutlineNode('o1') })
+    expect([...document.querySelectorAll('.para--located')].map((el) => el.getAttribute('data-para-index'))).toEqual(['1', '3'])
+  })
+
   it('定位到某条大纲时，只有它覆盖的段落被高亮', () => {
     seed(['甲', '乙', '丙'], (ids) => [node('o1', '第一章', [ids[0], ids[1]])])
     const { rerender } = render(<Editor />)

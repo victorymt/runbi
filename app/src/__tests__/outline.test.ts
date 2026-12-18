@@ -81,6 +81,7 @@ describe('大纲 store（阶段一）', () => {
     await extracting
     await sleep(60) // 等写盘队列
 
+    expect(state().toasts).toHaveLength(0)
     // B 的大纲必须还是空的：A 的结果不能污染 B
     expect(state().outline.nodes).toHaveLength(0)
     expect((await loadDocOutline(b.id)).nodes).toHaveLength(0)
@@ -294,6 +295,90 @@ describe('大纲 store（阶段一）', () => {
     const second = state().extractDocOutline()
     await Promise.all([first, second])
     expect(calls).toBe(1)
+    fetchSpy.mockRestore()
+  })
+
+  it('重新提取先生成预览，应用后旧大纲可恢复', async () => {
+    const doc = docWith(['甲段', '乙段'])
+    seedState({ doc, settings: { ...DEFAULT_SETTINGS, apiKey: 'k', baseUrl: 'https://x.test/v1', model: 'm' } })
+    seedOutline(doc, [node('原章节', 1, [doc.paragraphs[0].id])])
+    const old = state().outline
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ choices: [{ message: { content: '{"nodes":[{"title":"新版","paragraphs":[1,2]}]}' } }] })),
+    )
+    expect(await state().extractDocOutline()).toBe(true)
+    expect(state().outline).toBe(old)
+    expect(state().outlinePreview?.next.nodes[0].title).toBe('新版')
+    expect(state().applyOutlinePreview()).toBe(true)
+    expect(state().outline.nodes[0].title).toBe('新版')
+    expect(state().outline.adopted).toBe(false)
+    state().restoreOutlinePrevious()
+    expect(state().outline.nodes[0].title).toBe('原章节')
+    fetchSpy.mockRestore()
+  })
+
+  it('在途改动和预览后的改动都不能被旧提取结果覆盖', async () => {
+    const doc = docWith(['甲段'])
+    seedState({ doc, settings: { ...DEFAULT_SETTINGS, apiKey: 'k', baseUrl: 'https://x.test/v1', model: 'm' } })
+    seedOutline(doc, [node('原章')])
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ choices: [{ message: { content: '{"nodes":[{"title":"旧结果","paragraphs":[1]}]}' } }] }),
+    )
+    try {
+      const pending = state().extractDocOutline()
+      state().updateOutlineNode('n-原章', { title: '手改' })
+      expect(await pending).toBe(false)
+      expect(state().outlinePreview).toBeNull()
+      expect(await state().extractDocOutline()).toBe(true)
+      useApp.setState({ doc: { ...doc, paragraphs: [makeParagraph('改过的正文')] } })
+      expect(state().applyOutlinePreview()).toBe(false)
+      expect(state().outlinePreview).toBeNull()
+      expect(levels()).toEqual(['1手改'])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('后续批次失败不覆盖原大纲，超长段提示跟随恢复上一版', async () => {
+    const doc = docWith(['甲'.repeat(13000), '乙'.repeat(12000)])
+    seedState({ doc, settings: { ...DEFAULT_SETTINGS, apiKey: 'k', baseUrl: 'https://x.test/v1', model: 'm', contextWindow: 64000 } })
+    seedOutline(doc, [node('原章')])
+    const base = state().outline
+    const success = async () => Response.json({ choices: [{ message: { content: '{"nodes":[{"title":"新章","paragraphs":[1]}]}' } }] })
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(success).mockImplementationOnce(success)
+      .mockResolvedValueOnce(Response.json({ choices: [] }))
+    try {
+      expect(await state().extractDocOutline()).toBe(false)
+      expect(state().toasts.at(-1)?.text).toContain('第 2/2 批提取失败')
+      expect(state().outline).toBe(base)
+      expect(state().outlinePreview).toBeNull()
+      expect(await state().extractDocOutline()).toBe(true)
+      expect(state().applyOutlinePreview()).toBe(true)
+      state().clearOutline()
+      state().restoreOutlinePrevious()
+      expect(state().outline.clippedParagraphIds).toEqual([doc.paragraphs[0].id])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('只重提当前章时保留其他章节和采纳状态', async () => {
+    const doc = docWith(['开篇', '新加入', '结尾', '另一章'])
+    const ids = doc.paragraphs.map((p) => p.id)
+    seedState({ doc, activeParagraphId: ids[1], settings: { ...DEFAULT_SETTINGS, apiKey: 'k', baseUrl: 'https://x.test/v1', model: 'm' } })
+    const other = { ...node('其他章', 1, [ids[3]]), note: '保留我' }
+    seedOutline(doc, [node('本章', 1, [ids[0], ids[2]]), other])
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ choices: [{ message: { content: '{"nodes":[{"title":"新版","paragraphs":[1,2,3]}]}' } }] })),
+    )
+    expect(await state().extractDocOutline('chapter')).toBe(true)
+    const body = String(fetchSpy.mock.calls[0][1]?.body)
+    expect(body).toContain('新加入')
+    expect(body).not.toContain('另一章')
+    expect(state().applyOutlinePreview()).toBe(true)
+    expect(state().outline.adopted).toBe(true)
+    expect(state().outline.nodes[1]).toBe(other)
+    expect(state().outline.nodes[0].paragraphIds).toEqual(ids.slice(0, 3))
     fetchSpy.mockRestore()
   })
 

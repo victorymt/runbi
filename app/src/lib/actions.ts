@@ -9,6 +9,23 @@
 import type { ActionMeta, AiActionId, ApplyMode } from '../types'
 import { newId } from './paragraphs.ts'
 
+/** 固定 id 让已改名的预设仍可识别。只有保存草稿时才进入用户的动作列表。 */
+export const NOVEL_PRESETS: ActionMeta[] = [
+  { id: 'novel-polish', label: '小说润色', hint: '保留叙述口吻，理顺句子',
+    instruction: '润色【目标段落】，理顺指代、动作顺序和句子衔接。保留有意的停顿、人物口癖和叙述者的用词，尽量少改。' },
+  { id: 'novel-rewrite', label: '小说改写', hint: '换一种写法，保持情节与视角',
+    instruction: '重写【目标段落】，用新的句式和动作描写呈现同一场景。保留信息揭示的顺序、人物动机和叙述距离，让首尾自然接续前后文。' },
+  { id: 'novel-detail', label: '细节扩写', hint: '用感官与动作补足现场感',
+    instruction: '扩写【目标段落】，围绕已有动作补一两处视角人物能察觉的声音、触感或细小反应。让细节服务于当下情绪，停在原段的情节落点。' },
+  { id: 'novel-dialogue', label: '对话优化', hint: '让人物说话各有分寸',
+    instruction: '优化【目标段落】的对话，根据人物关系、当下目的和各自口吻调整措辞、停顿和潜台词。保留说话人、轮次和关键信息，删去双方已知的解释。' },
+  { id: 'novel-natural', label: '去 AI 味', hint: '删去套话和重复的情绪解释',
+    instruction: '精修【目标段落】，删去空泛评价、堆砌的比喻、机械排比和段尾总结。已有动作足以传达情绪时，省掉重复解释。保留原文具体而独特的表达。' },
+  { id: 'novel-rhythm', label: '节奏调整', hint: '调整句子长短与停顿',
+    instruction: '根据前后文调整【目标段落】的叙事节奏。紧张处缩短句子、让动作紧接，缓和处给观察与反应留出停顿。保持事件顺序和段尾悬念。' },
+].map((preset) => ({ ...preset, defaultMode: 'replace', useFollowing: true,
+  systemExtra: '只处理目标段落，保持原有视角、时态和人物设定。不要新增情节，不要提前写出后文。' }))
+
 /** 内置的五个一键动作。用户改过之后以 settings.actions 为准，这些只是初始值。 */
 export const DEFAULT_ACTIONS: ActionMeta[] = [
   {

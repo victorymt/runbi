@@ -14,6 +14,7 @@ import {
   TEMPERATURE_MIN,
 } from '../lib/limits'
 import { PROVIDER_PRESETS } from '../lib/storage'
+import { normalizeSmartWindow, SMART_AFTER_LIMIT, SMART_BEFORE_LIMIT, SMART_CHAR_MAX } from '../lib/smart-window'
 import { testConnection, testFimConnection } from '../lib/ai'
 import { DEEPSEEK_FIM_ENDPOINT, DEEPSEEK_FIM_MODEL, fimModelOf, isFimActive } from '../lib/fim'
 import { DEFAULT_SYSTEM_PROMPT } from '../lib/context'
@@ -123,6 +124,7 @@ function NumberField({
 export function SettingsSheet() {
   const sheet = useApp((s) => s.sheet)
   const settings = useApp((s) => s.settings)
+  const smart = normalizeSmartWindow(settings.smartWindow)
   const proxyHint = useProxyHint()
   const updateSettings = useApp((s) => s.updateSettings)
   const closeSheet = useApp((s) => s.closeSheet)
@@ -511,6 +513,35 @@ export function SettingsSheet() {
 
         <div className="field">
           <div className="field-label">自动上下文窗口</div>
+          <div className="row" role="group" aria-label="自动上下文模式">
+            {[false, true].map((enabled) => (
+              <button type="button" key={String(enabled)} aria-pressed={smart.enabled === enabled}
+                className={smart.enabled === enabled ? 'chip chip--on' : 'chip'}
+                onClick={() => updateSettings({ smartWindow: { ...smart, enabled } })}>
+                {enabled ? '智能窗口' : '固定段数'}
+              </button>
+            ))}
+          </div>
+          {smart.enabled ? (
+            <>
+              {(['before', 'after'] as const).map((side) => {
+                const name = side === 'before' ? '前文' : '后文'
+                const max = side === 'before' ? SMART_BEFORE_LIMIT : SMART_AFTER_LIMIT
+                return (
+                  <div className="row row--between" key={side}>
+                    <label htmlFor={`smart-${side}`} className="field-hint">{name}字数上限（最多 {max} 段）</label>
+                    <NumberField id={`smart-${side}`} label={`${name}字数上限`} value={smart[side]} min={0}
+                      max={SMART_CHAR_MAX} wide onChange={(value) => updateSettings({ smartWindow: { ...smart, [side]: value } })} />
+                  </div>
+                )
+              })}
+              <label className="row small">
+                <input type="checkbox" checked={smart.stopAtChapter}
+                  onChange={(e) => updateSettings({ smartWindow: { ...smart, stopAtChapter: e.target.checked } })} />
+                遇到章节边界停止
+              </label>
+            </>
+          ) : (
           <div className="row">
             <label className="field-hint" htmlFor="st-autoprev">
               前
@@ -537,8 +568,9 @@ export function SettingsSheet() {
             />
             <span className="field-hint">段</span>
           </div>
+          )}
           <div className="field-hint">
-            切段落时自动带上的相邻段落数（默认前 3 后 1，0 表示不自动带）。改完当前段落立即生效。
+            {smart.enabled ? '优先保留整段，单段超长时截取靠近目标的文字。' : '默认前 3 段、后 1 段。'}填 0 表示不自动带。
           </div>
         </div>
 

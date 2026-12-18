@@ -12,6 +12,13 @@ import {
   nodeSyncState,
   OUTLINE_INDENT_PX,
   OUTLINE_MAX_LEVEL,
+  outlineCoverage,
+  outlineChanges,
+  outlineNumbers,
+  outlineChapterScope,
+  nodeForParagraph,
+  siblingAnchors,
+  subtreeRange,
 } from '../lib/outline'
 import type { OutlineNode } from '../types'
 import { deviatingNodeIds } from '../lib/outline-check'
@@ -51,6 +58,12 @@ export function OutlineSheet() {
   const doc = useApp((s) => s.doc)
   const outline = useApp((s) => s.outline)
   const loading = useApp((s) => s.outlineLoading)
+  const progress = useApp((s) => s.outlineProgress)
+  const preview = useApp((s) => s.outlinePreview)
+  const applyPreview = useApp((s) => s.applyOutlinePreview)
+  const discardPreview = useApp((s) => s.discardOutlinePreview)
+  const cancelExtraction = useApp((s) => s.cancelOutlineExtraction)
+  const activeParagraphId = useApp((s) => s.activeParagraphId)
   const readOnly = useApp((s) => s.readOnly)
   const closeSheet = useApp((s) => s.closeSheet)
   const extract = useApp((s) => s.extractDocOutline)
@@ -60,6 +73,7 @@ export function OutlineSheet() {
   const updateNodeAction = useApp((s) => s.updateOutlineNode)
   const restorePrevious = useApp((s) => s.restoreOutlinePrevious)
   const dragNode = useApp((s) => s.dragOutlineNode)
+  const moveNode = useApp((s) => s.moveOutlineNode)
   const changeLevel = useApp((s) => s.changeOutlineLevel)
   const markSynced = useApp((s) => s.markOutlineNodeSynced)
   const clearOutline = useApp((s) => s.clearOutline)
@@ -92,12 +106,20 @@ export function OutlineSheet() {
   const [draftNote, setDraftNote] = useState('')
   /** 刚新增的节点：渲染后自动聚焦 */
   const [justAdded, setJustAdded] = useState<string | null>(null)
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const [compact, setCompact] = useState(true)
 
   const editingRef = useRef<HTMLInputElement | null>(null)
   const noteRef = useRef<HTMLTextAreaElement | null>(null)
 
   const open = sheet === 'outline'
   const nodes = outline.nodes
+  const numbers = useMemo(() => outlineNumbers(nodes), [nodes])
+  const current = open ? nodeForParagraph(nodes, activeParagraphId) : null
+  const chapter = useMemo(
+    () => open && doc ? outlineChapterScope(nodes, doc.paragraphs, activeParagraphId) : null,
+    [open, doc, nodes, activeParagraphId],
+  )
   /** 本轮还没被忽略的问题 */
   const visibleIssues = useMemo(
     () => (check?.issues ?? []).filter((i) => !dismissed.includes(i.id)),
@@ -140,14 +162,36 @@ export function OutlineSheet() {
   // 就会退化成 O(节点数 × 段数)。
   const rangeLabels = useMemo(() => {
     const map = new Map<string, string>()
-    if (!doc) return map
+    if (!open || !doc) return map
     const index = paragraphIndex(doc.paragraphs)
     for (const node of nodes) {
       const range = paragraphRangeOf(node, doc.paragraphs, index)
       if (range) map.set(node.id, rangeLabel(range))
     }
     return map
-  }, [nodes, doc])
+  }, [open, nodes, doc])
+  const coverage = useMemo(
+    () => open && doc ? outlineCoverage(preview?.next.nodes ?? nodes, doc.paragraphs) : null,
+    [open, doc, nodes, preview],
+  )
+  const changes = useMemo(() => preview ? outlineChanges(nodes, preview.next.nodes) : null, [nodes, preview])
+  const clippedCount = (preview?.next ?? outline).clippedParagraphIds?.length ?? 0
+  const hiddenIds = useMemo(() => {
+    const hidden = new Set<string>()
+    let collapsedLevel: number | null = null
+    for (const node of nodes) {
+      if (collapsedLevel !== null) {
+        if (node.level > collapsedLevel) {
+          hidden.add(node.id)
+          continue
+        }
+        collapsedLevel = null
+      }
+      if (collapsed.has(node.id)) collapsedLevel = node.level
+    }
+    return hidden
+  }, [collapsed, nodes])
+  const parents = nodes.filter((node, i) => nodes[i + 1]?.level > node.level)
   /** 拖拽手柄的提示：只读和「没有兄弟」是两回事，别都写成「无需排序」 */
   const dragHint = (node: OutlineNode): string => {
     if (readOnly) return '只读状态下不能调整顺序'
@@ -168,8 +212,8 @@ export function OutlineSheet() {
     setEditingId(null)
     setNoteId(null)
     setJustAdded(null)
-  }, [open])
-
+    setCollapsed(new Set())
+  }, [open, doc?.id])
 
   // 新增节点后自动进入编辑并聚焦：少一次点击
   useEffect(() => {
@@ -179,6 +223,7 @@ export function OutlineSheet() {
       setJustAdded(null)
       return
     }
+    setCollapsed(new Set())
     setEditingId(justAdded)
     setDraftTitle(node.title)
     setJustAdded(null)
@@ -234,18 +279,82 @@ export function OutlineSheet() {
     clearOutline()
   }
 
-  const canExtract = Boolean(doc) && !loading && !readOnly
+  function moveByKey(index: number, direction: -1 | 1) {
+    const node = nodes[index]
+    const anchors = siblingAnchors(nodes, node.id)
+    const position = anchors.indexOf(index)
+    const target = direction < 0 ? anchors[position - 1] : anchors[position + 2]
+    if (position < 0 || target === undefined) return
+    const length = subtreeRange(nodes, index).end - index
+    moveNode(node.id, target > index ? target - length : target)
+  }
+
+  const canExtract = Boolean(doc) && !loading && !readOnly && !checkLoading
   const emptyDoc = !doc || doc.paragraphs.every((p) => !p.text.trim())
   // 拆成变量而不是在 JSX 里挂两层三元：下面 title 与按钮文案都要用同一份判断
   const extractLabel = (() => {
-    if (loading) return '提取中'
+    if (loading) return progress ? `提取中 ${progress.batch}/${progress.total}` : '提取中'
     return nodes.length ? '按正文重新提取' : '从当前正文提取大纲'
   })()
-  const extractTitle = emptyDoc ? '正文还是空的，先写几段再提取' : readOnly ? '只读模式下不能提取' : undefined
+  const extractTitle = (() => {
+    if (emptyDoc) return '正文还是空的，先写几段再提取'
+    if (readOnly) return '只读模式下不能提取'
+    return '长文会分批提取，每批发送一次 AI 请求'
+  })()
   // 清空后 previous 还在：空态要指向「恢复上一版」。只读下那个按钮是禁用的，文案不能再叫用户去点
   const previousHint = readOnly
     ? '内容还在；退出只读后可以用「恢复上一版」找回来。'
     : '内容还在，点下面的「恢复上一版」就能找回来；也可以重新从正文提取。'
+
+  const coverageSummary = nodes.length > 0 && coverage && (
+    <div className="outline-coverage">
+      <p className="kicker">正文覆盖 {coverage.mapped}/{coverage.total} 段 · 仅统计非空段</p>
+      {coverage.missing.length > 0 && <p>未映射 {coverage.missing.length} 段，包括第 {coverage.missing.slice(0, 12).join('、')} 段。</p>}
+      {coverage.overlaps > 0 && <p>同层条目重复覆盖 {coverage.overlaps} 段。</p>}
+      {coverage.missingParents > 0 && <p>有 {coverage.missingParents} 个子条目的段落超出上级范围。</p>}
+      {coverage.empty.length > 0 && <p>有 {coverage.empty.length} 个条目没有可定位的正文。</p>}
+      {coverage.outOfOrder > 0 && <p>有 {coverage.outOfOrder} 个条目的顺序与正文不符。</p>}
+      {coverage.gaps > 0 && <p>有 {coverage.gaps} 个条目覆盖的正文不连续。</p>}
+      {clippedCount > 0 && <p>有 {clippedCount} 段超长正文只发送了开头。</p>}
+    </div>
+  )
+
+  if (preview && changes) {
+    const next = preview.next.nodes
+    const labels = outlineNumbers(next)
+    const positions = paragraphIndex(preview.paragraphs)
+    return (
+      <Sheet key="preview" open={open} title="重新提取预览" onClose={discardPreview} foot={
+        <>
+          <button type="button" className="btn btn--primary outline-extract" onClick={applyPreview} disabled={readOnly}>应用提取结果</button>
+          <button type="button" className="btn" onClick={discardPreview}>放弃预览</button>
+        </>
+      }>
+        <div className="card-list">
+          <p className="note-block-text">
+            {preview.chapterTitle ? `仅替换「${preview.chapterTitle}」` : '替换整份大纲并保存为草稿'}，正文保持不变。
+            新增 {changes.added.length} 条，删除 {changes.removed.length} 条，修改 {changes.changed.length} 条。
+          </p>
+          {coverageSummary}
+          {changes.removed.length > 0 && <p className="note-block-text">将删除「{changes.removed.map((node) => node.title).join('」、「')}」</p>}
+          <ol className="outline-preview-list">
+            {next.map((node, i) => {
+              const range = paragraphRangeOf(node, preview.paragraphs, positions)
+              const diff = changes.changed.find((item) => item.node === node)
+              return (
+                <li key={node.id}>
+                  <strong>{labels[i]} {node.title}</strong> · {range ? rangeLabel(range) : '无正文'}
+                  {changes.added.includes(node) && <span className="outline-tag">新增</span>}
+                  {diff && <p className="outline-note">{diff.changes.join('、')}</p>}
+                  {node.note && <p className="outline-note">{node.note}</p>}
+                </li>
+              )
+            })}
+          </ol>
+        </div>
+      </Sheet>
+    )
+  }
 
   return (
     <Sheet
@@ -256,7 +365,7 @@ export function OutlineSheet() {
         <>
           <button
             type="button"
-            className="btn btn--primary btn--block"
+            className="btn btn--primary outline-extract"
             onClick={() => void extract()}
             disabled={!canExtract || emptyDoc}
             title={extractTitle}
@@ -264,13 +373,14 @@ export function OutlineSheet() {
             {loading && <span className="spinner" />}
             {extractLabel}
           </button>
-          <button type="button" className="btn btn--block" onClick={closeSheet}>
-            完成
+
+          <button type="button" className="btn" onClick={loading ? cancelExtraction : closeSheet}>
+            {loading ? '取消提取' : '完成'}
           </button>
         </>
       }
     >
-      <div className="card-list">
+      <div className="card-list" inert={loading}>
         {/* 状态提示：草稿 / 过期 / 已采纳，三者互斥且只在有内容时显示 */}
         {nodes.length > 0 && !outline.adopted && (
           <div className="note-block">
@@ -292,24 +402,21 @@ export function OutlineSheet() {
             </p>
           </div>
         )}
+        {coverageSummary}
 
         {/* 语义偏离检查：显式触发，不自动。结果是一段可读说明，不自动标红 */}
         {nodes.length > 0 && outline.adopted && (
-          <div className="note-block">
-            <p className="kicker">合理性检查</p>
+          <div className={check || checkLoading ? 'note-block' : 'row row--wrap outline-check-actions'}>
             {checkLoading ? (
               <p className="note-block-text">
                 <span className="spinner" /> 正在对照大纲读一遍正文…
               </p>
             ) : !check ? (
               <>
-                <p className="note-block-text">
-                  对照大纲通读一遍正文，指出哪些地方写得偏离了对应条目。
-                  这是结构标注之外的另一条线：会发起一次请求，结果只在本机内存里。
-                </p>
-                <button type="button" className="btn btn--sm" onClick={() => void runCheck()} disabled={readOnly}>
+                <button type="button" className="btn btn--sm" onClick={() => void runCheck()} disabled={readOnly || loading}>
                   检查是否跑偏
                 </button>
+                <span className="field-hint">AI 检查 · 1 次请求</span>
               </>
             ) : (
               <>
@@ -374,6 +481,27 @@ export function OutlineSheet() {
           </div>
         )}
 
+        {nodes.length > 0 && (
+          <div className="row row--wrap outline-browse-actions">
+            {chapter && !readOnly && (
+              <button type="button" className="btn btn--sm" disabled={!canExtract} onClick={() => void extract('chapter')}>
+                仅重提当前章
+              </button>
+            )}
+            {parents.length > 0 && (
+              <button type="button" className="btn btn--sm" onClick={() => setCollapsed(
+                hiddenIds.size ? new Set() : new Set(parents.map((node) => node.id)),
+              )}>{hiddenIds.size ? '展开全部' : '收起全部'}</button>
+            )}
+            <button type="button" className="btn btn--sm" aria-pressed={compact} onClick={() => setCompact(!compact)}>紧凑显示</button>
+            {current && (
+              <button type="button" className="btn btn--sm" onClick={() => {
+                setCollapsed(new Set())
+                requestAnimationFrame(() => document.getElementById(`outline-row-${current.id}`)?.scrollIntoView?.({ block: 'nearest' }))
+              }}>当前条目</button>
+            )}
+          </div>
+        )}
         {nodes.length === 0 ? (
           <div className="empty">
             {/* 清空后 previous 还在：这时空态必须指向「恢复上一版」，否则用户以为内容没了 */}
@@ -391,12 +519,15 @@ export function OutlineSheet() {
             </div>
           </div>
         ) : (
-          <ul className="outline-list">
+          <ul className={`outline-list${compact ? ' outline-list--compact' : ''}`}>
             {nodes.map((node, index) => {
-              const state = nodeSyncState(node, outline)
+              if (hiddenIds.has(node.id)) return null
+              const state = rangeLabels.has(node.id) ? nodeSyncState(node, outline) : 'unwritten'
               return (
                 <li
                   key={node.id}
+                  id={`outline-row-${node.id}`}
+                  aria-current={node.id === current?.id ? 'location' : undefined}
                   className={`outline-row${drag.isDragging(index) ? ' outline-row--dragging' : ''}${
                     drag.placeholderAt(index) ? ` outline-row--drop-${drag.placeholderAt(index)}` : ''
                   }`}
@@ -409,14 +540,20 @@ export function OutlineSheet() {
                     type="button"
                     className={`outline-no${limitsOf(node.id).drag ? ' outline-no--drag' : ''}`}
                     aria-label={`拖动「${node.title}」调整同级顺序`}
+                    aria-keyshortcuts="ArrowUp ArrowDown"
                     title={dragHint(node)}
                     disabled={!limitsOf(node.id).drag}
                     onPointerDown={(e) => drag.onHandlePointerDown(index, e)}
                     onPointerMove={drag.onHandlePointerMove}
                     onPointerUp={drag.onHandlePointerUp}
                     onPointerCancel={drag.onHandlePointerCancel}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+                      event.preventDefault()
+                      moveByKey(index, event.key === 'ArrowUp' ? -1 : 1)
+                    }}
                   >
-                    {index + 1}
+                    {numbers[index]}
                   </button>
                   <div className="outline-main">
                     {editingId === node.id ? (
@@ -473,10 +610,34 @@ export function OutlineSheet() {
                         />
                       </div>
                     ) : (
-                      node.note && <p className="outline-note">{node.note}</p>
+                      node.note && (
+                        <details className="outline-note-details" open={!compact}>
+                          <summary>要点</summary>
+                          <p className="outline-note">{node.note}</p>
+                        </details>
+                      )
                     )}
 
                     <div className="outline-meta">
+                      {nodes[index + 1]?.level > node.level && (
+                        <button
+                          type="button"
+                          className="outline-collapse"
+                          aria-label={`${collapsed.has(node.id) ? '展开' : '收起'}「${node.title}」`}
+                          aria-expanded={!collapsed.has(node.id)}
+                          title={collapsed.has(node.id) ? '展开子条目' : '收起子条目'}
+                          onClick={() =>
+                            setCollapsed((prev) => {
+                              const next = new Set(prev)
+                              if (next.has(node.id)) next.delete(node.id)
+                              else next.add(node.id)
+                              return next
+                            })
+                          }
+                        >
+                          {collapsed.has(node.id) ? '展开' : '收起'}
+                        </button>
+                      )}
                       {state === 'unwritten' && <span className="outline-tag">尚无正文</span>}
                       {state === 'stale' && (
                         <>
@@ -511,65 +672,70 @@ export function OutlineSheet() {
                     </div>
                   </div>
 
-                  <div className="outline-tools">
-                    <button
-                      type="button"
-                      className="card-tool outline-level"
-                      aria-label={`把「${node.title}」升一级`}
-                      title="升一级"
-                      onClick={() => changeLevel(node.id, -1)}
-                      disabled={!limitsOf(node.id).up}
-                    >
-                      ←
-                    </button>
-                    <button
-                      type="button"
-                      className="card-tool outline-level"
-                      aria-label={`把「${node.title}」降一级`}
-                      title="降一级"
-                      onClick={() => changeLevel(node.id, 1)}
-                      disabled={!limitsOf(node.id).down}
-                    >
-                      →
-                    </button>
-                    <button
-                      type="button"
-                      className="card-tool"
-                      aria-label={`给「${node.title}」加要点`}
-                      title="要点"
-                      onClick={() => startNote(node)}
-                      disabled={readOnly || noteId === node.id}
-                    >
-                      ✎
-                    </button>
-                    <button
-                      type="button"
-                      className="card-tool"
-                      aria-label={`在「${node.title}」后加一条`}
-                      title="在它后面加一条"
-                      onClick={() => {
-                        const id = addNode(index)
-                        if (id) setJustAdded(id)
-                      }}
-                      disabled={readOnly}
-                    >
-                      ＋
-                    </button>
-                    <button
-                      type="button"
-                      className="chip-x"
-                      aria-label={`删除「${node.title}」`}
-                      onClick={() => handleRemove(node)}
-                      disabled={readOnly}
-                    >
-                      ✕
-                    </button>
-                  </div>
+                  <details className="outline-actions" open={!compact}>
+                    <summary aria-label={`「${node.title}」的操作`}>⋯</summary>
+                    <div className="outline-tools">
+                      <button
+                        type="button"
+                        className="card-tool outline-level"
+                        aria-label={`把「${node.title}」升一级`}
+                        title="升一级"
+                        onClick={() => changeLevel(node.id, -1)}
+                        disabled={!limitsOf(node.id).up}
+                      >
+                        ←
+                      </button>
+                      <button
+                        type="button"
+                        className="card-tool outline-level"
+                        aria-label={`把「${node.title}」降一级`}
+                        title="降一级"
+                        onClick={() => changeLevel(node.id, 1)}
+                        disabled={!limitsOf(node.id).down}
+                      >
+                        →
+                      </button>
+                      <button
+                        type="button"
+                        className="card-tool"
+                        aria-label={`给「${node.title}」加要点`}
+                        title="要点"
+                        onClick={() => startNote(node)}
+                        disabled={readOnly || noteId === node.id}
+                      >
+                        ✎
+                      </button>
+                      <button
+                        type="button"
+                        className="card-tool"
+                        aria-label={`在「${node.title}」后加一条`}
+                        title="在它后面加一条"
+                        onClick={() => {
+                          const id = addNode(index)
+                          if (id) setJustAdded(id)
+                        }}
+                        disabled={readOnly}
+                      >
+                        ＋
+                      </button>
+                      <button
+                        type="button"
+                        className="chip-x"
+                        aria-label={`删除「${node.title}」`}
+                        onClick={() => handleRemove(node)}
+                        disabled={readOnly}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </details>
                 </li>
               )
             })}
           </ul>
         )}
+
+        <p className="field-hint">长文会分批提取，每批发送一次 AI 请求，可随时取消。</p>
 
         {/* 清空后 nodes 为空，但 previous 还在：这一行必须继续渲染，
             否则「清空后可用『恢复上一版』找回」的承诺就落空了 */}
@@ -611,7 +777,7 @@ export function OutlineSheet() {
             <div className="card-list">
               <div className="field-hint">
                 层级上限 {OUTLINE_MAX_LEVEL} 级（章 / 节 / 条）；删除条目不会改动正文。
-                点标题可以就地改名，点 ✎ 补一句要点。
+                点标题改名，点 ⋯ 调整层级或编辑要点。拖动编号或聚焦后按 ↑ ↓ 调整同级顺序。
               </div>
             </div>
           </div>

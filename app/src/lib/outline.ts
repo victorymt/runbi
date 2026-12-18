@@ -155,6 +155,7 @@ export function normalizeStoredOutline(raw: unknown): StoredOutline {
     extractedAt: typeof r.extractedAt === 'number' && Number.isFinite(r.extractedAt) ? r.extractedAt : 0,
     // 没有节点就不算「已采纳」，否则空大纲会挂着一个无意义的采纳态
     adopted: nodes.length > 0 && r.adopted === true,
+    clippedParagraphIds: Array.isArray(r.clippedParagraphIds) ? cleanIds(r.clippedParagraphIds) : undefined,
     previous:
       prev && typeof prev === 'object'
         ? {
@@ -165,6 +166,7 @@ export function normalizeStoredOutline(raw: unknown): StoredOutline {
                 ? ((prev as { extractedAt: number }).extractedAt)
                 : 0,
             adopted: (prev as { adopted?: unknown }).adopted === true,
+            clippedParagraphIds: Array.isArray(prev.clippedParagraphIds) ? cleanIds(prev.clippedParagraphIds) : undefined,
           }
         : undefined,
   }
@@ -443,23 +445,144 @@ export function outlineToContextText(
   maxLevel: number = OUTLINE_MAX_LEVEL,
   opts: { includeNotes?: boolean } = {},
 ): { text: string; droppedLevels: number[] } {
-  const counters: number[] = []
+  const numbers = outlineNumbers(nodes)
   const lines: string[] = []
   const dropped = new Set<number>()
-  for (const node of nodes) {
+  for (const [index, node] of nodes.entries()) {
     if (node.level > maxLevel) {
       dropped.add(node.level)
       continue
     }
-    counters[node.level - 1] = (counters[node.level - 1] ?? 0) + 1
-    // 更深的计数器要清零：同级换了父级，编号重新开始
-    for (let i = node.level; i < counters.length; i++) counters[i] = 0
-    const path = counters.slice(0, node.level).join('.')
+    const path = numbers[index]
     const indent = '  '.repeat(node.level - 1)
     lines.push(`${indent}${path} ${node.title}`)
     if (opts.includeNotes !== false && node.note) lines.push(`${indent}    · ${node.note}`)
   }
   return { text: lines.join('\n'), droppedLevels: [...dropped].sort((a, b) => a - b) }
+}
+
+export function outlineNumbers(nodes: OutlineNode[]): string[] {
+  const counters: number[] = []
+  return nodes.map(({ level }) => {
+    counters[level - 1] = (counters[level - 1] ?? 0) + 1
+    counters.length = level
+    return counters.join('.')
+  })
+}
+
+/** 覆盖检查独立于模型，采纳和手工修改之后也能重新计算。 */
+export function outlineCoverage(nodes: OutlineNode[], paragraphs: Paragraph[]) {
+  const nonblank = new Set(paragraphs.filter((p) => p.text.trim()).map((p) => p.id))
+  const order = new Map([...nonblank].map((id, i) => [id, i]))
+  const lastStart = new Map<number, number>()
+  let gaps = 0
+  let outOfOrder = 0
+  const existing = new Set(paragraphs.map((p) => p.id))
+  const mapped = new Set<ID>()
+  const byLevel = new Map<number, Set<ID>>()
+  const overlaps = new Set<ID>()
+  const empty: OutlineNode[] = []
+  const missingParents = new Set<string>()
+  const parents: Set<ID>[] = []
+  for (const node of nodes) {
+    const covered = new Set(node.paragraphIds.filter((id) => nonblank.has(id)))
+    if (!node.paragraphIds.some((id) => existing.has(id))) empty.push(node)
+    const peers = byLevel.get(node.level) ?? new Set<ID>()
+    let first = Infinity
+    let last = -1
+    let reversed = false
+    parents.length = node.level - 1
+    for (const id of covered) {
+      const pos = order.get(id)!
+      if (pos < last) reversed = true
+      first = Math.min(first, pos)
+      last = Math.max(last, pos)
+      mapped.add(id)
+      if (peers.has(id)) overlaps.add(id)
+      peers.add(id)
+      if (parents.some((parent) => !parent.has(id))) missingParents.add(node.id)
+    }
+    if (covered.size && last - first + 1 !== covered.size) gaps++
+    if (reversed || first < (lastStart.get(node.level) ?? -1)) outOfOrder++
+    if (covered.size) lastStart.set(node.level, first)
+    byLevel.set(node.level, peers)
+    parents.push(covered)
+  }
+  return {
+    total: nonblank.size,
+    mapped: mapped.size,
+    missing: paragraphs.flatMap((p, i) => nonblank.has(p.id) && !mapped.has(p.id) ? [i + 1] : []),
+    overlaps: overlaps.size,
+    missingParents: missingParents.size,
+    gaps,
+    outOfOrder,
+    empty,
+  }
+}
+
+/** 仅替换一个一级章节。新插入的段落随相邻正文送出，前提是它们未归到其他章节。 */
+export function outlineChapterScope(nodes: OutlineNode[], paragraphs: Paragraph[], activeId: ID | null) {
+  const index = paragraphIndex(paragraphs)
+  const position = activeId ? index.get(activeId) : undefined
+  if (position === undefined) return null
+  for (let start = 0; start < nodes.length;) {
+    const { end } = subtreeRange(nodes, start)
+    const chapter = nodes.slice(start, end)
+    const ids = mappedParagraphIds(chapter)
+    let from = Infinity
+    let to = -1
+    for (const id of ids) {
+      const pos = index.get(id)
+      if (pos === undefined) continue
+      from = Math.min(from, pos)
+      to = Math.max(to, pos)
+    }
+    if (position >= from && position <= to) {
+      const body = paragraphs.slice(from, to + 1)
+      const outside = mappedParagraphIds([...nodes.slice(0, start), ...nodes.slice(end)])
+      if (body.some((p) => outside.has(p.id))) return null
+      return { start, end, title: nodes[start].title, paragraphs: body }
+    }
+    start = end
+  }
+  return null
+}
+
+/** 优先用相同映射识别改名，再用同名识别范围调整。重复标题依序配对。 */
+export function outlineChanges(before: OutlineNode[], after: OutlineNode[]) {
+  const remaining = new Set(before)
+  const matches = new Map<OutlineNode, OutlineNode>()
+  const sameIds = (a: OutlineNode, b: OutlineNode) =>
+    a.paragraphIds.length === b.paragraphIds.length && a.paragraphIds.every((id, i) => b.paragraphIds[i] === id)
+  const match = (compare: (a: OutlineNode, b: OutlineNode) => boolean) => {
+    for (const node of after) {
+      if (matches.has(node)) continue
+      const previous = [...remaining].find((old) => compare(old, node))
+      if (!previous) continue
+      remaining.delete(previous)
+      matches.set(node, previous)
+    }
+  }
+  match((a, b) => a.id === b.id)
+  match((a, b) => a.title === b.title && sameIds(a, b))
+  match((a, b) => a.level === b.level && a.paragraphIds.length > 0 && sameIds(a, b))
+  match((a, b) => a.title === b.title)
+  const matchedBefore = before.filter((node) => !remaining.has(node))
+  const matchedAfter = after.filter((node) => matches.has(node))
+  return {
+    added: after.filter((node) => !matches.has(node)),
+    removed: [...remaining],
+    changed: matchedAfter.flatMap((node, index) => {
+      const previous = matches.get(node)!
+      const changes: string[] = []
+      if (matchedBefore[index] !== previous) changes.push('顺序调整')
+      if (node.title !== previous.title) changes.push(`原名「${previous.title}」`)
+      if (node.level !== previous.level) changes.push('层级调整')
+      if (!sameIds(node, previous)) changes.push('段落映射调整')
+      if ((node.note ?? '') !== (previous.note ?? '')) changes.push('要点变更')
+      return changes.length ? [{ node, changes }] : []
+    }),
+  }
 }
 
 /** 段落的标注状态：待同步（所属节点被改过）或大纲外（不属于任何节点） */

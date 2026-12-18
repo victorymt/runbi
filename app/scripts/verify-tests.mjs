@@ -24,10 +24,170 @@ const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  */
 const MUTATIONS = [
   {
+    name: '分批提取按每批本地段号映射', file: 'src/lib/outline-extract.ts',
+    search: 'await extractBatch(opts, batch)', replace: 'await extractBatch(opts, paragraphs)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '提取预检拒绝超过条目上限的任务', file: 'src/lib/outline-extract.ts',
+    search: 'if (batches.length >= OUTLINE_MAX_NODES) return tooManyNodes()', replace: '',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '单批节点超限不静默丢弃', file: 'src/lib/outline-extract.ts',
+    search: 'if (Array.isArray(raw) && raw.length > OUTLINE_MAX_NODES) return tooManyNodes()', replace: '',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '窗口不足不发提取请求', file: 'src/lib/outline-extract.ts',
+    search: 'if (budget < 128) {', replace: 'if (false) {',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '超长段保留截断提示', file: 'src/lib/outline-extract.ts',
+    search: 'if (p !== paragraphs[start + i]) clippedParagraphIds.push(p.id)', replace: 'if (false) clippedParagraphIds.push(p.id)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '覆盖范围重叠的章节不可单独重提', file: 'src/lib/outline.ts',
+    search: 'if (body.some((p) => outside.has(p.id))) return null', replace: '',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '覆盖检查标出子条目越界', file: 'src/lib/outline.ts',
+    search: 'missingParents: missingParents.size', replace: 'missingParents: 0',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '不连续范围定位跳过未关联的中间段', file: 'src/components/Editor.tsx',
+    search: 'locatedRange.ids?.has(p.id) ?? ', replace: '',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineMarks.test.tsx', '-t', '不连续'] },
+  },
+  {
+    name: '大纲面板折叠隐藏子树', file: 'src/components/OutlineSheet.tsx',
+    search: 'if (hiddenIds.has(node.id)) return null', replace: '',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx', '-t', '折叠章节'] },
+  },
+  {
+    name: '大纲面板方向键移动同级子树', file: 'src/components/OutlineSheet.tsx',
+    search: "moveByKey(index, event.key === 'ArrowUp' ? -1 : 1)", replace: 'event.preventDefault()',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx', '-t', '折叠章节'] },
+  },
+  {
+    name: '大纲条包含层级编号', file: 'src/components/OutlineBar.tsx',
+    search: '{numbers[index]}', replace: '',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineBar.test.tsx'] },
+  },
+  {
+    name: '面板预览标注原名', file: 'src/lib/outline.ts',
+    search: 'if (node.title !== previous.title) changes.push(`原名「${previous.title}」`)', replace: '',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx', '-t', '当前条目定位'] },
+  },
+  {
+    name: '取消大纲提取中止网络请求', file: 'src/store.ts',
+    search: '    extractionRequest?.abort()', replace: '',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx', '-t', '取消提取'] },
+  },
+  {
+    name: '重提先预览再应用', file: 'src/store.ts',
+    search: 'return outline.nodes.length > 0 || get().applyOutlinePreview()', replace: 'return get().applyOutlinePreview()',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts', '-t', '重新提取先生成预览'] },
+  },
+  {
+    name: '陈旧的提取不可覆盖在途编辑', file: 'src/store.ts',
+    search: 'if (get().doc?.paragraphs !== doc.paragraphs || get().outline !== outline)', replace: 'if (get().doc?.paragraphs !== doc.paragraphs)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts', '-t', '在途改动'] },
+  },
+  {
+    name: '预览接受前检查正文版本', file: 'src/store.ts',
+    search: 'if (doc?.paragraphs !== preview.paragraphs || outline !== preview.base)', replace: 'if (outline !== preview.base)',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts', '-t', '在途改动'] },
+  },
+  {
+    name: '只发送当前章节段落', file: 'src/store.ts',
+    search: 'paragraphs: chapter?.paragraphs ?? doc.paragraphs,', replace: 'paragraphs: doc.paragraphs,',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts', '-t', '只重提当前章'] },
+  },
+  {
+    name: '局部替换保留其他章节', file: 'src/store.ts',
+    search: '...nodes, ...outline.nodes.slice(chapter.end)', replace: '...nodes',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts', '-t', '只重提当前章'] },
+  },
+  {
+    name: '分批失败不应用前几批', file: 'src/lib/outline-extract.ts',
+    search: 'if (!result.ok || !result.nodes) {', replace: 'if (!result.ok || !result.nodes) {\n      if (nodes.length) break',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts', '-t', '后续批次失败'] },
+  },
+  {
+    name: '大纲快照恢复超长段提示', file: 'src/store.ts',
+    search: 'clippedParagraphIds: prev.clippedParagraphIds,', replace: '',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts', '-t', '后续批次失败'] },
+  },
+  {
+    name: '关闭当前标签后自动卡跟随最新设置', file: 'src/store.ts',
+    search: '      refreshActiveWindow()\n      persistTabsSnapshot()', replace: '      persistTabsSnapshot()',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/writing.test.tsx'] },
+  },
+  {
+    name: 'FIM 目标段按最终预算报告', file: 'src/lib/context.ts',
+    search: 'if (!chat && targetText) beforeIds.unshift(target)', replace: '',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '智能窗口遇到章节停止', file: 'src/lib/smart-window.ts',
+    search: 'config.stopAtChapter && boundary(', replace: 'false && boundary(',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '智能窗口不拆远处整段', file: 'src/lib/smart-window.ts',
+    search: 'if (!result.length) result.push', replace: 'result.push',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '智能模式保留连续后文', file: 'src/lib/context.ts',
+    search: 'follow && !input.settings.smartWindow?.enabled', replace: 'follow',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '摘录前文按末尾截取', file: 'src/lib/context.ts',
+    search: 'chars.slice(-limit)', replace: 'chars.slice(0, limit)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '发送字数不含省略号', file: 'src/lib/context.ts',
+    search: 'size(sentSuffix) - Number(sentSuffix !== suffix || neighbors.followingClipped)', replace: 'size(sentSuffix)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '优先保留写作要求', file: 'src/lib/context.ts',
+    search: 'prepared.notes.slice().reverse()', replace: 'prepared.notes.slice()',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '预设改名后仍防重', file: 'src/components/ActionEditorSheet.tsx',
+    search: 'a.id === preset.id || ', replace: '',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/writing.test.tsx'] },
+  },
+  {
+    name: '只改笔记分类也能保存', file: 'src/store.ts',
+    search: ' && category === card.category', replace: '',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/writing.test.tsx'] },
+  },
+  {
+    name: '笔记分类导入保留', file: 'src/lib/context-cards.ts',
+    search: 'category: noteCategory(r.category)', replace: "category: 'reference'",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/writing.test.tsx'] },
+  },
+  {
+    name: '收起预览时同步卡片状态', file: 'src/components/ContextSheet.tsx',
+    search: 'const status = builtPreview?.delivery.get(card.id)', replace: 'const status = undefined',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/writing.test.tsx'] },
+  },
+  {
     name: '只剩空白的卡片与目标段提示一致',
-    file: 'src/components/ContextSheet.tsx',
-    search: "preview ? '已扣除目标段'",
-    replace: "text ? '已扣除目标段'",
+    file: 'src/lib/context.ts',
+    search: 'id !== target && original.get(id)',
+    replace: 'id !== target',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx'] },
   },
   {
@@ -533,8 +693,8 @@ const MUTATIONS = [
   {
     name: '切到恢复的标签时补自动上下文',
     file: 'src/store.ts',
-    search: '  if (target.activeParagraphId) {',
-    replace: '  if (target.activeParagraphId && target.contextCards.length < 0) {',
+    search: '\n  refreshActiveWindow()\n  persistTabsSnapshot()',
+    replace: '\n  persistTabsSnapshot()',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/tabs.test.ts'] },
   },
   {
@@ -1210,7 +1370,7 @@ const MUTATIONS = [
   {
     name: '改自动窗口后立即重建当前段落的自动卡',
     file: 'src/store.ts',
-    search: '    if (patch.autoPrev !== undefined || patch.autoNext !== undefined) {',
+    search: '    if (patch.autoPrev !== undefined || patch.autoNext !== undefined || patch.smartWindow !== undefined) {',
     replace: '    if (false) {',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
   },
@@ -1267,7 +1427,7 @@ const MUTATIONS = [
   {
     name: '备注编辑保存写回 store',
     file: 'src/components/ContextSheet.tsx',
-    search: '    updateContextCard(card.id, { label: editLabel, text: editText })',
+    search: '    updateContextCard(card.id, { label: editLabel, text: editText, category: editCategory })',
     replace: '    // 变异：保存不写回',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx'] },
   },
@@ -1602,8 +1762,8 @@ const MUTATIONS = [
   {
     name: '提取结果不写进切换后的文档（跨文档污染）',
     file: 'src/store.ts',
-    search: '    const switchedAway = get().doc?.id !== startedDocId',
-    replace: '    const switchedAway = false',
+    search: '    if (switchedAway || controller.signal.aborted || get().readOnly) return false',
+    replace: '    if (get().readOnly) return false',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
   {
@@ -2000,8 +2160,15 @@ const MUTATIONS = [
   {
     name: '大纲注入文本带层级编号',
     file: 'src/lib/outline.ts',
-    search: '    const path = counters.slice(0, node.level).join(\'.\')',
+    search: '    const path = numbers[index]',
     replace: '    const path = String(node.level)',
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '大纲覆盖检查发现游离段落与重复映射',
+    file: 'src/lib/outline.ts',
+    search: '      if (peers.has(id)) overlaps.add(id)',
+    replace: '      if (false) overlaps.add(id)',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -2254,8 +2421,8 @@ const MUTATIONS = [
   {
     name: 'store：换版大纲时检查结论作废',
     file: 'src/store.ts',
-    search: '      // 大纲整体换掉了：上一轮的检查结论已无对应关系，直接作废\n      outlineCheck: null,',
-    replace: '      // 变异：保留旧结论',
+    search: '    set({ outline: preview.next, outlinePreview: null, outlineCheck: null, outlineCheckDismissed: [] })',
+    replace: '    set({ outline: preview.next, outlinePreview: null, outlineCheckDismissed: [] })',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts'] },
   },
   {
@@ -2366,8 +2533,8 @@ const MUTATIONS = [
   {
     name: '定位会收起面板（否则手机上看不到正文）',
     file: 'src/store.ts',
-    search: '    set({ locatedRange: { from: range.from, to: range.to }, sheet: null })',
-    replace: '    set({ locatedRange: { from: range.from, to: range.to } })',
+    search: '    set({ locatedRange, sheet: null })',
+    replace: '    set({ locatedRange })',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx'] },
   },
   {
@@ -2536,7 +2703,7 @@ const MUTATIONS = [
   {
     name: '提取按 contextWindow 折算预算（小窗口不硬塞 24k 字）',
     file: 'src/lib/outline-extract.ts',
-    search: '  const { usable } = budgetOf(settings, effectiveMaxTokens(settings.maxTokens))\n  return Math.max(128, usable - (reserveTokens ?? OUTLINE_RESERVE_TOKENS))',
+    search: '  return Math.max(0, total - output - (reserveTokens ?? OUTLINE_RESERVE_TOKENS))',
     replace: '  return OUTLINE_INPUT_MAX_TOKENS_FALLBACK',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
@@ -2564,8 +2731,8 @@ const MUTATIONS = [
   {
     name: '提取真的把窗口预算传给 fitParagraphs（接线，不只是函数本身）',
     file: 'src/lib/outline-extract.ts',
-    search: '  const { used, truncated } = fitParagraphs(paragraphs, outlineTokenBudget(settings))',
-    replace: '  const { used, truncated } = fitParagraphs(paragraphs)',
+    search: '    const { used } = fitParagraphs(paragraphs, budget, start)',
+    replace: '    const { used } = fitParagraphs(paragraphs, undefined, start)',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -2629,8 +2796,8 @@ const MUTATIONS = [
   {
     name: 'ContextSheet 发送前预览收起态不渲染预览正文',
     file: 'src/components/ContextSheet.tsx',
-    search: '    if (!previewOpen || !promptInput) return null',
-    replace: '    if (!promptInput) return null',
+    search: '{previewOpen && builtPreview && (',
+    replace: '{builtPreview && (',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx'] },
   },
   {
