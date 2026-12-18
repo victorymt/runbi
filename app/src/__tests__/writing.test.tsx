@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { loadDocContext, loadSettings } from '../lib/storage'
 import { expect, it, vi } from 'vitest'
+import { Editor } from '../components/Editor'
 import { ActionEditorSheet } from '../components/ActionEditorSheet'
 import { SettingsSheet } from '../components/SettingsSheet'
 import { ContextSheet } from '../components/ContextSheet'
@@ -18,6 +19,18 @@ function seedWriting() {
   seedState({ doc, activeParagraphId: '3', sheet: 'settings' })
   return doc
 }
+
+it('正文给缺少启用标志的旧卡显示上下文标记，停用卡不显示', () => {
+  seedWriting()
+  const legacy = { id: 'old', kind: 'paragraphs' as const, source: 'user' as const, paragraphIds: ['2'], label: '上文', enabled: true }
+  Reflect.deleteProperty(legacy, 'enabled')
+  useApp.setState({ sheet: null, contextCards: [legacy, { ...legacy, id: 'off', paragraphIds: ['4'], enabled: false }] })
+  const { container } = render(<Editor />)
+  const marked = container.querySelectorAll('.para--ctx')
+  expect(marked).toHaveLength(1)
+  expect(marked[0].querySelector('.para-badge')?.textContent).toContain('上下文')
+  expect(marked[0].textContent).toContain('回头看')
+})
 
 it('缺少启用标志的旧卡片在预览和实际请求中发送相同摘录', async () => {
   const doc = seedWriting()

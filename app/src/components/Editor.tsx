@@ -249,7 +249,7 @@ export function Editor(): JSX.Element {
   const ctxIds = useMemo(() => {
     const set = new Set<string>()
     for (const c of contextCards) {
-      if (!c.enabled || c.kind !== 'paragraphs') continue
+      if (c.enabled === false || c.kind !== 'paragraphs') continue
       for (const id of c.paragraphIds ?? []) set.add(id)
     }
     return set

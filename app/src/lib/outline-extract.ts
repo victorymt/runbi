@@ -238,6 +238,9 @@ async function extractBatch(opts: ExtractOutlineOptions, paragraphs: Paragraph[]
 }
 
 function tooManyNodes(retained = 0): { ok: false; error: AiErrorInfo } {
+  if (retained >= OUTLINE_MAX_NODES) {
+    return { ok: false, error: { kind: 'context', message: '其他章节已占满大纲条目额度，请先精简其他章节再重提本章。' } }
+  }
   const message = retained
     ? `其他章节已占用 ${retained} 个条目，本章最多可容纳 ${OUTLINE_MAX_NODES - retained} 个。请精简大纲后重试。`
     : `提取结果超过 ${OUTLINE_MAX_NODES} 个条目，可以分章提取。`
@@ -266,29 +269,31 @@ function planBatches(paragraphs: Paragraph[], settings: AiSettings, retained: nu
   return { batches, clippedParagraphIds }
 }
 
-function nonempty(paragraphs: Paragraph[]) {
-  return paragraphs.filter((p) => (p.text ?? '').trim())
+function prepareExtraction(input: Paragraph[], settings: AiSettings, retained: number) {
+  const paragraphs = input.filter((p) => (p.text ?? '').trim())
+  if (!paragraphs.length) {
+    return { error: { kind: 'unknown' as const, message: '正文还是空的，先写几段再提取。' } }
+  }
+  if (!isAiConfigured(settings)) {
+    return { error: { kind: 'unknown' as const, message: '还没有配置 AI 接口，先去设置里填地址和 Key。' } }
+  }
+  const plan = planBatches(paragraphs, settings, retained)
+  if (plan.error) return { error: plan.error }
+  return { ...plan, paragraphs }
 }
 
-export function outlineRequestCount(paragraphs: Paragraph[], settings: AiSettings, retained = 0): number {
-  const plan = planBatches(nonempty(paragraphs), settings, retained)
-  if ('error' in plan) return 0
-  return plan.batches.length
+export function outlineRequestEstimate(paragraphs: Paragraph[], settings: AiSettings, retained = 0) {
+  const plan = prepareExtraction(paragraphs, settings, retained)
+  if (plan.error) return { count: 0, issue: plan.error.message }
+  return { count: plan.batches.length, issue: '' }
 }
 
 export async function extractOutline(opts: ExtractOutlineOptions): Promise<ExtractOutlineResult> {
   const { settings, signal } = opts
-  const paragraphs = nonempty(opts.paragraphs)
-  if (!paragraphs.length) {
-    return { ok: false, error: { kind: 'unknown', message: '正文还是空的，先写几段再提取。' } }
-  }
-  if (!isAiConfigured(settings)) {
-    return { ok: false, error: { kind: 'unknown', message: '还没有配置 AI 接口，先去设置里填地址和 Key。' } }
-  }
   const retained = opts.retainedNodes ?? 0
-  const plan = planBatches(paragraphs, settings, retained)
-  if ('error' in plan) return { ok: false, error: plan.error }
-  const { batches, clippedParagraphIds } = plan
+  const plan = prepareExtraction(opts.paragraphs, settings, retained)
+  if (plan.error) return { ok: false, error: plan.error }
+  const { paragraphs, batches, clippedParagraphIds } = plan
   const nodes: OutlineNode[] = []
   for (const [index, batch] of batches.entries()) {
     if (signal?.aborted) return { ok: false, error: { kind: 'aborted', message: '提取被取消了。' } }

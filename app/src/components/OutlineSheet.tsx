@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { useApp } from '../store'
-import { outlineRequestCount } from '../lib/outline-extract'
+import { outlineRequestEstimate } from '../lib/outline-extract'
 import {
   canChangeLevel,
   paragraphIndex,
@@ -123,13 +123,15 @@ export function OutlineSheet() {
     [open, doc, nodes, activeParagraphId],
   )
   const documentRequests = useMemo(() => {
-    if (!open || !doc || readOnly || preview) return 0
-    return outlineRequestCount(doc.paragraphs, aiSettings)
+    if (!open || !doc || readOnly || preview) return null
+    return outlineRequestEstimate(doc.paragraphs, aiSettings)
   }, [open, doc, readOnly, preview, aiSettings])
   const chapterRequests = useMemo(() => {
-    if (!chapter || readOnly || preview) return 0
-    return outlineRequestCount(chapter.paragraphs, aiSettings, nodes.length - (chapter.end - chapter.start))
+    if (!chapter || readOnly || preview) return null
+    return outlineRequestEstimate(chapter.paragraphs, aiSettings, nodes.length - (chapter.end - chapter.start))
   }, [chapter, readOnly, preview, aiSettings, nodes.length])
+  const documentCount = documentRequests?.count ?? 0
+  const chapterCount = chapterRequests?.count ?? 0
   /** 本轮还没被忽略的问题 */
   const visibleIssues = useMemo(
     () => (check?.issues ?? []).filter((i) => !dismissed.includes(i.id)),
@@ -750,9 +752,11 @@ export function OutlineSheet() {
         )}
 
         <p className="field-hint">
-          {documentRequests > 0 && `全文提取预计发送 ${documentRequests} 次 AI 请求。`}
-          {chapterRequests > 0 && `仅重提当前章预计发送 ${chapterRequests} 次。`}
-          {(documentRequests > 1 || chapterRequests > 1) && '各批独立生成大纲，同一章可能拆成多个一级条目。'}
+          {documentRequests?.issue}
+          {documentCount > 0 && `全文提取预计发送 ${documentCount} 次 AI 请求。`}
+          {chapterRequests?.issue && chapterRequests.issue !== documentRequests?.issue && `仅重提当前章时，${chapterRequests.issue}`}
+          {chapterCount > 0 && `仅重提当前章预计发送 ${chapterCount} 次。`}
+          {(documentCount > 1 || chapterCount > 1) && '各批独立生成大纲，同一章可能拆成多个一级条目。'}
           长文按批次发送，可随时取消。
         </p>
 

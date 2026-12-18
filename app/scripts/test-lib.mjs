@@ -3531,6 +3531,22 @@ test('outline-extract: 分批段号映射回原文，空段不发送，单段截
   }
 })
 
+test('outline-extract: 其他章节已占满或超过额度时给出可执行提示，不发请求', async () => {
+  const calls = stubFetch(() => jsonResponse({ choices: [] }))
+  try {
+    for (const retainedNodes of [OUTLINE_MAX_NODES, OUTLINE_MAX_NODES + 1]) {
+      const result = await extractOutline({ retainedNodes, paragraphs: [olPara('a', '本章')],
+        settings: settings({ baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm' }) })
+      eq(result.ok, false)
+      includes(result.error.message, '先精简其他章节')
+      excludes(result.error.message, '最多可容纳')
+    }
+    eq(calls.length, 0)
+  } finally {
+    restoreFetch()
+  }
+})
+
 test('outline-extract: 窗口不足或批次过多不发请求，单批条目超限不静默截断', async () => {
   const nodes = Array.from({ length: OUTLINE_MAX_NODES + 1 }, () => ({ title: '章', paragraphs: [1] }))
   const calls = stubFetch(() => jsonResponse({ choices: [{ message: { content: JSON.stringify({ nodes }) } }] }))

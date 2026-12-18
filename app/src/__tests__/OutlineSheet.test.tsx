@@ -7,7 +7,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { OutlineSheet } from '../components/OutlineSheet'
-import { emptyOutline, sourceSignature } from '../lib/outline'
+import { emptyOutline, OUTLINE_MAX_NODES, sourceSignature } from '../lib/outline'
 import { useApp } from '../store'
 import type { Doc, OutlineNode } from '../types'
 import { makeParagraph } from '../lib/paragraphs'
@@ -401,6 +401,24 @@ describe('大纲面板（阶段二）', () => {
     } finally {
       spy.mockRestore()
     }
+  })
+
+  it('提取前区分配置缺失、窗口不足和章节额度不足，避免误报请求次数', () => {
+    const doc = docWith(['甲'.repeat(12000), '乙'.repeat(12000), '尾章'])
+    const ids = doc.paragraphs.map((p) => p.id)
+    seedState({ doc, activeParagraphId: ids[0], sheet: 'outline' })
+    const settings = { ...state().settings, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm', contextWindow: 64000 }
+    useApp.setState({ settings: { ...settings, apiKey: '' } })
+    render(<OutlineSheet />)
+    expect(screen.getByText(/还没有配置 AI 接口/)).toBeTruthy()
+    expect(screen.queryByText(/预计发送/)).toBeNull()
+    act(() => useApp.setState({ settings: { ...settings, contextWindow: 4000, maxTokens: 4000 } }))
+    expect(screen.getByText(/提取大纲的上下文不足/)).toBeTruthy()
+    expect(screen.queryByText(/预计发送/)).toBeNull()
+    const others = Array.from({ length: OUTLINE_MAX_NODES - 1 }, (_, i) => node('其他' + i, 1, [ids[2]]))
+    act(() => useApp.setState({ settings, outline: { ...state().outline, nodes: [node('本章', 1, ids.slice(0, 2)), ...others] } }))
+    expect(screen.getByText(/全文提取预计发送 2 次.*本章最多可容纳 1 个/)).toBeTruthy()
+    expect(screen.queryByText(/仅重提当前章预计发送/)).toBeNull()
   })
 
   it('发送前说明全文与当前章请求数和分批层级，实际次数一致', async () => {

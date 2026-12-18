@@ -24,6 +24,21 @@ const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  */
 const MUTATIONS = [
   {
+    name: '分批估算保留额度与配置错误', file: 'src/lib/outline-extract.ts',
+    search: "if (plan.error) return { count: 0, issue: plan.error.message }", replace: "if (plan.error) return { count: 0, issue: '' }",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx', '-t', '提取前区分配置缺失'] },
+  },
+  {
+    name: '章节额度已占满时不显示负数', file: 'src/lib/outline-extract.ts',
+    search: "if (retained >= OUTLINE_MAX_NODES) {", replace: "if (false) {",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '缺少启用标志的旧卡仍标记正文', file: 'src/components/Editor.tsx',
+    search: "if (c.enabled === false || c.kind !== 'paragraphs') continue", replace: "if (!c.enabled || c.kind !== 'paragraphs') continue",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/writing.test.tsx', '-t', '正文给缺少启用标志'] },
+  },
+  {
     name: '发送前保留没有 enabled 字段的旧卡', file: 'src/store.ts',
     search: "contextCards: contextCards.filter((c) => c.enabled !== false),", replace: "contextCards: contextCards.filter((c) => c.enabled),",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/writing.test.tsx', '-t', '缺少启用标志的旧卡片'] },
@@ -40,7 +55,7 @@ const MUTATIONS = [
   },
   {
     name: '发送前显示实际的章节分批估算', file: 'src/components/OutlineSheet.tsx',
-    search: "return outlineRequestCount(chapter.paragraphs, aiSettings, nodes.length - (chapter.end - chapter.start))", replace: "return 1",
+    search: "return outlineRequestEstimate(chapter.paragraphs, aiSettings, nodes.length - (chapter.end - chapter.start))", replace: "return { count: 1, issue: '' }",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx', '-t', '发送前说明全文'] },
   },
   {
@@ -65,7 +80,7 @@ const MUTATIONS = [
   },
   {
     name: '提取跳过缺失正文的段落', file: 'src/lib/outline-extract.ts',
-    search: "paragraphs.filter((p) => (p.text ?? '').trim())", replace: "paragraphs.filter((p) => p.text.trim())",
+    search: "input.filter((p) => (p.text ?? '').trim())", replace: "input.filter((p) => p.text.trim())",
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
