@@ -2087,7 +2087,8 @@ body:has(.app--bar-collapsed) {
 }
 
 .outline-collapse {
-  position: relative;
+  min-width: var(--tap);
+  min-height: var(--tap);
   padding: 1px 7px;
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
@@ -2095,12 +2096,6 @@ body:has(.app--bar-collapsed) {
   color: var(--ink-soft);
   font: 500 10px/1.5 var(--font);
   cursor: pointer;
-}
-
-.outline-collapse::after {
-  content: '';
-  position: absolute;
-  inset: -7px -5px;
 }
 
 .outline-coverage > p:not(.kicker),
@@ -2168,8 +2163,8 @@ body:has(.app--bar-collapsed) {
 
 .outline-actions > summary {
   display: grid;
-  min-width: 32px;
-  min-height: 32px;
+  min-width: var(--tap);
+  min-height: var(--tap);
   place-items: center;
   list-style: none;
   cursor: pointer;
@@ -2201,7 +2196,7 @@ body:has(.app--bar-collapsed) {
 }
 
 .outline-list--compact .outline-row:has(.outline-actions[open]) .outline-main {
-  padding-inline-end: 42px;
+  padding-inline-end: calc(var(--tap) + 10px);
 }
 
 .outline-tools > button {
@@ -2213,9 +2208,14 @@ body:has(.app--bar-collapsed) {
   padding-block: 9px;
 }
 
-.outline-list--compact .outline-note-details:not([open]) {
-  float: right;
-  margin-top: 2px;
+.outline-list--compact .outline-main:has(.outline-note-details:not([open])) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+}
+
+.outline-list--compact .outline-meta {
+  grid-column: 1 / -1;
 }
 
 .outline-count {

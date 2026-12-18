@@ -5,7 +5,7 @@
 
 import { clear, get } from 'idb-keyval'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { emptyOutline, nodeSyncState, sourceSignature } from '../lib/outline'
+import { emptyOutline, nodeSyncState, OUTLINE_MAX_NODES, sourceSignature } from '../lib/outline'
 import { DEFAULT_SETTINGS, loadDocOutline, saveDoc, saveDocOutline } from '../lib/storage'
 import { useApp } from '../store'
 import { makeParagraph } from '../lib/paragraphs'
@@ -357,6 +357,25 @@ describe('大纲 store（阶段一）', () => {
       state().clearOutline()
       state().restoreOutlinePrevious()
       expect(state().outline.clippedParagraphIds).toEqual([doc.paragraphs[0].id])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('仅重提当前章时预留其他章的条目，放不下两批时不发请求', async () => {
+    const doc = docWith(['甲'.repeat(12000), '乙'.repeat(12000), '其他章节'])
+    const ids = doc.paragraphs.map((p) => p.id)
+    seedState({ doc, activeParagraphId: ids[0], settings: { ...DEFAULT_SETTINGS, apiKey: 'k', baseUrl: 'https://x.test/v1', model: 'm', contextWindow: 64000 } })
+    const others = Array.from({ length: OUTLINE_MAX_NODES - 1 }, (_, i) => node('其他' + i, 1, [ids[2]]))
+    seedOutline(doc, [node('本章', 1, ids.slice(0, 2)), ...others])
+    const original = state().outline
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ choices: [] }))
+    try {
+      expect(await state().extractDocOutline('chapter')).toBe(false)
+      expect(spy).not.toHaveBeenCalled()
+      expect(state().toasts.at(-1)?.text).toContain('本章最多可容纳 1 个')
+      expect(state().outline).toBe(original)
+      expect(state().outlinePreview).toBeNull()
     } finally {
       spy.mockRestore()
     }

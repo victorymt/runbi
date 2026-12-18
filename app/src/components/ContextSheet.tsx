@@ -4,7 +4,7 @@ import { buildPromptPlan, estimateBudget } from '../lib/context'
 import { copyText } from '../lib/clipboard'
 import { shouldUseFim } from '../lib/fim'
 import type { BuildPromptInput, Delivery } from '../lib/context'
-import { NOTE_CATEGORIES, noteCategory } from '../lib/context-cards'
+import { excludeOnRemove, NOTE_CATEGORIES, noteCategory } from '../lib/context-cards'
 import { normalizeSmartWindow } from '../lib/smart-window'
 import { estimateTokens } from '../lib/token'
 import type { ContextCard, NoteCategory, OutlineNode, Paragraph } from '../types'
@@ -145,7 +145,7 @@ export function ContextSheet() {
     return set
   }, [cards])
 
-  const enabledCount = cards.filter((c) => c.enabled).length
+  const enabledCount = cards.filter((c) => c.enabled !== false).length
   const over = budget ? budget.used > budget.total : false
   const ctxPercent = budget && budget.total > 0 ? Math.min(100, (budget.segments.context / budget.total) * 100) : 0
   const targetPercent =
@@ -173,10 +173,12 @@ export function ContextSheet() {
   }
 
   function removeCard(card: ContextCard) {
-    const exclude = card.paragraphIds?.length && (card.source === 'auto' || smart.enabled)
-    const message = exclude
-      ? `移除「${card.label}」？本文档将从自动上下文中排除相关段落，切换模式后仍然生效。点「恢复自动上下文」可清除全部排除记录。`
-      : `从本文档的上下文中移除「${card.label}」？`
+    let message = `从本文档的上下文中移除「${card.label}」？`
+    if (excludeOnRemove(card, smart.enabled)) {
+      message = `移除「${card.label}」？本文档将从自动上下文中排除相关段落，切换模式后仍然生效。点「恢复自动上下文」可清除全部排除记录。`
+    } else if (card.paragraphIds?.length) {
+      message = `移除手动卡片「${card.label}」？相邻段落仍可能自动加入上下文。`
+    }
     if (!window.confirm(message)) return
     removeContextCard(card.id)
   }
@@ -344,6 +346,7 @@ export function ContextSheet() {
           <div className="card-list">
             {cards.map((card) => {
               const text = cardText(card, paragraphs, outlineNodes, target?.id)
+              const enabled = card.enabled !== false
               const preview = oneLine(text)
               const includesTarget = target && card.paragraphIds?.includes(target.id)
               const status = builtPreview?.delivery.get(card.id)
@@ -359,10 +362,10 @@ export function ContextSheet() {
                   className="card"
                   role={interactive ? 'button' : undefined}
                   tabIndex={interactive ? 0 : undefined}
-                  aria-pressed={interactive ? card.enabled : undefined}
+                  aria-pressed={interactive ? enabled : undefined}
                   aria-label={
                     interactive
-                      ? `${card.label}，${card.enabled ? '已启用' : '已停用'}，点击切换`
+                      ? `${card.label}，${enabled ? '已启用' : '已停用'}，点击切换`
                       : `${card.label}（${card.source === 'auto' ? '自动上下文' : '手动上下文'}）`
                   }
                   onClick={interactive ? () => toggleContextCard(card.id) : undefined}
@@ -422,11 +425,11 @@ export function ContextSheet() {
                         <span className="badge">{Array.from(text.trim()).length} 字</span>
                         {card.kind === 'note' && <span className="badge">{NOTE_CATEGORIES[noteCategory(card.category)]}</span>}
                         {status && <span className="badge delivery" data-kind={status.kind}>{deliveryLabel(status)}</span>}
-                        {!status && !card.enabled && <span className="badge">已停用</span>}
-                        {card.enabled && includesTarget && preview && <span className="badge">已扣除目标段</span>}
+                        {!status && !enabled && <span className="badge">已停用</span>}
+                        {enabled && includesTarget && preview && <span className="badge">已扣除目标段</span>}
                       </div>
                       <div className="row row--between">
-                        <span className={card.enabled ? 'small muted' : 'small muted chip--off'}>
+                        <span className={enabled ? 'small muted' : 'small muted chip--off'}>
                           {preview || (includesTarget ? '目标段单独发送' : '（空内容）')}
                         </span>
                         <div className="card-tools">

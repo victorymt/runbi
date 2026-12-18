@@ -158,14 +158,17 @@ export interface StoredContext {
   version: 1
   /** 只含 source === 'user' 的卡片；数组顺序即发 prompt 的顺序 */
   cards: ContextCard[]
-  /** 用户删掉的自动卡片对应段落 id，切换段落重建时不再加回来 */
+  /** 本文档排除的段落 id，两种自动上下文模式共用 */
   autoExcluded: ID[]
 }
 
 export interface SmartWindow {
   enabled: boolean
+  /** 前文字数预算，范围 0 到 SMART_CHAR_MAX，按 Unicode 码点计。 */
   before: number
+  /** 后文字数预算，范围同前文。 */
   after: number
+  /** 遇到独立章节标题或已采纳大纲中的章首时停止跨章取文。 */
   stopAtChapter: boolean
 }
 
@@ -211,8 +214,9 @@ export interface ContextCard {
   paragraphIds?: ID[]
   /** kind === 'note' 时有效 */
   text?: string
+  /** 仅备注卡使用，未指定时作为普通参考。 */
   category?: NoteCategory
-  /** 智能窗口的最近一段单独超长时，仅截取靠近目标的一端。自动卡不落盘。 */
+  /** 仅用于智能窗口的自动段落卡。最近一段超长时截取靠近目标的一端，自动卡不落盘。 */
   excerptChars?: number
   /** auto = 系统自动加入（相邻段落），user = 用户手动加入 */
   source: 'auto' | 'user'

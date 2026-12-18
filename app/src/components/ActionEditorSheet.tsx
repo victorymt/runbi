@@ -295,10 +295,13 @@ export function ActionEditorSheet() {
                 {NOVEL_PRESETS.map((preset) => {
                   const added = actions.some((a) => a.id === preset.id || a.label.trim() === preset.label)
                   return (
-                    <button key={preset.id} type="button" className="btn btn--sm" disabled={added}
-                      title={preset.hint} onClick={() => setDraft({ ...preset })}>
-                      {preset.label}{added && ' · 已添加'}
-                    </button>
+                    <div key={preset.id}>
+                      <button type="button" className="btn btn--sm btn--block" disabled={added}
+                        aria-describedby={`hint-${preset.id}`} onClick={() => setDraft({ ...preset })}>
+                        {preset.label}{added && ' · 已添加'}
+                      </button>
+                      <div className="field-hint" id={`hint-${preset.id}`}>{preset.hint}</div>
+                    </div>
                   )
                 })}
               </div>

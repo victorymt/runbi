@@ -33,6 +33,8 @@ export const FOLLOW_MAX_CHARS = 800
 const FOLLOW_CLIPPED_HINT = `后文过长，已截取开头部分（最多 ${FOLLOW_MAX_CHARS} 个字符）`
 /** 裁完只剩几个字时没有足够语境，省下预算给其他卡片。 */
 const MIN_EXCERPT_TOKENS = 32
+const PARAGRAPH_SEPARATOR = '\n\n'
+const ELLIPSIS = '…'
 /** 至少给 prompt 留多少 token 空间（防止 maxTokens 比窗口还大）；导出给测试引用 */
 export const MIN_USABLE_TOKENS = 256
 
@@ -163,7 +165,7 @@ function windowInput(input: BuildPromptInput): BuildPromptInput {
   const limits = new Map<ID, number>()
   for (const card of input.contextCards ?? []) {
     const id = card.paragraphIds?.[0]
-    if (id && card.enabled && card.source === 'auto' && card.excerptChars) limits.set(id, card.excerptChars)
+    if (id && card.enabled !== false && card.source === 'auto' && card.excerptChars) limits.set(id, card.excerptChars)
   }
   if (!limits.size) return input
   const target = resolveTargetIndex(input)
@@ -180,8 +182,8 @@ function truncateChars(text: string, max: number): string {
   const chars = Array.from(text)
   if (chars.length <= max) return text
   // 省略号也算一个字符：截到 max - 1 再补「…」，保证结果长度不超过 max
-  if (max <= 1) return '…'
-  return chars.slice(0, max - 1).join('').trimEnd() + '…'
+  if (max <= ELLIPSIS.length) return ELLIPSIS
+  return chars.slice(0, max - ELLIPSIS.length).join('').trimEnd() + ELLIPSIS
 }
 
 // 两种接口都只沿着已启用的段落向前取，缺口之外的文字不能冒充相邻正文。
@@ -221,7 +223,7 @@ function prepareFollowing(input: BuildPromptInput, targetIndex: number, selected
       usedFollowingIds.push(p.id)
       continue
     }
-    const separator = followTexts.length ? 2 : 0
+    const separator = followTexts.length ? PARAGRAPH_SEPARATOR.length : 0
     const remain = FOLLOW_MAX_CHARS - used - separator
     if (remain < 2) break
     const piece = truncateChars(t, remain)
@@ -234,7 +236,7 @@ function prepareFollowing(input: BuildPromptInput, targetIndex: number, selected
     }
   }
   return {
-    followingText: followTexts.join('\n\n'),
+    followingText: followTexts.join(PARAGRAPH_SEPARATOR),
     followingIds: usedFollowingIds,
     followingClipped,
   }
@@ -280,7 +282,7 @@ function prepare(input: BuildPromptInput): Prepared {
     // 稳定分组，组内保留手动排序。反向裁剪时写作要求最后移除。
     notes: Object.keys(NOTE_CATEGORIES).flatMap((key) => notes.filter((n) => noteCategory(n.card.category) === key)),
     references,
-    previousText: previous.texts.join('\n\n'),
+    previousText: previous.texts.join(PARAGRAPH_SEPARATOR),
     followingText: following.followingText,
     followingClipped: following.followingClipped,
   }
@@ -371,8 +373,8 @@ function clipToBudget(text: string, budget: number, keepEnd: boolean): string {
   if (estimateTokens(text) <= budget) return text
   const chars = Array.from(text)
   const piece = (n: number) => keepEnd
-    ? '…' + chars.slice(chars.length - n).join('').trimStart()
-    : chars.slice(0, n).join('').trimEnd() + '…'
+    ? ELLIPSIS + chars.slice(chars.length - n).join('').trimStart()
+    : chars.slice(0, n).join('').trimEnd() + ELLIPSIS
   let low = 0
   let high = chars.length
   while (low < high) {
@@ -495,7 +497,8 @@ export function buildPrompt(input: BuildPromptInput): BuiltPrompt {
       chat: prepared, fullOutline,
     }),
     messages: messagesOf(system, user),
-    promptPreview: previewOf(system, user),
+    // 卡片状态在预览收起时也要用，完整文案等展开或发送时才拼接。
+    get promptPreview() { return previewOf(system, user) },
     promptTokens: tokens,
     trimmed,
   }
@@ -596,7 +599,7 @@ function prepareFim(input: BuildPromptInput) {
   const selected = new Set(covered.keys())
   const { texts, usedIds } = preparePrevious(paragraphs, targetIndex, selected)
   if (targetText) texts.push(targetText)
-  const prefix = texts.join('\n\n')
+  const prefix = texts.join(PARAGRAPH_SEPARATOR)
   const prepared = prepareFollowing(input, targetIndex, selected, 'fim')
   const suffix = prepared.followingText
   const suffixIds = new Set<ID>(prepared.followingIds)
@@ -664,15 +667,11 @@ function fitFim(input: BuildPromptInput, windowed: BuildPromptInput, prepared: R
     trimmed.push('目标段落本身较长，可能仍然超出模型上下文预算，建议先精简这一段')
   }
 
-  const promptPreview = [
-    '【FIM 前文】',
-    promptText || '（空）',
-    '',
-    '【FIM 后文】',
-    suffixText || '（未发送后文）',
-  ].join('\n')
-
-  return { prompt: promptText, suffix: suffixText, promptPreview, promptTokens: tokens, trimmed,
+  return {
+    prompt: promptText, suffix: suffixText, promptTokens: tokens, trimmed,
+    get promptPreview() {
+      return ['【FIM 前文】', promptText || '（空）', '', '【FIM 后文】', suffixText || '（未发送后文）'].join('\n')
+    },
     ...deliveryOf(input, windowed, prepared, { prefix, suffix, sentPrefix: promptText, sentSuffix: suffixText }) }
 }
 
@@ -697,12 +696,14 @@ function deliveryOf(input: BuildPromptInput, windowed: BuildPromptInput, neighbo
       const full = id === target ? targetText : original.get(id) ?? ''
       if (count < size(full)) sent.set(id, { kind: side, chars: count })
       else sent.set(id, { kind: id === target ? 'target' : 'merged' })
-      remaining -= count + 2
+      remaining -= count + PARAGRAPH_SEPARATOR.length
     }
   }
   // 预算截断和固定后文上限各自可能加一个省略号，均不计入原文长度。
-  allocate(beforeIds, size(sentPrefix) - Number(sentPrefix !== prefix), 'tail')
-  allocate(neighbors.afterIds, size(sentSuffix) - Number(sentSuffix !== suffix || neighbors.followingClipped), 'head')
+  const prefixClipped = sentPrefix !== prefix
+  const suffixClipped = sentSuffix !== suffix || neighbors.followingClipped
+  allocate(beforeIds, size(sentPrefix) - (prefixClipped ? ELLIPSIS.length : 0), 'tail')
+  allocate(neighbors.afterIds, size(sentSuffix) - (suffixClipped ? ELLIPSIS.length : 0), 'head')
   if (chat || !targetText) sent.set(target, { kind: 'target' })
   for (const note of chat?.notes ?? []) delivery.set(note.card.id, { kind: 'full' })
   for (const ref of chat?.references ?? []) {
@@ -718,7 +719,7 @@ function deliveryOf(input: BuildPromptInput, windowed: BuildPromptInput, neighbo
   let outlineSent = false
   for (const card of input.contextCards ?? []) {
     let status: Delivery = delivery.get(card.id) ?? { kind: 'omitted' }
-    if (!card.enabled) status = { kind: 'disabled' }
+    if (card.enabled === false) status = { kind: 'disabled' }
     else if (card.kind === 'outline' && chat?.outline) {
       status = { kind: chat.outline === fullOutline ? 'full' : 'reduced' }
       if (outlineSent) status = { kind: 'duplicate' }
@@ -750,8 +751,9 @@ export function buildPromptPlan(input: BuildPromptInput):
   | ({ kind: 'fim' } & BuiltFimPrompt)
   | ({ kind: 'chat' } & BuiltPrompt) {
   const candidate = shouldUseFim(metaOf(input), input.settings) ? buildFimPrompt(input) : null
-  if (candidate?.prompt.trim()) return { kind: 'fim', ...candidate }
+  // 展开对象会提前读取 promptPreview。只给本次新建的结果添加接口类型。
+  if (candidate?.prompt.trim()) return Object.assign(candidate, { kind: 'fim' as const })
   const chat = buildPrompt(input)
   if (candidate) chat.trimmed.push('FIM 需要至少一段前文，当前没有可用前文，已改用普通对话接口')
-  return { kind: 'chat', ...chat }
+  return Object.assign(chat, { kind: 'chat' as const })
 }

@@ -27,6 +27,8 @@ export interface ExtractOutlineOptions {
   settings: AiSettings
   paragraphs: Paragraph[]
   signal?: AbortSignal
+  /** 仅重提一章时，其他章节的条目仍占用大纲总额度。 */
+  retainedNodes?: number
   /** 超时时间，默认 OUTLINE_TIMEOUT_MS；测试里压小以便驱动超时分支 */
   timeoutMs?: number
   onProgress?: (progress: { batch: number; total: number }) => void
@@ -235,28 +237,24 @@ async function extractBatch(opts: ExtractOutlineOptions, paragraphs: Paragraph[]
   return { ok: true, nodes }
 }
 
-function tooManyNodes(): ExtractOutlineResult {
-  return { ok: false, error: { kind: 'context', message: `提取结果超过 ${OUTLINE_MAX_NODES} 个条目，可以分章提取。` } }
+function tooManyNodes(retained = 0): { ok: false; error: AiErrorInfo } {
+  const message = retained
+    ? `其他章节已占用 ${retained} 个条目，本章最多可容纳 ${OUTLINE_MAX_NODES - retained} 个。请精简大纲后重试。`
+    : `提取结果超过 ${OUTLINE_MAX_NODES} 个条目，可以分章提取。`
+  return { ok: false, error: { kind: 'context', message } }
 }
 
-export async function extractOutline(opts: ExtractOutlineOptions): Promise<ExtractOutlineResult> {
-  const { settings, signal } = opts
-  const paragraphs = opts.paragraphs.filter((p) => p.text.trim())
-  if (!paragraphs.length) {
-    return { ok: false, error: { kind: 'unknown', message: '正文还是空的，先写几段再提取。' } }
-  }
-  if (!isAiConfigured(settings)) {
-    return { ok: false, error: { kind: 'unknown', message: '还没有配置 AI 接口，先去设置里填地址和 Key。' } }
-  }
+// 预计请求数与发送共用分批逻辑，避免小窗口或单段超长时低估费用。
+function planBatches(paragraphs: Paragraph[], settings: AiSettings, retained: number) {
   const batches: Paragraph[][] = []
   const clippedParagraphIds: string[] = []
   const budget = outlineTokenBudget(settings)
   if (budget < 128) {
-    return { ok: false, error: { kind: 'context', message: '提取大纲的上下文不足，请调小 max_tokens 或增大上下文窗口。' } }
+    return { ok: false, error: { kind: 'context' as const, message: '提取大纲的上下文不足，请调小 max_tokens 或增大上下文窗口。' } }
   }
   for (let start = 0; start < paragraphs.length;) {
     // 每个成功的批次至少有一个条目，超过上限的任务不应再产生请求费用。
-    if (batches.length >= OUTLINE_MAX_NODES) return tooManyNodes()
+    if (batches.length + retained >= OUTLINE_MAX_NODES) return tooManyNodes(retained)
     const { used } = fitParagraphs(paragraphs, budget, start)
     used.forEach((p, i) => {
       if (p !== paragraphs[start + i]) clippedParagraphIds.push(p.id)
@@ -265,6 +263,32 @@ export async function extractOutline(opts: ExtractOutlineOptions): Promise<Extra
     start += used.length
   }
 
+  return { batches, clippedParagraphIds }
+}
+
+function nonempty(paragraphs: Paragraph[]) {
+  return paragraphs.filter((p) => (p.text ?? '').trim())
+}
+
+export function outlineRequestCount(paragraphs: Paragraph[], settings: AiSettings, retained = 0): number {
+  const plan = planBatches(nonempty(paragraphs), settings, retained)
+  if ('error' in plan) return 0
+  return plan.batches.length
+}
+
+export async function extractOutline(opts: ExtractOutlineOptions): Promise<ExtractOutlineResult> {
+  const { settings, signal } = opts
+  const paragraphs = nonempty(opts.paragraphs)
+  if (!paragraphs.length) {
+    return { ok: false, error: { kind: 'unknown', message: '正文还是空的，先写几段再提取。' } }
+  }
+  if (!isAiConfigured(settings)) {
+    return { ok: false, error: { kind: 'unknown', message: '还没有配置 AI 接口，先去设置里填地址和 Key。' } }
+  }
+  const retained = opts.retainedNodes ?? 0
+  const plan = planBatches(paragraphs, settings, retained)
+  if ('error' in plan) return { ok: false, error: plan.error }
+  const { batches, clippedParagraphIds } = plan
   const nodes: OutlineNode[] = []
   for (const [index, batch] of batches.entries()) {
     if (signal?.aborted) return { ok: false, error: { kind: 'aborted', message: '提取被取消了。' } }
@@ -278,7 +302,7 @@ export async function extractOutline(opts: ExtractOutlineOptions): Promise<Extra
       return result
     }
     nodes.push(...result.nodes)
-    if (nodes.length + batches.length - index - 1 > OUTLINE_MAX_NODES) return tooManyNodes()
+    if (retained + nodes.length + batches.length - index - 1 > OUTLINE_MAX_NODES) return tooManyNodes(retained)
   }
   return {
     ok: true,

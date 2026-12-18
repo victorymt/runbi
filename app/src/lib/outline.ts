@@ -472,7 +472,7 @@ export function outlineNumbers(nodes: OutlineNode[]): string[] {
 
 /** 覆盖检查独立于模型，采纳和手工修改之后也能重新计算。 */
 export function outlineCoverage(nodes: OutlineNode[], paragraphs: Paragraph[]) {
-  const nonblank = new Set(paragraphs.filter((p) => p.text.trim()).map((p) => p.id))
+  const nonblank = new Set(paragraphs.filter((p) => (p.text ?? '').trim()).map((p) => p.id))
   const order = new Map([...nonblank].map((id, i) => [id, i]))
   const lastStart = new Map<number, number>()
   let gaps = 0

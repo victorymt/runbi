@@ -121,6 +121,19 @@ describe('ContextSheet', () => {
     expect(users.map((c) => c.label)).toEqual(['第 2 段', '第 1 段'])
   })
 
+  it('固定模式移除手动卡时提示相邻段落仍可能自动加入', async () => {
+    const user = userEvent.setup()
+    const doc = makeCtxDoc()
+    openSheet(doc, [userParaCardOf(doc, 1)])
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<ContextSheet />)
+    await user.click(screen.getByRole('button', { name: '删除「第 2 段」' }))
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/第 2 段.*相邻段落仍可能自动加入/))
+    expect(state().autoExcluded).toEqual([])
+    act(() => state().rebuildAutoContext(0))
+    expect(state().contextCards.some((c) => c.source === 'auto' && c.paragraphIds?.includes(doc.paragraphs[1].id))).toBe(true)
+  })
+
   it('移除手动段落前说明排除范围，取消后仍保留，切到固定模式可恢复', async () => {
     const user = userEvent.setup()
     const doc = makeCtxDoc()

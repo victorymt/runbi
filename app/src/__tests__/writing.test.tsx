@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { loadDocContext, loadSettings } from '../lib/storage'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { ActionEditorSheet } from '../components/ActionEditorSheet'
 import { SettingsSheet } from '../components/SettingsSheet'
 import { ContextSheet } from '../components/ContextSheet'
@@ -18,6 +18,30 @@ function seedWriting() {
   seedState({ doc, activeParagraphId: '3', sheet: 'settings' })
   return doc
 }
+
+it('缺少启用标志的旧卡片在预览和实际请求中发送相同摘录', async () => {
+  const doc = seedWriting()
+  doc.paragraphs[2].text = '不能发送的开头甲🌙'
+  const card = { id: 'old', kind: 'paragraphs' as const, source: 'auto' as const, paragraphIds: ['2'],
+    label: '上文', enabled: true, excerptChars: 2 }
+  Reflect.deleteProperty(card, 'enabled')
+  const settings = { ...state().settings, apiKey: 'k', baseUrl: 'https://x.test/v1', model: 'm', useProxy: false }
+  useApp.setState({ settings, contextCards: [card] })
+  const preview = buildPromptPlan({ actionId: 'rewrite', target: doc.paragraphs[3], targetIndex: 3,
+    paragraphs: doc.paragraphs, contextCards: [card], settings })
+  const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('data: [DONE]\n\n'))
+  try {
+    await state().startRun('rewrite')
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1))
+    const body = JSON.parse(String(spy.mock.calls[0][1]?.body))
+    expect(preview.kind).toBe('chat')
+    if (preview.kind === 'chat') expect(body.messages).toEqual(preview.messages)
+    expect(body.messages[1].content).toContain('甲🌙')
+    expect(body.messages[1].content).not.toContain('不能发送的开头')
+  } finally {
+    spy.mockRestore()
+  }
+})
 
 it('智能窗口即时重建，保留固定设置，编辑段落和切换目标时重新判定边界', () => {
   seedWriting()
@@ -92,7 +116,10 @@ it('六个小说预设按需编辑保存，保留原顺序与自定义提示，�
   render(<ActionEditorSheet />)
   fireEvent.click(screen.getByText('小说改写预设'))
   expect(NOVEL_PRESETS.map((p) => p.label)).toEqual(['小说润色', '小说改写', '细节扩写', '对话优化', '去 AI 味', '节奏调整'])
-  for (const preset of NOVEL_PRESETS) expect(screen.getByText(preset.label)).toBeTruthy()
+  for (const preset of NOVEL_PRESETS) {
+    expect(screen.getByRole('button', { name: preset.label, description: preset.hint })).toBeTruthy()
+    expect(screen.getByText(preset.hint)).toBeTruthy()
+  }
   fireEvent.click(screen.getByText('对话优化'))
   expect(state().settings.actions).toEqual(before)
   expect((screen.getByLabelText('发给 AI 的提示词') as HTMLTextAreaElement).value).toContain('潜台词')

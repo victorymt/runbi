@@ -12,6 +12,11 @@ export const NOTE_CATEGORIES: Record<NoteCategory, string> = {
   requirement: '写作要求', character: '人物设定', background: '背景资料', reference: '普通参考',
 }
 
+// 提示与落盘共用规则。固定模式移除手动段落不阻止它日后作为相邻正文出现。
+export function excludeOnRemove(card: ContextCard, smartEnabled = false): boolean {
+  return Boolean(card.paragraphIds?.length) && (card.source === 'auto' || smartEnabled)
+}
+
 export function noteCategory(raw: unknown): NoteCategory {
   return typeof raw === 'string' && Object.hasOwn(NOTE_CATEGORIES, raw) ? raw as NoteCategory : 'reference'
 }

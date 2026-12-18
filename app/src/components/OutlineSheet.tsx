@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { useApp } from '../store'
+import { outlineRequestCount } from '../lib/outline-extract'
 import {
   canChangeLevel,
   paragraphIndex,
@@ -67,6 +68,7 @@ export function OutlineSheet() {
   const readOnly = useApp((s) => s.readOnly)
   const closeSheet = useApp((s) => s.closeSheet)
   const extract = useApp((s) => s.extractDocOutline)
+  const aiSettings = useApp((s) => s.settings)
   const adopt = useApp((s) => s.adoptOutline)
   const addNode = useApp((s) => s.addOutlineNode)
   const removeNodeAction = useApp((s) => s.removeOutlineNode)
@@ -120,6 +122,14 @@ export function OutlineSheet() {
     () => open && doc ? outlineChapterScope(nodes, doc.paragraphs, activeParagraphId) : null,
     [open, doc, nodes, activeParagraphId],
   )
+  const documentRequests = useMemo(() => {
+    if (!open || !doc || readOnly || preview) return 0
+    return outlineRequestCount(doc.paragraphs, aiSettings)
+  }, [open, doc, readOnly, preview, aiSettings])
+  const chapterRequests = useMemo(() => {
+    if (!chapter || readOnly || preview) return 0
+    return outlineRequestCount(chapter.paragraphs, aiSettings, nodes.length - (chapter.end - chapter.start))
+  }, [chapter, readOnly, preview, aiSettings, nodes.length])
   /** 本轮还没被忽略的问题 */
   const visibleIssues = useMemo(
     () => (check?.issues ?? []).filter((i) => !dismissed.includes(i.id)),
@@ -294,7 +304,7 @@ export function OutlineSheet() {
   }
 
   const canExtract = Boolean(doc) && !loading && !readOnly && !checkLoading
-  const emptyDoc = !doc || doc.paragraphs.every((p) => !p.text.trim())
+  const emptyDoc = !doc || doc.paragraphs.every((p) => !(p.text ?? '').trim())
   // 拆成变量而不是在 JSX 里挂两层三元：下面 title 与按钮文案都要用同一份判断
   const extractLabel = (() => {
     if (loading) return progress ? `提取中 ${progress.batch}/${progress.total}` : '提取中'
@@ -410,7 +420,7 @@ export function OutlineSheet() {
 
         {/* 语义偏离检查：显式触发，不自动。结果是一段可读说明，不自动标红 */}
         {nodes.length > 0 && outline.adopted && (
-          <div className={check || checkLoading ? 'note-block' : 'row row--wrap outline-check-actions'}>
+          <div className={check || checkLoading ? 'note-block' : 'row row--wrap'}>
             {checkLoading ? (
               <p className="note-block-text">
                 <span className="spinner" /> 正在对照大纲读一遍正文…
@@ -739,7 +749,12 @@ export function OutlineSheet() {
           </ul>
         )}
 
-        <p className="field-hint">长文会分批提取，每批发送一次 AI 请求，可随时取消。</p>
+        <p className="field-hint">
+          {documentRequests > 0 && `全文提取预计发送 ${documentRequests} 次 AI 请求。`}
+          {chapterRequests > 0 && `仅重提当前章预计发送 ${chapterRequests} 次。`}
+          {(documentRequests > 1 || chapterRequests > 1) && '各批独立生成大纲，同一章可能拆成多个一级条目。'}
+          长文按批次发送，可随时取消。
+        </p>
 
         {/* 清空后 nodes 为空，但 previous 还在：这一行必须继续渲染，
             否则「清空后可用『恢复上一版』找回」的承诺就落空了 */}

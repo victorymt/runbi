@@ -526,15 +526,15 @@ export function SettingsSheet() {
             <>
               {(['before', 'after'] as const).map((side) => {
                 const name = side === 'before' ? '前文' : '后文'
-                const max = side === 'before' ? SMART_BEFORE_LIMIT : SMART_AFTER_LIMIT
                 return (
                   <div className="row row--between" key={side}>
-                    <label htmlFor={`smart-${side}`} className="field-hint">{name}字数上限（最多 {max} 段）</label>
+                    <label htmlFor={`smart-${side}`} className="field-hint">{name}字数上限</label>
                     <NumberField id={`smart-${side}`} label={`${name}字数上限`} value={smart[side]} min={0}
                       max={SMART_CHAR_MAX} wide onChange={(value) => updateSettings({ smartWindow: { ...smart, [side]: value } })} />
                   </div>
                 )
               })}
+              <p className="field-hint">每项可填 0 到 {SMART_CHAR_MAX} 字。前文最多取 {SMART_BEFORE_LIMIT} 段，后文最多取 {SMART_AFTER_LIMIT} 段。</p>
               <label className="row small">
                 <input type="checkbox" checked={smart.stopAtChapter}
                   onChange={(e) => updateSettings({ smartWindow: { ...smart, stopAtChapter: e.target.checked } })} />

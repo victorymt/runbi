@@ -403,6 +403,31 @@ describe('大纲面板（阶段二）', () => {
     }
   })
 
+  it('发送前说明全文与当前章请求数和分批层级，实际次数一致', async () => {
+    const user = userEvent.setup()
+    const doc = docWith(['甲'.repeat(12000), '乙'.repeat(12000), '丙'.repeat(12000)])
+    const ids = doc.paragraphs.map((p) => p.id)
+    seedState({ doc, sheet: 'outline', activeParagraphId: ids[0] })
+    useApp.setState({
+      settings: { ...state().settings, baseUrl: 'https://x.test/v1', apiKey: 'k', model: 'm', contextWindow: 64000 },
+      outline: { ...state().outline, nodes: [node('原章', 1, ids.slice(0, 2)), node('尾章', 1, [ids[2]])] },
+    })
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ choices: [{ message: { content: '{"nodes":[{"title":"新章","paragraphs":[1]}]}' } }] }),
+    )
+    try {
+      render(<OutlineSheet />)
+      expect(screen.getByText(/全文提取预计发送 3 次.*仅重提当前章预计发送 2 次.*同一章可能拆成多个一级条目/)).toBeTruthy()
+      expect(spy).not.toHaveBeenCalled()
+      await user.click(screen.getByRole('button', { name: '仅重提当前章' }))
+      expect(await screen.findByText(/仅替换「原章」/)).toBeTruthy()
+      expect(spy).toHaveBeenCalledTimes(2)
+      expect(labels()).toEqual(['原章', '尾章'])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('取消提取会中止在途请求并清除进度', async () => {
     const user = userEvent.setup()
     openPanel([node('旧章')])

@@ -24,13 +24,63 @@ const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  */
 const MUTATIONS = [
   {
+    name: '发送前保留没有 enabled 字段的旧卡', file: 'src/store.ts',
+    search: "contextCards: contextCards.filter((c) => c.enabled !== false),", replace: "contextCards: contextCards.filter((c) => c.enabled),",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/writing.test.tsx', '-t', '缺少启用标志的旧卡片'] },
+  },
+  {
+    name: '固定模式移除手动卡不排除相邻段落', file: 'src/lib/context-cards.ts',
+    search: "(card.source === 'auto' || smartEnabled)", replace: "true",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx', '-t', '固定模式移除手动卡'] },
+  },
+  {
+    name: '预设提供可见说明与无障碍描述', file: 'src/components/ActionEditorSheet.tsx',
+    search: "{preset.hint}</div>", replace: "</div>",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/writing.test.tsx', '-t', '六个小说预设'] },
+  },
+  {
+    name: '发送前显示实际的章节分批估算', file: 'src/components/OutlineSheet.tsx',
+    search: "return outlineRequestCount(chapter.paragraphs, aiSettings, nodes.length - (chapter.end - chapter.start))", replace: "return 1",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx', '-t', '发送前说明全文'] },
+  },
+  {
+    name: '提取前预留其他章占用的额度', file: 'src/store.ts',
+    search: "retainedNodes: chapter ? outline.nodes.length - (chapter.end - chapter.start) : 0,", replace: "",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts', '-t', '预留其他章的条目'] },
+  },
+  {
+    name: '智能窗口拒绝失效的目标下标', file: 'src/lib/smart-window.ts',
+    search: "if (!Number.isInteger(target) || target < 0 || target >= paragraphs.length) return []", replace: "",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '旧卡片缺少启用标志仍按智能窗口摘录', file: 'src/lib/context.ts',
+    search: "id && card.enabled !== false && card.source", replace: "id && card.enabled && card.source",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '旧卡片发送状态与正文一致', file: 'src/lib/context.ts',
+    search: "if (card.enabled === false) status", replace: "if (!card.enabled) status",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '提取跳过缺失正文的段落', file: 'src/lib/outline-extract.ts',
+    search: "paragraphs.filter((p) => (p.text ?? '').trim())", replace: "paragraphs.filter((p) => p.text.trim())",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
+    name: '大纲覆盖统计跳过缺失正文的段落', file: 'src/lib/outline.ts',
+    search: "paragraphs.filter((p) => (p.text ?? '').trim())", replace: "paragraphs.filter((p) => p.text.trim())",
+    test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
+  },
+  {
     name: '移除手动段落时提示文档排除和恢复方式', file: 'src/components/ContextSheet.tsx',
-    search: "card.source === 'auto' || smart.enabled", replace: "card.source === 'auto'",
+    search: 'excludeOnRemove(card, smart.enabled)', replace: 'excludeOnRemove(card, false)',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx', '-t', '移除手动段落前说明排除范围'] },
   },
   {
     name: '移除手动段落后智能窗口不会重新发送', file: 'src/store.ts',
-    search: "card.source === 'auto' || get().settings.smartWindow?.enabled", replace: "card.source === 'auto'",
+    search: 'excludeOnRemove(card, get().settings.smartWindow?.enabled)', replace: 'excludeOnRemove(card, false)',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/writing.test.tsx', '-t', '智能窗口移除手动段落'] },
   },
   {
@@ -45,7 +95,7 @@ const MUTATIONS = [
   },
   {
     name: '提取预检拒绝超过条目上限的任务', file: 'src/lib/outline-extract.ts',
-    search: 'if (batches.length >= OUTLINE_MAX_NODES) return tooManyNodes()', replace: '',
+    search: 'if (batches.length + retained >= OUTLINE_MAX_NODES) return tooManyNodes(retained)', replace: '',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -105,7 +155,7 @@ const MUTATIONS = [
   },
   {
     name: '重提先预览再应用', file: 'src/store.ts',
-    search: 'return outline.nodes.length > 0 || get().applyOutlinePreview()', replace: 'return get().applyOutlinePreview()',
+    search: 'if (outline.nodes.length > 0) return true', replace: '',
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/outline.test.ts', '-t', '重新提取先生成预览'] },
   },
   {
@@ -170,7 +220,8 @@ const MUTATIONS = [
   },
   {
     name: '发送字数不含省略号', file: 'src/lib/context.ts',
-    search: 'size(sentSuffix) - Number(sentSuffix !== suffix || neighbors.followingClipped)', replace: 'size(sentSuffix)',
+    search: "allocate(neighbors.afterIds, size(sentSuffix) - (suffixClipped ? ELLIPSIS.length : 0), 'head')",
+    replace: "allocate(neighbors.afterIds, size(sentSuffix), 'head')",
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -285,8 +336,8 @@ const MUTATIONS = [
   {
     name: '对话按原文顺序合并前文，保留自然段落',
     file: 'src/lib/context.ts',
-    search: "previousText: previous.texts.join('\\n\\n')",
-    replace: "previousText: previous.texts.join('\\n[上下文]\\n')",
+    search: "previousText: previous.texts.join(PARAGRAPH_SEPARATOR),",
+    replace: "previousText: previous.texts.join(''),",
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },
   },
   {
@@ -1182,9 +1233,9 @@ const MUTATIONS = [
     name: '停用手动卡片后写盘',
     file: 'src/store.ts',
     search:
-      "    set({\n      contextCards: get().contextCards.map((c) => (c.id === id ? { ...c, enabled: !c.enabled } : c)),\n    })\n    persistUserContext()",
+      "    set({\n      contextCards: get().contextCards.map((c) => (c.id === id ? { ...c, enabled: c.enabled === false } : c)),\n    })\n    persistUserContext()",
     replace:
-      "    set({\n      contextCards: get().contextCards.map((c) => (c.id === id ? { ...c, enabled: !c.enabled } : c)),\n    })",
+      "    set({\n      contextCards: get().contextCards.map((c) => (c.id === id ? { ...c, enabled: c.enabled === false } : c)),\n    })",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/context.test.ts'] },
   },
   {

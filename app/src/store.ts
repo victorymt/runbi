@@ -62,6 +62,7 @@ import {
 import { extractOutline } from './lib/outline-extract'
 import { checkOutlineDeviation as runOutlineCheck } from './lib/outline-check'
 import {
+  excludeOnRemove,
   CARD_LABEL_MAX,
   CARD_TEXT_MAX,
   defaultLabelOf,
@@ -254,7 +255,7 @@ interface AppState {
   resetAutoExcluded: () => void
 
   // ---- outline（大纲：正文的结构契约）----
-  /** 从当前正文提取大纲；返回是否成功（失败时 toast 说明原因） */
+  /** 首次提取生成草稿，重提生成预览。返回是否成功（失败时 toast 说明原因） */
   extractDocOutline: (scope?: 'document' | 'chapter') => Promise<boolean>
   cancelOutlineExtraction: () => void
   applyOutlinePreview: () => boolean
@@ -1414,14 +1415,14 @@ export const useApp = create<AppState>((set, get) => ({
     const auto: ContextCard[] = []
     const push = (i: number, role: string, excerptChars?: number) => {
       const p = doc.paragraphs[i]
-      if (!p || !p.text.trim()) return
+      if (!p || !(p.text ?? '').trim()) return
       if (excluded.has(p.id)) return
       auto.push({
         id: `auto-${p.id}`,
         kind: 'paragraphs',
         label: `${role} · 第 ${i + 1} 段`,
         paragraphIds: [p.id],
-          ...(excerptChars ? { excerptChars } : {}),
+        ...(excerptChars ? { excerptChars } : {}),
         source: 'auto',
         enabled: true,
       })
@@ -1702,7 +1703,7 @@ export const useApp = create<AppState>((set, get) => ({
   removeContextCard: (id) => {
     const card = get().contextCards.find((c) => c.id === id)
     const cards = get().contextCards.filter((c) => c.id !== id)
-    if (card?.paragraphIds?.length && (card.source === 'auto' || get().settings.smartWindow?.enabled)) {
+    if (card?.paragraphIds && excludeOnRemove(card, get().settings.smartWindow?.enabled)) {
       // 智能窗口会即时补选相邻段落，移除手动卡时也要排除原段，避免把刚移除的内容重新发出。
       const merged = new Set([...get().autoExcluded, ...card.paragraphIds])
       set({ contextCards: cards, autoExcluded: [...merged] })
@@ -1723,7 +1724,7 @@ export const useApp = create<AppState>((set, get) => ({
       return
     }
     set({
-      contextCards: get().contextCards.map((c) => (c.id === id ? { ...c, enabled: !c.enabled } : c)),
+      contextCards: get().contextCards.map((c) => (c.id === id ? { ...c, enabled: c.enabled === false } : c)),
     })
     persistUserContext()
   },
@@ -1765,6 +1766,7 @@ export const useApp = create<AppState>((set, get) => ({
       result = await extractOutline({
         settings,
         paragraphs: chapter?.paragraphs ?? doc.paragraphs,
+        retainedNodes: chapter ? outline.nodes.length - (chapter.end - chapter.start) : 0,
         signal: controller.signal,
         onProgress: (progress) => {
           if (extractionRequest === controller) set({ outlineProgress: progress })
@@ -1788,7 +1790,7 @@ export const useApp = create<AppState>((set, get) => ({
       return false
     }
     let nodes = result.nodes
-    const clippedParagraphIds = result.clippedParagraphIds ?? []
+    const clippedParagraphIds = [...(result.clippedParagraphIds ?? [])]
     if (chapter) {
       nodes = [...outline.nodes.slice(0, chapter.start), ...nodes, ...outline.nodes.slice(chapter.end)]
       const chapterIds = new Set(chapter.paragraphs.map((p) => p.id))
@@ -1808,7 +1810,9 @@ export const useApp = create<AppState>((set, get) => ({
       previous: outline.nodes.length ? outlineSnapshot(outline) : outline.previous,
     }
     set({ outlinePreview: { base: outline, paragraphs: doc.paragraphs, next, chapterTitle: chapter?.title } })
-    return outline.nodes.length > 0 || get().applyOutlinePreview()
+    // 首次提取直接生成未采纳的草稿。已有大纲时，等用户确认预览后再替换。
+    if (outline.nodes.length > 0) return true
+    return get().applyOutlinePreview()
   },
 
   cancelOutlineExtraction: () => {
@@ -2046,7 +2050,7 @@ export const useApp = create<AppState>((set, get) => ({
       target,
       targetIndex,
       paragraphs: doc.paragraphs,
-      contextCards: contextCards.filter((c) => c.enabled),
+      contextCards: contextCards.filter((c) => c.enabled !== false),
       // 大纲卡片只存引用，注入时实时读这里 —— 用户改完大纲，下一次请求立刻生效
       outlineNodes: get().outline.nodes,
       settings,
