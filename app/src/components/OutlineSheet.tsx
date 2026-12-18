@@ -132,19 +132,6 @@ export function OutlineSheet() {
     () => (open && check ? isCheckStale() : false),
     [open, check, doc, outline, isCheckStale],
   )
-  // 同级内拖拽：只在面板打开、非只读、且整份大纲不止一个条目时启用
-  const drag = useDragSort({
-    enabled: open && !readOnly && nodes.length > 1,
-    count: nodes.length,
-    onDrop: (from, to) => {
-      const node = nodes[from]
-      if (!node) return
-      // 手势层已扣掉被拖走的一行。还原到原数组后，折叠行下方的落点要跳过整棵隐藏子树。
-      let slot = to > from ? to + 1 : to
-      while (slot < nodes.length && hiddenIds.has(nodes[slot].id)) slot++
-      dragNode(node.id, slot > from ? slot - 1 : slot)
-    },
-  })
   // 每行要问 2~3 次「能不能拖 / 能不能升降」，一次性算好再查表：
   // 否则每行都要 findIndex + 两段扫描，整份大纲是 O(n²)
   const rowLimits = useMemo(() => {
@@ -195,6 +182,19 @@ export function OutlineSheet() {
     }
     return hidden
   }, [collapsed, nodes])
+  // 同级内拖拽：只在面板打开、非只读、且整份大纲不止一个条目时启用
+  const drag = useDragSort({
+    enabled: open && !readOnly && nodes.length > 1,
+    count: nodes.length,
+    onDrop: (from, to) => {
+      const node = nodes[from]
+      if (!node) return
+      // 手势层已扣掉被拖走的一行。还原到原数组后，折叠行下方的落点要跳过整棵隐藏子树。
+      let slot = to > from ? to + 1 : to
+      while (slot < nodes.length && hiddenIds.has(nodes[slot].id)) slot++
+      dragNode(node.id, slot > from ? slot - 1 : slot)
+    },
+  })
   const parents = nodes.filter((node, i) => nodes[i + 1]?.level > node.level)
   /** 拖拽手柄的提示：只读和「没有兄弟」是两回事，别都写成「无需排序」 */
   const dragHint = (node: OutlineNode): string => {

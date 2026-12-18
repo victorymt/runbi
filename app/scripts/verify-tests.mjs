@@ -24,6 +24,11 @@ const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  */
 const MUTATIONS = [
   {
+    name: '移除手动段落时提示文档排除和恢复方式', file: 'src/components/ContextSheet.tsx',
+    search: "card.source === 'auto' || smart.enabled", replace: "card.source === 'auto'",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/ContextSheet.test.tsx', '-t', '移除手动段落前说明排除范围'] },
+  },
+  {
     name: '移除手动段落后智能窗口不会重新发送', file: 'src/store.ts',
     search: "card.source === 'auto' || get().settings.smartWindow?.enabled", replace: "card.source === 'auto'",
     test: { cmd: 'vitest', args: ['run', 'src/__tests__/writing.test.tsx', '-t', '智能窗口移除手动段落'] },

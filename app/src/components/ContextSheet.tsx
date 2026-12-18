@@ -173,7 +173,11 @@ export function ContextSheet() {
   }
 
   function removeCard(card: ContextCard) {
-    if (!window.confirm(`从这次请求里移除「${card.label}」？`)) return
+    const exclude = card.paragraphIds?.length && (card.source === 'auto' || smart.enabled)
+    const message = exclude
+      ? `移除「${card.label}」？本文档将从自动上下文中排除相关段落，切换模式后仍然生效。点「恢复自动上下文」可清除全部排除记录。`
+      : `从本文档的上下文中移除「${card.label}」？`
+    if (!window.confirm(message)) return
     removeContextCard(card.id)
   }
 
@@ -308,7 +312,9 @@ export function ContextSheet() {
             </div>
             <div className="field-hint">
               普通对话按原文顺序合并连续的前后文，隔开的段落单列为参考资料。↑↓ 可调整备注或参考资料各自的顺序。
-              点手动卡片可临时停用，点 ✕ 移除。移除的自动卡片可通过「恢复自动上下文」加回来。
+              点手动卡片可临时停用，点 ✕ 移除。移除自动卡片会排除相关段落。
+              {smart.enabled && '在智能窗口中，移除手动段落卡也会排除相关段落。'}
+              两种模式共用本文档的排除记录，点「恢复自动上下文」可全部清除。
             </div>
             {autoExcluded.length > 0 && (
               <button type="button" className="btn btn--sm" onClick={resetAutoExcluded}>

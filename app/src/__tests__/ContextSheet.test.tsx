@@ -3,7 +3,7 @@
 // 持久化本身在 context.test.ts 里测；这里只测「用户点的东西真的接上了」。
 // ============================================================
 
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ContextSheet } from '../components/ContextSheet'
@@ -119,6 +119,25 @@ describe('ContextSheet', () => {
     await user.click(screen.getByRole('button', { name: '「第 2 段」上移' }))
     const users = state().contextCards.filter((c) => c.source === 'user')
     expect(users.map((c) => c.label)).toEqual(['第 2 段', '第 1 段'])
+  })
+
+  it('移除手动段落前说明排除范围，取消后仍保留，切到固定模式可恢复', async () => {
+    const user = userEvent.setup()
+    const doc = makeCtxDoc()
+    openSheet(doc, [userParaCardOf(doc, 1)])
+    state().updateSettings({ smartWindow: { enabled: true, before: 1200, after: 500, stopAtChapter: true } })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+    render(<ContextSheet />)
+    const remove = screen.getByRole('button', { name: '删除「第 2 段」' })
+    await user.click(remove)
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/第 2 段.*本文档.*恢复自动上下文/))
+    expect(state().autoExcluded).toEqual([])
+    expect(state().contextCards.some((c) => c.source === 'user')).toBe(true)
+    await user.click(remove)
+    act(() => state().updateSettings({ smartWindow: { enabled: false, before: 1200, after: 500, stopAtChapter: true } }))
+    expect(state().contextCards.flatMap((c) => c.paragraphIds)).not.toContain(doc.paragraphs[1].id)
+    await user.click(screen.getByRole('button', { name: /恢复自动上下文/ }))
+    expect(state().contextCards.flatMap((c) => c.paragraphIds)).toContain(doc.paragraphs[1].id)
   })
 
   it('有被排除的自动段时给出「恢复自动上下文」入口', async () => {
