@@ -136,9 +136,13 @@ export function OutlineSheet() {
   const drag = useDragSort({
     enabled: open && !readOnly && nodes.length > 1,
     count: nodes.length,
-    onDrop: (_from, to) => {
-      const node = nodes[_from]
-      if (node) dragNode(node.id, to)
+    onDrop: (from, to) => {
+      const node = nodes[from]
+      if (!node) return
+      // 手势层已扣掉被拖走的一行。还原到原数组后，折叠行下方的落点要跳过整棵隐藏子树。
+      let slot = to > from ? to + 1 : to
+      while (slot < nodes.length && hiddenIds.has(nodes[slot].id)) slot++
+      dragNode(node.id, slot > from ? slot - 1 : slot)
     },
   })
   // 每行要问 2~3 次「能不能拖 / 能不能升降」，一次性算好再查表：

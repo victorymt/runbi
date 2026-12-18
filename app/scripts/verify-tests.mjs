@@ -24,6 +24,16 @@ const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  */
 const MUTATIONS = [
   {
+    name: '移除手动段落后智能窗口不会重新发送', file: 'src/store.ts',
+    search: "card.source === 'auto' || get().settings.smartWindow?.enabled", replace: "card.source === 'auto'",
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/writing.test.tsx', '-t', '智能窗口移除手动段落'] },
+  },
+  {
+    name: '折叠章下方的落点跳过隐藏条目', file: 'src/components/OutlineSheet.tsx',
+    search: 'while (slot < nodes.length && hiddenIds.has(nodes[slot].id)) slot++', replace: '',
+    test: { cmd: 'vitest', args: ['run', 'src/__tests__/OutlineSheet.test.tsx', '-t', '拖到折叠章下方'] },
+  },
+  {
     name: '分批提取按每批本地段号映射', file: 'src/lib/outline-extract.ts',
     search: 'await extractBatch(opts, batch)', replace: 'await extractBatch(opts, paragraphs)',
     test: { cmd: 'node', args: ['scripts/test-lib.mjs'] },

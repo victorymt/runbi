@@ -6,6 +6,7 @@ import { SettingsSheet } from '../components/SettingsSheet'
 import { ContextSheet } from '../components/ContextSheet'
 import { buildLibraryBackup, parseLibraryBackup, serializeLibraryBackup } from '../lib/backup'
 import { NOVEL_PRESETS } from '../lib/actions'
+import { buildPromptPlan } from '../lib/context'
 import { normalizeSmartWindow } from '../lib/smart-window'
 import { useApp } from '../store'
 import { makeDoc, seedState } from './helpers'
@@ -59,6 +60,27 @@ it('智能窗口保留停用的手动段和排除列表，卡片状态随预览�
   fireEvent.change(screen.getByLabelText('预览动作'), { target: { value: 'continue' } })
   expect(screen.getByText('已省略')).toBeTruthy()
   expect(screen.queryByText('完整发送')).toBeNull()
+})
+
+it('智能窗口移除手动段落后不再自动发送，直到恢复自动上下文', async () => {
+  const doc = seedWriting()
+  state().addParagraphsToContext(['2'])
+  const manual = state().contextCards[0]
+  state().updateSettings({ smartWindow: normalizeSmartWindow({ enabled: true }) })
+  const preview = () => buildPromptPlan({
+    actionId: 'polish', target: doc.paragraphs[3], targetIndex: 3, paragraphs: doc.paragraphs,
+    contextCards: state().contextCards, settings: state().settings,
+  }).promptPreview
+  expect(preview()).toContain('回头看')
+  state().toggleContextCard(manual.id)
+  expect(preview()).not.toContain('回头看')
+  state().removeContextCard(manual.id)
+  expect(preview()).not.toContain('回头看')
+  state().rebuildAutoContext(3)
+  expect(preview()).not.toContain('回头看')
+  await waitFor(async () => expect((await loadDocContext(doc.id)).autoExcluded).toContain('2'))
+  state().resetAutoExcluded()
+  expect(preview()).toContain('回头看')
 })
 
 it('六个小说预设按需编辑保存，保留原顺序与自定义提示，改名后仍防重', () => {

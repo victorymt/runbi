@@ -1702,8 +1702,8 @@ export const useApp = create<AppState>((set, get) => ({
   removeContextCard: (id) => {
     const card = get().contextCards.find((c) => c.id === id)
     const cards = get().contextCards.filter((c) => c.id !== id)
-    if (card?.source === 'auto' && card.paragraphIds?.length) {
-      // 自动卡被删掉 = 用户明确不要这段，记下来，切段落重建时不要再塞回来
+    if (card?.paragraphIds?.length && (card.source === 'auto' || get().settings.smartWindow?.enabled)) {
+      // 智能窗口会即时补选相邻段落，移除手动卡时也要排除原段，避免把刚移除的内容重新发出。
       const merged = new Set([...get().autoExcluded, ...card.paragraphIds])
       set({ contextCards: cards, autoExcluded: [...merged] })
       refreshSmartWindow()
@@ -1711,7 +1711,6 @@ export const useApp = create<AppState>((set, get) => ({
       return
     }
     set({ contextCards: cards })
-    if (card?.paragraphIds?.length) refreshSmartWindow()
     persistUserContext()
   },
 

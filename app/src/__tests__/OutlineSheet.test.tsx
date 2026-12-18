@@ -3,7 +3,7 @@
 // 纯逻辑在 test-lib.mjs，store 行为在 outline.test.ts；这里只测「用户点的东西真的接上了」。
 // ============================================================
 
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { OutlineSheet } from '../components/OutlineSheet'
@@ -73,6 +73,27 @@ describe('大纲面板（阶段二）', () => {
     screen.getByRole('button', { name: '拖动「甲」调整同级顺序' }).focus()
     await user.keyboard('{ArrowDown}')
     expect(labels()).toEqual(['乙', '乙节', '甲', '甲节'])
+  })
+
+  it('拖到折叠章下方时跨过隐藏的子树，并保留两章各自的子条目', () => {
+    openPanel([node('甲'), node('甲节', 2), node('乙'), node('乙节一', 2), node('乙节二', 2)])
+    render(<OutlineSheet />)
+    fireEvent.click(screen.getByRole('button', { name: '收起「乙」' }))
+    expect(screen.queryByText('乙节一')).toBeNull()
+    const handle = screen.getByRole('button', { name: '拖动「甲」调整同级顺序' })
+    const row = screen.getByRole('button', { name: '展开「乙」' }).closest('li')!
+    // jsdom 不做布局，模拟指针落到乙的下半行。
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 200, 40))
+    const original = Object.getOwnPropertyDescriptor(document, 'elementFromPoint')
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => row })
+    try {
+      fireEvent.pointerDown(handle, { button: 0, pointerId: 1 })
+      fireEvent.pointerUp(handle, { clientY: 135, pointerId: 1 })
+      expect(labels()).toEqual(['乙', '乙节一', '乙节二', '甲', '甲节'])
+    } finally {
+      if (original) Object.defineProperty(document, 'elementFromPoint', original)
+      else Reflect.deleteProperty(document, 'elementFromPoint')
+    }
   })
 
   it('空正文时提取按钮禁用并说明原因', () => {
